@@ -19,6 +19,7 @@ import { normWall, moveBlocked, pathBlocked, cleanPath, radiusStep, W } from '..
 import { exploreDims } from '../public/vision.js';
 import { ghostStart } from '../public/tp.js';
 import { fetchGuarded } from './netguard.js';
+import { createYoutube } from './ytdlp.js';
 import { youtubeId, youtubeUrl } from '../public/media.js';
 import { cleanGroup, cleanTags } from '../public/sounds.js';
 import { zipWriter, openZip, ZipError } from './zip.js';
@@ -66,8 +67,13 @@ function tokenView(t, u = GM) {
 }
 /** A player's token: some player has the edit right on its sheet (its light can beat an anti-light, see public/walls.js). */
 const isPlayerCharacter = (t) => !!t.actor_id && !!db.prepare("SELECT 1 FROM actor_perms WHERE actor_id = ? AND level = 'edit'").get(t.actor_id);
-const soundView = (s) => { const yt = youtubeId(s.url); return { id: s.id, name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, kind: yt ? 'youtube' : 'file', ...(yt ? { videoId: yt } : {}),
-  group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created }; };
+/**
+ * kind: 'file' (an uploaded or downloaded sound), 'radio' (a YouTube live stream, relayed by the server: ROADMAP 4 §8), or 'youtube' (a link
+ * kept from the old embedded player, not playable any more: the GM downloads it once with one click).
+ */
+const soundView = (s) => { const yt = youtubeId(s.url), kind = !yt ? 'file' : s.live ? 'radio' : 'youtube';
+  return { id: s.id, name: s.name, url: kind === 'file' ? s.url : youtubeUrl(yt), loop: !!s.loop, volume: s.volume, kind, ...(s.origin ? { origin: s.origin } : {}),
+    group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created }; };
 const journalView = (j, u = GM) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), created: j.created, updated: j.updated, ...(u.role === 'gm' ? { campaignId: j.campaign_id ?? null } : {}) });
 const canSeeJournal = (u, j) => { const v = jparse(j.visibility, 'gm'); return u.role === 'gm' || v === 'all' || (Array.isArray(v) && v.includes(u.id)); };
 // ---- compendium entries (items and spells). They link to sheets by kind + name, case-insensitive.
@@ -989,11 +995,79 @@ tbl('POST', '/system/test', 'gm', ({ table, body }) => {
 // ---- audio
 const audioUrl = (v) => (/^\/uploads\/[a-f0-9]{64}\.(mp3|ogg|wav|m4a|flac|webm)$/.test(v ?? '') ? v : (() => { throw bad('Invalid audio URL'); })());
 const soundIn = (table, id) => { const s = inTable('sounds', id, table.id); if (!s) throw notFound(); return s; };
-/** An uploaded file, or a YouTube link (stored in one canonical form; played by YouTube's player, never downloaded). */
-function soundUrl(body) {
-  if (body.youtube !== undefined) { const id = youtubeId(body.youtube); if (!id) throw bad('Not a YouTube video link'); return youtubeUrl(id); }
-  return audioUrl(body.url);
+/** An uploaded file. YouTube links go through /sounds/youtube (downloaded, or relayed when live). */
+const soundUrl = (body) => audioUrl(body.url);
+
+// ---- YouTube through yt-dlp and ffmpeg (ROADMAP 4 §8; server/ytdlp.js)
+const yt = createYoutube({ dataDir: DATA_DIR, log: (m) => console.log(m) });
+yt.boot();
+const ytJobs = new Map(); // job id -> { id, tableId, url, state: 'probing' | 'downloading' | 'saving' | 'done' | 'error', progress, error, soundId, title }
+const jobView = (j) => ({ id: j.id, url: j.url, state: j.state, progress: j.progress, error: j.error, soundId: j.soundId, title: j.title, replace: j.replace ?? null });
+const pushJob = (j) => broadcast(j.tableId, { type: 'ytjob', data: jobView(j) }, (u) => u.role === 'gm');
+function insertSoundRow(tableId, f) {
+  const grp = cleanGroup(f.group);
+  const r = db.prepare('INSERT INTO sounds (table_id, name, url, loop, volume, created, grp, subgrp, tags, live, origin) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(tableId, String(f.name ?? 'Sound').slice(0, 80) || 'Sound', f.url,
+    f.loop ? 1 : 0, Math.min(1, Math.max(0, num(f.volume, 1))), Number(f.created) || now(), grp, grp ? cleanGroup(f.subgroup) : '', JSON.stringify(cleanTags(f.tags)), f.live ? 1 : 0, f.origin ?? null);
+  return getRow('sounds', r.lastInsertRowid);
 }
+/** Paste a YouTube link: a live stream becomes a radio (nothing downloaded), a video is downloaded (audio only) and becomes a sound. */
+async function runYoutubeJob(j, opts) {
+  const step = (patch) => { Object.assign(j, patch); pushJob(j); };
+  try {
+    const info = await yt.probe(j.url);
+    step({ title: info.title });
+    if (info.live) {
+      if (j.replace) throw new Error('This video is now a live stream: add it again as a radio');
+      const row = insertSoundRow(j.tableId, { ...opts, name: opts.name || info.title, url: j.url, live: true, loop: true });
+      broadcast(j.tableId, { type: 'sound', op: 'upsert', data: soundView(row) });
+      return step({ state: 'done', progress: 100, soundId: row.id, live: true });
+    }
+    step({ state: 'downloading', progress: 0 });
+    let last = 0;
+    const got = await yt.download(j.url, { maxBytes: MAX_AUDIO, onProgress: (p) => { if (p - last >= 2 || p === 100) { last = p; step({ progress: Math.round(p) }); } } });
+    try {
+      step({ state: 'saving' });
+      const buf = readFileSync(got.file);
+      if (!SNIFF.m4a(buf)) throw new Error('The downloaded file is not an M4A audio file');
+      const name = `${createHash('sha256').update(buf).digest('hex')}.m4a`;
+      if (!existsSync(join(UPLOAD_DIR, name))) writeFileSync(join(UPLOAD_DIR, name), buf);
+      const url = `/uploads/${name}`;
+      let row;
+      const old = j.replace ? inTable('sounds', j.replace, j.tableId) : null;
+      if (old) { db.prepare('UPDATE sounds SET url = ?, origin = ?, live = 0 WHERE id = ?').run(url, j.url, old.id); row = getRow('sounds', old.id); }
+      else row = insertSoundRow(j.tableId, { ...opts, name: opts.name || info.title, url, origin: j.url });
+      broadcast(j.tableId, { type: 'sound', op: 'upsert', data: soundView(row) });
+      step({ state: 'done', progress: 100, soundId: row.id });
+    } finally { got.cleanup(); }
+  } catch (e) {
+    step({ state: 'error', error: e.message || String(e) });
+  } finally {
+    setTimeout(() => ytJobs.delete(j.id), 10 * 60_000).unref(); // the page shows the result, then it is forgotten
+  }
+}
+tbl('POST', '/sounds/youtube', 'gm', ({ table, body }) => {
+  const id = youtubeId(body.url); if (!id) throw bad('Not a YouTube video link');
+  const replace = body.replace != null ? soundIn(table, body.replace).id : null; // an old embedded sound, downloaded now
+  const j = { id: randomBytes(4).toString('hex'), tableId: table.id, url: youtubeUrl(id), state: 'probing', progress: 0, error: null, soundId: null, title: null, replace };
+  ytJobs.set(j.id, j);
+  runYoutubeJob(j, { name: body.name ? String(body.name) : '', group: body.group, subgroup: body.subgroup, tags: body.tags, loop: body.loop, volume: body.volume });
+  return jobView(j);
+});
+tbl('GET', '/sounds/jobs', 'gm', ({ table }) => [...ytJobs.values()].filter((j) => j.tableId === table.id).map(jobView));
+tbl('GET', '/ytdlp', 'gm', () => yt.status());
+tbl('POST', '/ytdlp/update', 'gm', async () => { await yt.update(); return yt.status(); });
+/**
+ * A radio (a YouTube live stream) for the pages of the table: one ffmpeg per radio, whatever the number of listeners. Only while the GM
+ * plays it; it stops when the GM stops it, or when nobody listens any more.
+ */
+tbl('GET', '/radio/:id', 'player', ({ res, table, params }) => {
+  const sd = soundIn(table, params.id);
+  if (!sd.live) throw notFound();
+  if (!playingOf(table.id).has(sd.id)) throw new HttpError(409, 'This radio is off');
+  res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
+  yt.listen(sd.id, youtubeUrl(youtubeId(sd.url)), res);
+  return STREAM;
+});
 tbl('POST', '/sounds', 'gm', ({ table, body }) => {
   const grp = cleanGroup(body.group);
   const r = db.prepare('INSERT INTO sounds (table_id, name, url, loop, volume, created, grp, subgrp, tags) VALUES (?,?,?,?,?,?,?,?,?)').run(table.id, String(body.name ?? 'Sound').slice(0, 80) || 'Sound', soundUrl(body), body.loop ? 1 : 0, Math.min(1, Math.max(0, num(body.volume, 1))), now(),
@@ -1015,19 +1089,21 @@ tbl('PATCH', '/sounds/:id', 'gm', ({ table, params, body }) => {
 tbl('DELETE', '/sounds/:id', 'gm', ({ table, params }) => {
   const { id } = soundIn(table, params.id);
   db.prepare('DELETE FROM sounds WHERE id = ?').run(id);
+  yt.stopRadio(id);
   if (playingOf(table.id).delete(id)) broadcast(table.id, { type: 'audio', op: 'stop', id });
   broadcast(table.id, { type: 'sound', op: 'delete', data: { id } });
   return { ok: true };
 });
 tbl('POST', '/sounds/:id/play', 'gm', ({ table, params }) => {
   const s = soundIn(table, params.id), playing = playingOf(table.id);
+  if (!s.live && youtubeId(s.url)) throw new HttpError(409, 'Download this YouTube sound first (⤓)');
   const startedAt = now(); playing.set(s.id, { startedAt });
-  if (!s.loop) setTimeout(() => { if (playing.get(s.id)?.startedAt === startedAt) playing.delete(s.id); }, 15 * 60_000).unref();
+  if (!s.loop && !s.live) setTimeout(() => { if (playing.get(s.id)?.startedAt === startedAt) playing.delete(s.id); }, 15 * 60_000).unref();
   broadcast(table.id, { type: 'audio', op: 'play', id: s.id, startedAt });
   return { ok: true, startedAt };
 });
-tbl('POST', '/sounds/:id/stop', 'gm', ({ table, params }) => { const id = idOf(params.id); playingOf(table.id).delete(id); broadcast(table.id, { type: 'audio', op: 'stop', id }); return { ok: true }; });
-tbl('POST', '/audio/stop', 'gm', ({ table }) => { playingOf(table.id).clear(); broadcast(table.id, { type: 'audio', op: 'stopall' }); return { ok: true }; });
+tbl('POST', '/sounds/:id/stop', 'gm', ({ table, params }) => { const id = idOf(params.id); playingOf(table.id).delete(id); yt.stopRadio(id); broadcast(table.id, { type: 'audio', op: 'stop', id }); return { ok: true }; });
+tbl('POST', '/audio/stop', 'gm', ({ table }) => { for (const id of playingOf(table.id).keys()) yt.stopRadio(id); playingOf(table.id).clear(); broadcast(table.id, { type: 'audio', op: 'stopall' }); return { ok: true }; });
 
 // ---- journal & handouts
 const cleanVis = (v) => (v === 'all' ? 'all' : Array.isArray(v) ? v.map(Number).filter(Number.isInteger).slice(0, 100) : 'gm');
@@ -1393,7 +1469,7 @@ function tableData(table) {
     chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
     journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
     compendium: comp.map((c) => ({ id: c.id, kind: c.kind, name: c.name, data: jparse(c.data, {}), visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, sourceId: c.source_id, sourceUpdated: c.source_updated, created: c.created, updated: c.updated })),
-    sounds: all('SELECT * FROM sounds WHERE table_id = ? ORDER BY id').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created })),
+    sounds: all('SELECT * FROM sounds WHERE table_id = ? ORDER BY id').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created, live: !!s.live, origin: s.origin ?? null })),
     // ROADMAP 4 §5.2: the shared notes, the GM's and every player's private notes (owner: 'shared', 'gm' or the slot id)
     notes: all('SELECT * FROM notes WHERE table_id = ? ORDER BY owner').map((n) => ({ owner: n.owner.startsWith('slot:') ? Number(n.owner.slice(5)) : n.owner, body: n.body, updated: n.updated, by: n.by_name })),
   };
@@ -1417,9 +1493,8 @@ function insertJournal(tableId, j, visibility, campaign) {
 }
 function insertSound(tableId, s) {
   const url = safe(() => soundSource(s?.url)); if (!url) return;
-  const grp = cleanGroup(s?.group);
-  db.prepare('INSERT INTO sounds (table_id, name, url, loop, volume, created, grp, subgrp, tags) VALUES (?,?,?,?,?,?,?,?,?)').run(tableId, String(s?.name ?? 'Sound').slice(0, 80) || 'Sound', url, s?.loop ? 1 : 0,
-    Math.min(1, Math.max(0, num(s?.volume, 1))), Number(s?.created) || now(), grp, grp ? cleanGroup(s?.subgroup) : '', JSON.stringify(cleanTags(s?.tags)));
+  const origin = s?.origin && youtubeId(s.origin) ? youtubeUrl(youtubeId(s.origin)) : null;
+  insertSoundRow(tableId, { name: s?.name, url, loop: s?.loop, volume: s?.volume, created: s?.created, group: s?.group, subgroup: s?.subgroup, tags: s?.tags, live: !!s?.live && !!youtubeId(url), origin });
 }
 /** A compendium entry's original, when it exists on this server (same kind and name): the copy remembers it. */
 const localSource = (id, kind, name) => { const src = id != null ? getRow('compendium', id) : null; return src && src.kind === kind && compKey(src.name) === compKey(name) ? src : null; };
@@ -1531,7 +1606,7 @@ admin('POST', '/packs', ({ res, body }) => {
     actors: pick(x.actors, 'actors').map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto })),
     scenes: scenes.map((s) => { const { id, active, ...v } = sceneView(s); return v; }), // eslint-disable-line no-unused-vars
     journals: pick(x.journals, 'journals').map((j) => ({ title: j.title, body: j.body, image: j.image })),
-    sounds: pick(x.sounds, 'sounds').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []) })),
+    sounds: pick(x.sounds, 'sounds').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), live: !!s.live, origin: s.origin ?? null })),
   };
   return sendArchive(res, `${data.name}.pack.zip`, 'pack', data.name, data);
 });
@@ -1596,7 +1671,7 @@ const server = createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   // YouTube's embedded player (ROADMAP 3 §4.1): its script and its frame, nothing else from outside
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob: https://i.ytimg.com; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; media-src 'self'; connect-src 'self'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'");
   const url = new URL(req.url, 'http://x');
   let path = url.pathname, user = null;
   try {
@@ -1648,6 +1723,6 @@ server.listen(PORT, HOST, () => {
   console.log(`Foxyverse VTT listening on http://${HOST}:${server.address().port} (players: /, GM: /admin)`);
   if (!ADMIN_SECRET) console.warn('WARNING: ADMIN_SECRET is empty, so /admin is open to anyone who can reach this port (development mode). See README, "GM access".');
 });
-const stop = () => { server.close(); db.close(); process.exit(0); };
+const stop = () => { yt.stopAll(); server.close(); db.close(); process.exit(0); };
 process.on('SIGTERM', stop); process.on('SIGINT', stop);
 process.on('unhandledRejection', (e) => logServerError(e, { method: 'async', path: '(unhandled rejection)' }));

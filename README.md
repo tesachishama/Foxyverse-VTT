@@ -7,7 +7,7 @@ install, and the rules themselves (stats, formulas, roll types, rules text) are 
 * Tabs on the left and chat on the right, both foldable; any tab can float in its own window
 * Character sheets driven by your formulas, with the full 33-slot equipment system and silhouette
 * Dice chat with the Foxyverse roll language, nat 1 / nat max grading, favors and one-click damage/heal application
-* Journal and image handouts (shown to chosen players with the GM's eye), synchronized soundboard with groups, tags and YouTube music, compendium of items / spells / journal entries / NPCs
+* Journal and image handouts (shown to chosen players with the GM's eye), synchronized soundboard with groups, tags, YouTube music (downloaded by the server) and YouTube live radios, compendium of items / spells / journal entries / NPCs
 * One-file **table backups** and **campaign packs** (ZIP, versioned format)
 * Several **tables** (each one is a separate game, like a save file: its own scenes, sheets, chat, rules...), a map library outside tables
 * Players pick their player at the table's address, no password; the GM area sits behind your reverse proxy's login (Authelia). English and French interface
@@ -123,13 +123,15 @@ Coming from v1 (one global game with accounts): everything moves into a first ta
 | `UPLOAD_MAX_MB` | `25` | map and image upload limit for the GM (players: 5 MB images); the same limits for images from a link |
 | `AUDIO_MAX_MB` | `60` | audio upload limit (GM only) |
 | `IMPORT_MAX_MB` | `4096` | largest backup or pack file accepted on import |
+| `YTDLP_AUTO_INSTALL`, `YTDLP_AUTO_UPDATE` | `1`, `1` | `0`: do not download yt-dlp into `/data/bin` when it is missing / do not run `yt-dlp -U` at start |
+| `YTDLP_PATH`, `FFMPEG_PATH` | `/data/bin/yt-dlp`, `ffmpeg` | use another yt-dlp or ffmpeg (e.g. outside Docker) |
 
 ---
 
 ## Where your data lives
 
 Everything is saved: tables, player slots, character sheets, scenes, walls, tokens, journals, compendium, sounds and **all uploaded images and audio**. It is a SQLite
-database (`foxy.db`, plus `-wal` and `-shm` files) and an `uploads/` folder, all inside one directory: `/data` in the container.
+database (`foxy.db`, plus `-wal` and `-shm` files) and an `uploads/` folder, all inside one directory: `/data` in the container. `bin/` there holds yt-dlp (downloaded and updated by the app).
 
 * With a **named volume** (`foxyverse-data:/data`) Docker stores it in its own area, **not in your stack folder**. Dockge prefixes the stack name, so a stack called `vttest`
   makes `vttest_foxyverse-data`. Find it with `docker volume inspect vttest_foxyverse-data` (the `Mountpoint`, usually `/var/lib/docker/volumes/vttest_foxyverse-data/_data`).
@@ -231,7 +233,7 @@ Enter on an empty item ends the list, Ctrl+Enter saves. See [Text formatting](#t
 *Journal* (GM only): write notes and handouts (the text in place with the editor; *Settings* for the title, picture, visibility and campaign). Each entry belongs to the table (or to no table, from the global compendium) and optionally to a campaign. Players read the entries they may see in their **compendium** (*Journal* group).
 The **eye** button (journal entries, NPCs) pops an entry open, or an NPC's portrait and name, for the players you tick (or *Everyone*), and for the GM too if you tick *GM*; they close it themselves and nothing is kept after a reload, unless you also tick *make it visible in the compendium*. Only the chosen pages receive it.
 Pop-ups are **windows like the others**: they do not block the page, move by their title, fold to their title with a double click on it, and close with ×.
-*Sound*: upload audio or paste a **YouTube link**, and start sounds for everyone at once. Sort them in **groups** and **sub-groups**, add **tags**, search and sort them.
+*Sound*: upload audio or paste a **YouTube link** (a video is downloaded, a live stream becomes a radio: see [Sound](#sound)), and start sounds for everyone at once. Sort them in **groups** and **sub-groups**, add **tags**, search and sort them.
 *Compendium*: every item and spell named on a sheet enters the table's compendium by itself. Players see the entries on the sheets they can see, plus the ones you tick `👁`,
 and the NPCs you list (name and picture only). The *Global* view shows every table and the entries outside tables, with filters on tables and campaigns; *Add to this table* makes a copy.
 A selector next to the search sorts the entries **A → Z**, **Z → A**, or by creation date (**newest** or **oldest** first; remembered in this browser). A journal entry opens in its **own window**;
@@ -368,8 +370,19 @@ Text with the [formatting](#text-formatting) above, `[str +2|label]` roll button
 ### Sound
 Upload MP3, OGG, WAV, M4A, FLAC or WebM. Sounds start for every connected client in sync (late joiners jump to the right position). Loop and volume per sound; each person has a volume slider and mute.
 Browsers block sound until the page has been clicked once, so an *Enable sound* button appears when needed.
-**YouTube:** paste a video link (watch, youtu.be, shorts, embed, music...). Each browser plays it with **YouTube's own embedded player**, shown small at the top of the screen while it plays; it is **never downloaded or converted**. It starts at the right position for late joiners, but less precisely than a file.
-Limits: YouTube may play **ads**; some videos **forbid embedding** (the player shows ✕); every player's browser must be able to **reach YouTube**. Volume follows each person's slider.
+**YouTube** (the server does it all with **yt-dlp** and **ffmpeg**; players never reach YouTube, no ads, no "embedding forbidden"). Paste a link (watch, youtu.be, shorts, live, music...);
+the server looks at it first:
+* **A video** is downloaded, **audio only**, converted to M4A, and becomes an **ordinary sound** (in sync, loop, volume, groups, tags, backups), named after the video. The Sound tab shows the
+  download's progress, and a clear message when it fails (too long for `AUDIO_MAX_MB`, private, removed...). The sound remembers the link it came from (**YT** badge).
+* **A live stream** becomes a **radio** (**● Radio** badge): nothing is downloaded. While the GM plays it, the server runs **one ffmpeg per radio** (whatever the number of listeners), which
+  relays it as continuous MP3 at `/api/t/<table>/radio/<id>`; every page listens with a plain audio player (own volume and mute, no position to sync). YouTube's stream addresses
+  **expire** after a few hours: when ffmpeg stops or the stream breaks, the server asks yt-dlp for a fresh address and starts again by itself (2 s, then up to a minute between tries).
+  ffmpeg stops when the GM stops the radio, or 15 s after the last page stopped listening. Expect **a few seconds of delay** on radios.
+* **yt-dlp** breaks now and then when YouTube changes something. It is **not in the image**: on its first start the server downloads the official standalone build into `/data/bin`, and
+  updates it (`yt-dlp -U`) at every start. The Sound tab shows its **version** and an **Update yt-dlp** button: no need to rebuild the image. If YouTube sounds stop working, press it first.
+  ffmpeg is in the image. Without network access at start, YouTube is unavailable until the button succeeds.
+* Sounds added through the former embedded player (before version 0.5) show **⤓ YouTube**: one click downloads them once and they play again (same name, group and tags).
+Limits: YouTube may refuse some videos (age, region, private); radios lag a few seconds; everything depends on yt-dlp keeping up with YouTube (update it with the button).
 **Organising:** each sound has a **group** and a **sub-group** (two levels; sounds without a group are in *No group*) and free **tags** (▾ on a sound). The search looks in names, groups and tags; sort by name or by date added.
 
 ### Compendium
@@ -416,6 +429,7 @@ The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are 
 | A player sees through another character's token | they have *View only* on it and either the scene has *Shared vision*, or none of their own *Edit* tokens on the scene is alive |
 | A player cannot move their token somewhere | a tangible wall or a closed door is in the way (the GM can pass) |
 | No sound | click anywhere on the page (browser autoplay rule) or press *Enable sound*; check the mute switch |
+| A YouTube link fails, or a radio stays silent | press **Update yt-dlp** in the Sound tab (YouTube changed something); the error under the link says why; `docker logs` shows the radio's retries |
 | Cannot find my data | see [Where your data lives](#where-your-data-lives) |
 
 ---
@@ -428,6 +442,7 @@ The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are 
 
     server/engine.js    formula language       server/rules.js   system validation, rolls, equipment, damage
     server/index.js     HTTP, live updates, API   server/db.js   SQLite schema and migrations
+    server/ytdlp.js     YouTube: yt-dlp, downloads, radios   server/netguard.js   images from a link (no local addresses)
     public/             the client (vanilla JS, no build step); the pure modules vision.js, walls.js, tp.js, slots.js, textedit.js,
                         format.js and layout.js are shared with the server and the tests
     public/icons/       your icon set (door.svg, light.svg, antilight.svg and tp.svg are placeholders: replace them, same names, square)

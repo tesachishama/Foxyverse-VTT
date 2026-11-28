@@ -125,6 +125,8 @@ addColumn('journals', 'campaign_id', CAMPAIGN);
 addColumn('sounds', 'grp', "TEXT NOT NULL DEFAULT ''");
 addColumn('sounds', 'subgrp', "TEXT NOT NULL DEFAULT ''");
 addColumn('sounds', 'tags', "TEXT NOT NULL DEFAULT '[]'"); // ROADMAP 3 §3.1: a journal entry belongs to a table (or none) and to a campaign (optional)
+addColumn('sounds', 'live', 'INTEGER NOT NULL DEFAULT 0'); // ROADMAP 4 §8: a YouTube live stream (a radio), relayed by ffmpeg, never downloaded
+addColumn('sounds', 'origin', 'TEXT'); // the YouTube link a downloaded sound came from
 addColumn('actors', 'alias_auto', 'INTEGER NOT NULL DEFAULT 1');
 for (const a of db.prepare('SELECT id, table_id, name FROM actors WHERE alias IS NULL ORDER BY id').all()) {
   const taken = db.prepare('SELECT alias FROM actors WHERE table_id IS ? AND alias IS NOT NULL').all(a.table_id).map((r) => r.alias);

@@ -316,6 +316,7 @@ function onEvent(ev) {
   }
   if (type === 'typing') return onTyping(ev);
   if (type === 'note') return onNote(ev);
+  if (type === 'ytjob') return onYtJob(data);
   if (type === 'ping') { if (ev.sceneId === viewScene()?.id) map.ping(ev.x, ev.y, ev.color); return; }
 }
 
@@ -566,7 +567,8 @@ function buildShell() {
   chatPane = !S.mapMode && h('aside', { id: 'chatpane', class: 'side right' });
   app.replaceChildren(h('div', { id: 'layout', class: S.mapMode ? 'no-chat' : '' }, dockPane, stage, chatPane));
   mountSide('dock');
-  audio = createAudio({ getOffset: () => S.timeOffset, onBlocked: () => { if (!S.audioBlocked) { S.audioBlocked = true; renderFoot(); } } });
+  audio = createAudio({ getOffset: () => S.timeOffset, onBlocked: () => { if (!S.audioBlocked) { S.audioBlocked = true; renderFoot(); } },
+    radioUrl: (id) => `${ROUTE.gm ? '/admin/api/t/' : '/api/t/'}${ROUTE.slug}/radio/${id}` }); // a live radio, relayed by the server
   // GM map shortcuts, at a table and in the map library editor: Delete removes the selection, Ctrl+Z undoes (not while typing or in a dialog)
   document.addEventListener('keydown', (e) => {
     const k = mapShortcut(e);
@@ -1805,16 +1807,19 @@ function soundPanel() {
     for (const f of e.target.files) { const url = await upload(f); upsert(S.sounds, await api('POST', '/sounds', { name: f.name.replace(/\.[^.]+$/, ''), url, loop: false, volume: 1 })); }
     renderPanel();
   }) });
-  // a YouTube video, played by YouTube's own player in each browser (never downloaded)
+  // a YouTube link (ROADMAP 4 §8): the server downloads a video's audio (an ordinary sound then), or relays a live stream as a radio
   const ytUrl = h('input', { type: 'url', class: 'grow', placeholder: t('youtubeUrl') });
   const addYt = guard(async () => {
     if (!ytUrl.value.trim()) return;
-    upsert(S.sounds, await api('POST', '/sounds', { name: t('youtubeSound'), youtube: ytUrl.value.trim(), loop: true, volume: 1 })); ytUrl.value = ''; renderPanel();
+    const j = await api('POST', '/sounds/youtube', { url: ytUrl.value.trim() });
+    ytJobs.set(j.id, j); ytUrl.value = ''; renderPanel('sound');
   });
   ytUrl.addEventListener('keydown', (e) => { if (e.key === 'Enter') addYt(); });
   return h('div', { class: 'pad' }, h('p', { class: 'hint' }, t('soundHint')),
     h('div', { class: 'line' }, h('label', { class: 'filebtn' }, '+ ' + t('uploadAudio'), file), h('button', { onclick: guard(() => api('POST', '/audio/stop')) }, t('stopAll'))),
     h('div', { class: 'line', title: t('youtubeHint') }, ytUrl, h('button', { onclick: addYt }, '+ YouTube')),
+    [...ytJobs.values()].map(jobLine),
+    ytdlpLine(),
     !S.sounds.length && h('p', { class: 'hint' }, t('empty')),
     S.sounds.length > 0 && h('div', { class: 'line' }, soundSearchBox(), (() => {
       const sel = h('select', { title: t('sortBy'), onchange: (e) => { soundSort = e.target.value; writeJSON(storage(), 'soundSort', soundSort); renderPanel('sound'); } },
@@ -1836,11 +1841,36 @@ function soundSearchBox() {
     const box = $('[data-soundsearch]'); if (box) { box.focus(); box.setSelectionRange(pos, pos); }
   } });
 }
+// ---- YouTube downloads in progress, and yt-dlp's version (ROADMAP 4 §8)
+const ytJobs = new Map(); // job id -> { state, progress, error, title }
+let ytdlpInfo = null;
+const loadYtdlp = guard(async () => { ytdlpInfo = await api('GET', '/ytdlp'); if (shown('sound')) renderPanel('sound'); });
+function jobLine(j) {
+  const label = j.title || j.url;
+  return h('div', { class: 'yt-job ' + j.state },
+    h('span', { class: 'grow' }, j.state === 'error' ? `✕ ${label} : ${j.error}` : j.state === 'done' ? `✓ ${label}` : `⤓ ${label} — ${t('yt_' + j.state)}${j.state === 'downloading' ? ` ${j.progress} %` : ''}`),
+    j.state === 'downloading' && h('progress', { max: 100, value: j.progress }),
+    ['done', 'error'].includes(j.state) && h('button', { class: 'x', title: t('close'), onclick: () => { ytJobs.delete(j.id); renderPanel('sound'); } }, '×'));
+}
+function onYtJob(j) {
+  ytJobs.set(j.id, j);
+  if (j.state === 'error') toast(`YouTube : ${j.error}`);
+  if (shown('sound')) renderPanel('sound');
+}
+function ytdlpLine() {
+  if (!ytdlpInfo) { loadYtdlp(); return null; }
+  const i = ytdlpInfo;
+  return h('div', { class: 'line ytdlp', title: t('ytdlpHint') },
+    h('span', { class: 'dim grow' }, i.busy ? t('ytdlpBusy') : i.version ? `yt-dlp ${i.version}` : `yt-dlp : ${i.error && !/not installed/.test(i.error) ? i.error : t('ytdlpMissing')}`),
+    h('button', { class: 'quiet', disabled: !!i.busy, onclick: guard(async () => { ytdlpInfo = { ...i, busy: 'updating' }; renderPanel('sound'); ytdlpInfo = await api('POST', '/ytdlp/update'); renderPanel('sound'); toast(ytdlpInfo.version ? `yt-dlp ${ytdlpInfo.version}` : ytdlpInfo.error, !ytdlpInfo.version); }) }, '↻ ' + t('ytdlpUpdate')));
+}
 function soundRow(s) {
   const isOn = S.playing.some((p) => p.id === s.id), editing = soundEdit.has(s.id);
   const patch = (body) => guard(() => api('PATCH', '/sounds/' + s.id, body));
   return h('div', { class: 'sound' + (isOn ? ' on' : '') },
-      h('div', { class: 'line' }, s.kind === 'youtube' && h('span', { class: 'badge yt', title: s.url }, 'YouTube'), h('input', { type: 'text', class: 'grow', value: s.name, onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { name: e.target.value })) }),
+      h('div', { class: 'line' }, s.kind === 'radio' && h('span', { class: 'badge live', title: s.url }, '● ' + t('live')), s.origin && h('span', { class: 'badge yt', title: s.origin }, 'YT'),
+        s.kind === 'youtube' && h('button', { class: 'primary', title: t('ytOldHint'), onclick: guard(async () => { const j = await api('POST', '/sounds/youtube', { url: s.url, replace: s.id }); ytJobs.set(j.id, j); renderPanel('sound'); }) }, '⤓ YouTube'),
+        h('input', { type: 'text', class: 'grow', value: s.name, onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { name: e.target.value })) }),
         h('button', { class: 'x', title: t('soundOrganize'), onclick: () => { if (editing) soundEdit.delete(s.id); else soundEdit.add(s.id); renderPanel('sound'); } }, editing ? '▴' : '▾'),
         h('button', { class: 'x', title: t('del'), onclick: guard(async () => { if ((await ask(t('confirmDel')))) await api('DELETE', '/sounds/' + s.id); }) }, '×')),
       s.tags?.length > 0 && h('div', { class: 'tags' }, s.tags.map((tg) => h('span', { class: 'chip', onclick: () => { soundSearch = tg; renderPanel('sound'); } }, '#' + tg))),
@@ -1849,9 +1879,9 @@ function soundRow(s) {
         h('label', {}, t('soundSubgroup'), h('input', { type: 'text', maxlength: 40, value: s.subgroup, disabled: !s.group, onchange: (e) => patch({ subgroup: e.target.value })() })),
         h('label', {}, t('soundTags'), h('input', { type: 'text', value: (s.tags ?? []).join(', '), placeholder: t('soundTagsHint'), onchange: (e) => patch({ tags: e.target.value })() }))),
       h('div', { class: 'line' },
-        h('button', { class: 'primary', onclick: guard(() => api('POST', `/sounds/${s.id}/play`)) }, '▶ ' + t('play')),
+        h('button', { class: 'primary', disabled: s.kind === 'youtube', onclick: guard(() => api('POST', `/sounds/${s.id}/play`)) }, '▶ ' + t('play')),
         h('button', { onclick: guard(() => api('POST', `/sounds/${s.id}/stop`)) }, t('stop')),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.loop, onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { loop: e.target.checked })) }), t('loop')),
+        s.kind !== 'radio' && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.loop, onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { loop: e.target.checked })) }), t('loop')),
         h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: s.volume, title: t('volume'), onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { volume: Number(e.target.value) })) })));
 }
 

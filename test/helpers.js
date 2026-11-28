@@ -8,7 +8,7 @@ import { join } from 'node:path';
 export async function startServer(env = {}, prepare) {
   const dataDir = mkdtempSync(join(tmpdir(), 'foxy-'));
   await prepare?.(dataDir);
-  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, ADMIN_SECRET: '', PORT: '0', DATA_DIR: dataDir, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, ADMIN_SECRET: '', PORT: '0', DATA_DIR: dataDir, YTDLP_AUTO_INSTALL: '0', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = '';
   proc.stdout.on('data', (d) => { logs += d; }); proc.stderr.on('data', (d) => { logs += d; });
   // PORT=0: the OS picks a free port and the server prints it, so test files running in parallel never share a server.
