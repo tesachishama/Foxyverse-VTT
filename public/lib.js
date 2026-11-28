@@ -101,6 +101,7 @@ const DICT = {
     opAdded: 'ajouté', opRemoved: 'retiré', opChanged: 'modifié',
     chat: 'Chat', sheets: 'Fiches', table: 'Table', rules: 'Règles', system: 'Système',
     chatHint: 'Message ou /jet… (/gm pour le MJ seul)', speakingAs: 'En tant que', noChar: '— aucun personnage —',
+    seeMore: 'Voir plus', chatSmaller: 'Texte du chat plus petit', chatBigger: 'Texte du chat plus grand', chatSoundHint: 'Son à chaque nouveau message des autres (clic : couper / remettre)', typingOne: '{names} écrit…', typingMany: '{names} écrivent…',
     newChar: 'Nouveau personnage', back: 'Retour', del: 'Supprimer', confirmDel: 'Supprimer définitivement ?', placeToken: 'Poser un jeton',
     level: 'Niveau', cls: 'Classe', element: 'Élément', owner: 'Joueur',
     hp: 'PV', temp: 'Temp.', mp: 'Mana', fav: 'Faveurs', actions: 'Actions', defP: 'DP', defM: 'DM',
@@ -258,6 +259,7 @@ const DICT = {
     opAdded: 'added', opRemoved: 'removed', opChanged: 'changed',
     chat: 'Chat', sheets: 'Sheets', table: 'Table', rules: 'Rules', system: 'System',
     chatHint: 'Message or /roll… (/gm for GM-only)', speakingAs: 'As', noChar: '— no character —',
+    seeMore: 'See more', chatSmaller: 'Smaller chat text', chatBigger: 'Bigger chat text', chatSoundHint: 'A sound for every new message from others (click: mute / unmute)', typingOne: '{names} is typing…', typingMany: '{names} are typing…',
     newChar: 'New character', back: 'Back', del: 'Delete', confirmDel: 'Delete for good?', placeToken: 'Place token',
     level: 'Level', cls: 'Class', element: 'Element', owner: 'Player',
     hp: 'HP', temp: 'Temp', mp: 'Mana', fav: 'Favors', actions: 'Actions', defP: 'DP', defM: 'DM',
@@ -403,14 +405,29 @@ export function setKnownRollTypes(system) {
 }
 const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-/** Inline text with **bold** and [type formula|label] roll buttons. onRoll(commandString) is called on click. */
+/**
+ * Inline text: **bold**, *italic*, __underlined__ (a Foxyverse convention: in standard Markdown it means bold) and [type formula|label]
+ * roll buttons. onRoll(commandString) is called on click. Formulas are never formatted: the inside of a roll button stays as it is, a
+ * text that is a command ("/pdmg 2*3") stays plain, and a "*" touching a letter or digit on its outer side ("2*3", "[fingers]*2") is not
+ * an italic mark. Safe: only text nodes and a few known elements are made, never raw HTML.
+ */
+const INLINE = new RegExp([
+  String.raw`\[([\p{L}_]+)\s*([^\]|]*)(?:\|([^\]]*))?\]`,                                       // 1-3 roll button
+  String.raw`\*\*(?=\S)(.+?)(?<=\S)\*\*`,                                                    // 4 bold
+  String.raw`(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])`,                       // 5 underline
+  String.raw`(?<![\p{L}\p{N}*\]\\])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])`,             // 6 italic
+].join('|'), 'gu');
 export function inline(text, onRoll) {
+  text = String(text ?? '');
+  if (/^\s*\//.test(text) && !text.includes('\n')) return [text]; // a command: a formula, not prose
   const out = [];
-  const re = /\[([\p{L}_]+)\s*([^\]|]*)(?:\|([^\]]*))?\]|\*\*([^*]+)\*\*/gu;
+  const re = new RegExp(INLINE.source, 'gu');
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[4] != null) out.push(h('strong', {}, m[4]));
+    if (m[4] != null) out.push(h('strong', {}, inline(m[4], onRoll)));
+    else if (m[5] != null) out.push(h('u', {}, inline(m[5], onRoll)));
+    else if (m[6] != null) out.push(h('em', {}, inline(m[6], onRoll)));
     else if (knownTypes.has(norm(m[1]))) {
       const cmd = `/${m[1]} ${m[2].trim()}${m[3] ? '|' + m[3].trim() : ''}`.replace(/\s+\|/, '|');
       out.push(h('button', { class: 'inline-roll', type: 'button', title: cmd, onclick: () => onRoll(cmd) }, (m[3] || `${m[1]} ${m[2]}`).trim()));
@@ -421,16 +438,34 @@ export function inline(text, onRoll) {
   return out;
 }
 
-/** Tiny block renderer for rules and notes: "# heading", "- list", paragraphs. */
+/**
+ * The one block renderer (chat, journal, notes, sheets, rules): "# heading" (up to ###), "- list", "1. numbered list", paragraphs,
+ * and the inline marks of inline(). Shared by every text so that they all render the same way.
+ */
 export function markdown(text, onRoll) {
   const root = h('div', { class: 'md' });
-  let list = null;
-  for (const block of String(text).split('\n')) {
-    const line = block.trimEnd();
-    if (line.startsWith('- ')) { if (!list) root.append((list = h('ul'))); list.append(h('li', {}, inline(line.slice(2), onRoll))); continue; }
-    list = null;
-    if (line.startsWith('# ')) root.append(h('h4', {}, line.slice(2)));
+  let list = null, kind = null;
+  for (const block of String(text ?? '').split('\n')) {
+    const line = block.trimEnd(), num = /^(\d{1,4})[.)]\s+(.*)$/.exec(line);
+    if (line.startsWith('- ') || line.startsWith('* ')) {
+      if (kind !== 'ul') { root.append((list = h('ul'))); kind = 'ul'; }
+      list.append(h('li', {}, inline(line.slice(2), onRoll))); continue;
+    }
+    if (num) {
+      if (kind !== 'ol') { root.append((list = h('ol', Number(num[1]) !== 1 ? { start: num[1] } : {}))); kind = 'ol'; }
+      list.append(h('li', {}, inline(num[2], onRoll))); continue;
+    }
+    list = null; kind = null;
+    const head = /^(#{1,3})\s+(.*)$/.exec(line);
+    if (head) root.append(h(['h4', 'h5', 'h6'][head[1].length - 1], {}, inline(head[2], onRoll)));
     else if (line.trim()) root.append(h('p', {}, inline(line, onRoll)));
   }
   return root;
+}
+/** Markdown list editing (the text editor): what Enter does on a line. null: a plain new line; else the text to put instead. */
+export function listContinuation(line) {
+  const b = /^(\s*)([-*])\s+(.*)$/.exec(line), n = /^(\s*)(\d{1,4})([.)])\s+(.*)$/.exec(line);
+  if (b) return b[3].trim() ? { insert: `\n${b[1]}${b[2]} ` } : { clear: true }; // an empty item ends the list
+  if (n) return n[4].trim() ? { insert: `\n${n[1]}${Number(n[2]) + 1}${n[3]} ` } : { clear: true };
+  return null;
 }

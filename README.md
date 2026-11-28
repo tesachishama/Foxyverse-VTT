@@ -188,7 +188,11 @@ Tabs and panels sit on the **left**, the map in the middle, the **chat on the ri
 a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat). While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat.
 The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar and back. Windows come back where they were after a reload (remembered in this browser).
 
-Shift+Enter makes a new line in the chat. Each message shows the speaker's token next to the name; the *As* selector chooses who speaks.
+Shift+Enter makes a new line in the chat. Each message shows the speaker's token (about 48 px, ringed with the player's colour) next to the name, and the player's name after the
+character's: `Gwen (Sam)` (nothing for the GM). Messages in a row from the same person as the same character do not repeat the token. The *As* selector chooses who speaks.
+In the chat header, **A− / A+** change the size of the chat's text and cards, and **🔔 / 🔕** turns the sound played for every new message from someone else on or off (both remembered
+in this browser). *Sam is typing…* shows under the messages while someone types (one event when they start, one when they stop or send).
+Casting a spell from a sheet puts the **spell's effect** under the result of its roll card, success or failure, with its roll buttons; past 5 lines it is cut, and **See more** shows it all.
 **GM narration:** each sheet has an **`@` alias** (its name without spaces, e.g. `GwenDoline`; a number is added if two sheets would share it; only the GM sees and edits it; `mj` and `gm` are reserved).
 Type `@` for the list (typing part of a name finds it too): `@GwenDoline Hello` makes Gwen speak, `@mj The door creaks` narrates in italics, the speaker stays until the next `@`, and the whole text is one message.
 Type in the chat or click buttons on the sheet. `/int`, `/str +2` (a stat check: d20 roll-under with a modifier), `/pdmg 2d6+str`, `/pdmg 10 2d4|label`, `/gm /pdmg 1d8` (GM-only). Long rolls wrap onto several lines.
@@ -316,8 +320,23 @@ Wall ends are magnetic by default so corners close cleanly. **Undo** with the bu
   If no token gives sight, a red notice explains why the map is black.
 * Fog is enforced in the browser: the full map image is delivered to every player (as in other virtual tabletops), so do not rely on it to hide secrets from a determined player who reads the network traffic.
 
+### Text formatting
+One small Markdown renderer is shared by the chat, the journal, notes and sheet texts (it never lets raw HTML through):
+
+| You type | You get |
+|---|---|
+| `# Title`, `## Title`, `### Title` | headings (lines) |
+| `- item` | bullet list |
+| `1. item` | numbered list (it keeps its first number) |
+| `**bold**`, `*italic*` | **bold**, *italic* |
+| `__underlined__` | underlined. **A Foxyverse convention**: in standard Markdown `__x__` means bold |
+| `[pdmg 2d6 \| label]` | a roll button |
+
+Formulas are never formatted: the inside of a roll button, a chat command (`/pdmg 2*3`), and a `*` stuck to a letter or a digit on its outer side (`2*3`, `[fingers]*2`) stay as typed.
+The chat shows the inline marks (bold, italic, underlined, buttons); headings and lists are for the longer texts.
+
 ### Journal and handouts
-Markdown subset: `# heading`, `- list`, `**bold**`, `[str +2|label]` roll buttons, an optional image. Visible to the GM only, everyone (the compendium's `👁` box), or chosen players. The journal tab is the GM's; players read entries in their compendium, or in the eye's pop-up.
+Text with the [formatting](#text-formatting) above, `[str +2|label]` roll buttons, an optional image. Visible to the GM only, everyone (the compendium's `👁` box), or chosen players. The journal tab is the GM's; players read entries in their compendium, or in the eye's pop-up.
 
 ### Sound
 Upload MP3, OGG, WAV, M4A, FLAC or WebM. Sounds start for every connected client in sync (late joiners jump to the right position). Loop and volume per sound; each person has a volume slider and mute.

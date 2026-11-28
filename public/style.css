@@ -369,3 +369,23 @@ h4.fold-head { display: flex; }
 .sound .tags { display: flex; gap: 4px; flex-wrap: wrap; margin: 2px 0; } .sound .tags .chip { cursor: pointer; font-size: 11px; }
 .sound-edit { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin: 4px 0; } .sound-edit label:last-child { grid-column: 1 / -1; }
 .pack-dialog { display: grid; gap: 6px; max-height: 60vh; overflow-y: auto; } .pack-dialog details label { display: flex; gap: 6px; }
+
+/* ROADMAP 4 §2: chat. Text size (per browser): everything in the list and the bubbles scales together */
+.chat-list, .bubbles { zoom: var(--chat-scale, 1); }
+.chat-tools { display: inline-flex; gap: 2px; margin-left: auto; margin-right: 4px; } .chat-tools button { padding: 0 6px; font-size: 13px; }
+/* the speaker's token: about 48 px, ringed with the player's colour; a grouped message keeps the column, not the picture */
+.msg .chat-avatar, .bubble .chat-avatar { width: 48px; height: 48px; box-shadow: 0 0 0 2px var(--ring, var(--lilac)); }
+.msg .chat-avatar.none { width: 0; height: 0; box-shadow: none; }
+.msg .chat-avatar.gap { height: 0; visibility: hidden; }
+.msg.said.cont { padding-top: 3px; padding-bottom: 3px; }
+.suggest .chat-avatar { width: 28px; height: 28px; box-shadow: none; }
+.roll-head .msg-head .chat-avatar { margin-right: 2px; }
+/* a spell's effect on its card: 5 lines at most, a soft fade at the bottom, "See more" opens it */
+.spell-box { border-top: 1px dashed var(--line); padding-top: 4px; display: grid; gap: 2px; }
+.spell-name { font-family: var(--serif); color: var(--lilac); }
+.spell-fx { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
+.spell-fx.clamped { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); }
+.spell-fx.open { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+.see-more { justify-self: start; font-size: 12px; padding: 0 6px; } .see-more.hidden { display: none; }
+/* "X is typing…" */
+.typing { min-height: 18px; padding: 0 10px; font-size: 12px; font-style: italic; color: var(--lilac); }

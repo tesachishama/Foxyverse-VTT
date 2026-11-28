@@ -90,7 +90,7 @@ function namesSeenBy(u, tableId) {
 const canSeeComp = (u, c, names) => u.role === 'gm' || !!c.visible || (names ?? namesSeenBy(u, c.table_id)).has(`${c.kind}:${compKey(c.name)}`);
 const npcsOf = (tableId) => db.prepare('SELECT id, name, data FROM actors WHERE table_id = ? AND shown = 1 ORDER BY name COLLATE NOCASE').all(tableId)
   .map((a) => ({ id: a.id, name: a.name, portrait: tokenImage(jparse(a.data, {})) }));
-const chatView = (m) => ({ id: m.id, userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: JSON.parse(m.body), ts: m.ts });
+const chatView = (m) => ({ id: m.id, userId: m.user_id, userName: m.user_name, byGm: m.user_id === GM.id, actorId: m.actor_id, whisper: m.whisper, body: JSON.parse(m.body), ts: m.ts });
 const canSeeChat = (u, m) => !m.whisper || u.role === 'gm' || m.user_id === u.id;
 
 // ---- per-sheet rights: for each player slot of the table, "edit", "view" or nothing (invisible). The GM can do everything.
@@ -358,6 +358,7 @@ tbl('GET', '/events', 'player', ({ res, user, table, by }) => {
   res.on('close', () => {
     if (closed) return; closed = true;
     clients.delete(client);
+    stopTyping(by);
     if (user.role !== 'player') return;
     const n = (live.get(user.id) ?? 1) - 1;
     if (n > 0) { live.set(user.id, n); return; }
@@ -685,7 +686,8 @@ function actorForRoll(user, table, actorId) {
   return row;
 }
 const avatarOf = (row) => (row ? tokenImage(jparse(row.data, {})) : null); // shown left of the name in the chat
-tbl('POST', '/chat', 'player', ({ user, table, body }) => {
+tbl('POST', '/chat', 'player', ({ user, table, by, body }) => {
+  if (by) stopTyping(by); // sending ends "is typing"
   let text = String(body.text ?? '').trim().slice(0, 6000);
   if (!text) throw bad('Empty message');
   let whisper = null;
@@ -698,7 +700,10 @@ tbl('POST', '/chat', 'player', ({ user, table, body }) => {
     try { result = executeRoll(sys, cmd, actor ? sanitizeActorData(JSON.parse(actor.data), sys) : null); }
     catch (e) { if (e instanceof FormulaError || e instanceof Error) throw bad(e.message); throw e; }
     const name = actor?.name ?? user.name;
-    return chatView(postChat(table, user, actor?.id, whisper, { t: 'roll', actorName: name, avatar: avatarOf(actor), ...result }));
+    // casting a spell (ROADMAP 4 §2.1): the card keeps the spell's effect as it was written then, shown under the result whatever the outcome
+    const sp = actor && body.spellId ? sanitizeActorData(JSON.parse(actor.data), sys).spells.find((s) => s.id === String(body.spellId)) : null;
+    const spell = sp ? { name: sp.name, effect: sp.effect } : undefined;
+    return chatView(postChat(table, user, actor?.id, whisper, { t: 'roll', actorName: name, avatar: avatarOf(actor), ...result, ...(spell ? { spell } : {}) }));
   }
   const speaker = actorForRoll(user, table, body.actorId);
   if (user.role === 'gm') { // narration: "@Sheet text" lines and "@mj" narration, all in one message
@@ -714,6 +719,20 @@ tbl('POST', '/chat', 'player', ({ user, table, body }) => {
   }
   return chatView(postChat(table, user, speaker?.id, whisper, { t: 'text', text, avatar: avatarOf(speaker), name: speaker?.name }));
 });
+// "Someone is typing…" (ROADMAP 4 §2.4): one event when a page starts typing, one when it stops (or sends, or closes). Nothing is stored.
+const typing = new Map(); // page id -> { tableId, name, color }
+const typingEvent = (cid, t, on) => ({ type: 'typing', key: cid, name: t.name, color: t.color, on });
+tbl('POST', '/typing', 'player', ({ user, table, by, body }) => {
+  if (!by) throw bad('Missing X-Client');
+  const on = !!body.on, was = typing.get(by);
+  if (on === !!was) return { ok: true }; // nothing changed: nothing sent
+  const who = { tableId: table.id, name: user.role === 'gm' ? GM.name : user.name, color: user.color ?? GM.color };
+  if (on) typing.set(by, who); else typing.delete(by);
+  broadcast(table.id, typingEvent(by, who, on)); // its own page ignores it (key)
+  return { ok: true };
+});
+/** A page closed while typing: tell the others it stopped. */
+function stopTyping(cid) { const t = typing.get(cid); if (t) { typing.delete(cid); broadcast(t.tableId, typingEvent(cid, t, false)); } }
 const chatIn = (user, table, id) => { const m = inTable('chat', id, table.id); if (!m || !canSeeChat(user, m)) throw notFound(); return m; };
 tbl('POST', '/chat/:id/reroll', 'player', ({ user, table, by, params, body: req }) => {
   const msg = chatIn(user, table, params.id);

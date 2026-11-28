@@ -1,4 +1,4 @@
-import { h, $, $$, api, request, setApiBase, eventsUrl, CLIENT_ID, upload, toast, debounce, t, setLang, getLang, inline, markdown, setKnownRollTypes, ask } from './lib.js';
+import { h, $, $$, api, request, setApiBase, eventsUrl, CLIENT_ID, upload, toast, debounce, t, setLang, getLang, inline, markdown, setKnownRollTypes, ask, listContinuation } from './lib.js';
 import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
@@ -308,7 +308,10 @@ function onEvent(ev) {
     if (S.chat.length > 300) S.chat.splice(0, S.chat.length - 300);
     renderChat();
     if (fresh) bubble(data);
+    if (fresh && data.userId !== S.me?.id) ding(); // someone else's new message
+    return;
   }
+  if (type === 'typing') return onTyping(ev);
 }
 
 // ------------------------------------------------------------------ shell
@@ -824,7 +827,7 @@ function mountSide(key) {
   const strip = key === 'chat'
     ? h('div', { class: 'strip', title: t('chat') }, h('span', { class: 'strip-icon' }, '💬'), h('span', { class: 'unread hidden' }))
     : h('div', { class: 'strip', title: t('panels') }, tabList().map(([id]) => TAB_ICON[id] && icon(TAB_ICON[id], 'ico tab-ico')));
-  const wrap = key === 'chat' ? h('div', { class: 'chat-wrap side-wrap' }, h('div', { class: 'chat-head' }, h('b', {}, t('chat')), sideToggle('chat')), chatEl) : dockEl;
+  const wrap = key === 'chat' ? h('div', { class: 'chat-wrap side-wrap' }, h('div', { class: 'chat-head' }, h('b', {}, t('chat')), chatTools(), sideToggle('chat')), chatEl) : dockEl;
   pane.className = `side ${key === 'chat' ? 'right' : 'left'} ${dynamic ? 'dynamic' : 'pinned'}`;
   fill(pane, strip, wrap);
   if (key === 'dock' && audio) renderFoot(); // its toggle lives in the footer (the first mount happens before audio exists)
@@ -877,7 +880,7 @@ function buildChat() {
     chatInput.value = chatInput.value.slice(0, mq.start) + '@' + o.name + ' ' + chatInput.value.slice(mq.end);
     const caret = mq.start + o.name.length + 2; chatInput.setSelectionRange(caret, caret); opts = []; showSugg(); grow();
   };
-  chatInput.addEventListener('input', () => { grow(); active = 0; showSugg(); });
+  chatInput.addEventListener('input', () => { grow(); active = 0; showSugg(); typingNow(!!chatInput.value.trim()); });
   chatInput.addEventListener('blur', () => setTimeout(() => sugg.classList.add('hidden'), 100));
   chatInput.addEventListener('keydown', async (e) => {
     if (opts.length && !sugg.classList.contains('hidden')) {
@@ -890,46 +893,141 @@ function buildChat() {
     e.preventDefault();
     const text = chatInput.value.trim(); if (!text) return;
     hist.push(text); hi = hist.length; chatInput.value = ''; grow();
+    typingNow(false, true); // the server ends it when the message arrives
     await doRoll(text);
   });
-  chatEl = h('div', { class: 'chat' }, chatList, h('div', { class: 'chat-bar' }, sugg, chatWho, chatInput));
+  typingEl = h('div', { class: 'typing', 'aria-live': 'polite' });
+  chatEl = h('div', { class: 'chat' }, chatList, typingEl, h('div', { class: 'chat-bar' }, sugg, chatWho, chatInput));
+  new ResizeObserver(() => clampFx()).observe(chatList); // the width and the text size decide what overflows
+  applyChatScale();
+}
+
+// ---- chat settings, remembered in this browser (ROADMAP 4 §2.2, §2.3): text size and the new-message sound
+const CHAT_SCALES = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
+const chatPrefs = { scale: readJSON(globalThis.localStorage, 'chatScale', 1), sound: readJSON(globalThis.localStorage, 'chatSound', true) };
+const applyChatScale = () => document.documentElement.style.setProperty('--chat-scale', String(chatPrefs.scale));
+function chatTools() {
+  const step = (dir) => () => {
+    const i = CHAT_SCALES.findIndex((s) => s >= chatPrefs.scale - 0.001), next = CHAT_SCALES[Math.min(CHAT_SCALES.length - 1, Math.max(0, (i < 0 ? 1 : i) + dir))];
+    chatPrefs.scale = next; writeJSON(globalThis.localStorage, 'chatScale', next); applyChatScale(); clampFx();
+  };
+  const bell = h('button', { class: 'quiet', title: t('chatSoundHint'), 'aria-pressed': String(chatPrefs.sound), onclick: () => {
+    chatPrefs.sound = !chatPrefs.sound; writeJSON(globalThis.localStorage, 'chatSound', chatPrefs.sound);
+    bell.textContent = chatPrefs.sound ? '🔔' : '🔕'; bell.setAttribute('aria-pressed', String(chatPrefs.sound));
+  } }, chatPrefs.sound ? '🔔' : '🔕');
+  return h('span', { class: 'chat-tools' },
+    h('button', { class: 'quiet', title: t('chatSmaller'), 'aria-label': t('chatSmaller'), onclick: step(-1) }, 'A−'),
+    h('button', { class: 'quiet', title: t('chatBigger'), 'aria-label': t('chatBigger'), onclick: step(1) }, 'A+'), bell);
+}
+/** A short soft "ding", made on the spot (no sound file). Browsers only play it once the page has been clicked. */
+let dingCtx = null;
+function ding() {
+  if (!chatPrefs.sound) return;
+  try {
+    dingCtx ??= new AudioContext();
+    if (dingCtx.state === 'suspended') dingCtx.resume().catch(() => {});
+    const o = dingCtx.createOscillator(), g = dingCtx.createGain(), t0 = dingCtx.currentTime;
+    o.type = 'sine'; o.frequency.setValueAtTime(880, t0); o.frequency.exponentialRampToValueAtTime(1320, t0 + 0.08);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.12, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+    o.connect(g).connect(dingCtx.destination); o.start(t0); o.stop(t0 + 0.4);
+  } catch { /* no sound here */ }
+}
+
+// ---- "X is typing…" (ROADMAP 4 §2.4): one event when this page starts typing, one when it stops (4 s without a key, or the text is sent)
+let typingEl, typingOn = false, typingIdle = 0;
+const typers = new Map(); // other pages: key -> { name, color, timer }
+function typingNow(on, silent = false) {
+  clearTimeout(typingIdle);
+  if (on) typingIdle = setTimeout(() => typingNow(false), 4000);
+  if (on === typingOn) return;
+  typingOn = on;
+  if (!silent) api('POST', '/typing', { on }).catch(() => {});
+}
+function onTyping(ev) {
+  if (ev.key === CLIENT_ID) return;
+  clearTimeout(typers.get(ev.key)?.timer);
+  if (ev.on) typers.set(ev.key, { name: ev.name, color: ev.color, timer: setTimeout(() => { typers.delete(ev.key); renderTyping(); }, 60_000) }); // in case the stop is lost
+  else typers.delete(ev.key);
+  renderTyping();
+}
+function renderTyping() {
+  if (!typingEl) return;
+  const names = [...new Set([...typers.values()].map((x) => x.name))];
+  fill(typingEl, names.length ? t(names.length > 1 ? 'typingMany' : 'typingOne').replace('{names}', names.join(', ')) : '');
 }
 function renderChatWho() {
   chatWho.replaceChildren(h('option', { value: '' }, t('noChar')), ...S.actors.filter((a) => a.perm === 'edit').map((a) => h('option', { value: a.id }, a.name)));
   chatWho.value = S.actorId ?? '';
 }
-const doRoll = guard(async (text, actorId = S.actorId) => {
-  const m = await api('POST', '/chat', { text, actorId });
+const doRoll = guard(async (text, actorId = S.actorId, extra = {}) => {
+  const m = await api('POST', '/chat', { text, actorId, ...extra });
   upsert(S.chat, m); renderChat();
 });
+/** Two messages in a row from the same person speaking as the same character (within 5 minutes): the second one does not repeat the token. */
+const sameSpeaker = (a, b) => !!a && !!b && a.userId === b.userId && (a.actorId ?? null) === (b.actorId ?? null) && a.whisper === b.whisper
+  && ['text', 'roll'].includes(a.body.t) && ['text', 'roll'].includes(b.body.t) && Math.abs((b.ts ?? 0) - (a.ts ?? 0)) < 300_000;
 function renderChat() {
   const stick = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 80;
-  chatList.replaceChildren(...S.chat.map(msgNode));
+  chatList.replaceChildren(...S.chat.map((m, i) => msgNode(m, sameSpeaker(S.chat[i - 1], m))));
   if (stick) chatList.scrollTop = chatList.scrollHeight;
+  clampFx();
 }
-const avatarEl = (src) => (src ? h('img', { class: 'chat-avatar', src, alt: '' }) : h('span', { class: 'chat-avatar none' }));
+const GM_COLOR = '#ff9a4d';
+/** The colour of whoever sent a message: the player's colour, the GM's orange. */
+const senderColor = (m) => (m.byGm ? GM_COLOR : userById(m.userId)?.color ?? '#eba5ff');
+// the speaker's token (about 48 px, follows the chat text size), ringed with the player's colour; "gap" keeps the column of a grouped message
+const avatarEl = (src, color, gap = false) => (src ? h('img', { class: 'chat-avatar' + (gap ? ' gap' : ''), src, alt: '', style: color ? `--ring:${color}` : null })
+  : h('span', { class: 'chat-avatar none' }));
 const pictureOf = (actorId) => { const a = actorId && actorById(actorId); return a ? a.data.token || a.data.portrait || null : null; };
-function msgNode(m) {
-  const b = m.body, u = userById(m.userId), del = isGM() && h('button', { class: 'x', title: t('del'), onclick: guard(() => api('DELETE', '/chat/' + m.id)) }, '×');
+/** "Gwen (Sam)": the player's name next to the character; nothing for the GM. */
+const playerTag = (m) => (!m.byGm && m.actorId && m.userName ? h('span', { class: 'dim' }, ` (${m.userName})`) : null);
+function msgNode(m, cont = false) {
+  const b = m.body, color = senderColor(m), del = isGM() && h('button', { class: 'x', title: t('del'), onclick: guard(() => api('DELETE', '/chat/' + m.id)) }, '×');
   const whisper = m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'));
   if (b.t === 'info') return h('div', { class: 'msg info' }, b.text, del);
   if (b.t === 'narration') return h('div', { class: 'msg narration' }, whisper,
-    b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, p.text)
-      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId)), h('b', {}, p.name), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
+    b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, inline(p.text, (c) => doRoll(c)))
+      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), color), h('b', {}, p.name), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
   if (b.t === 'text') {
     const who = b.name ?? (m.actorId && actorById(m.actorId)?.name);
-    return h('div', { class: 'msg said' }, avatarEl(b.avatar ?? pictureOf(m.actorId)),
-      h('div', { class: 'msg-head' }, h('b', { style: `color:${u?.color ?? '#eba5ff'}` }, who || m.userName), who && h('span', { class: 'dim' }, ` (${m.userName})`), whisper),
+    return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), color, cont),
+      !cont && h('div', { class: 'msg-head' }, h('b', { style: `color:${color}` }, who || m.userName), who && playerTag(m), whisper),
       h('div', { class: 'body' }, inline(b.text, (c) => doRoll(c))), del);
   }
-  return rollCard(m, b, del);
+  return rollCard(m, b, del, cont);
 }
-function rollCard(m, b, del) {
+// ---- a spell's effect on its roll card (ROADMAP 4 §2.1): at most 5 lines shown, "See more" opens it for good
+const openFx = new Set(); // message ids whose effect is open
+function spellFx(m, b) {
+  const a = m.actorId && actorById(m.actorId), as = isGM() || a?.perm === 'edit' ? m.actorId : undefined; // its buttons roll as that sheet when allowed
+  const open = openFx.has(m.id);
+  const text = h('div', { class: 'spell-fx' + (open ? ' open' : ''), 'data-msg': m.id }, inline(b.spell.effect || '', (c) => doRoll(c, as)));
+  const more = !open && h('button', { type: 'button', class: 'quiet see-more hidden', onclick: () => {
+    const stick = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 80; // at the bottom: stay there
+    openFx.add(m.id); text.classList.add('open'); text.classList.remove('clamped'); more.remove();
+    if (stick) chatList.scrollTop = chatList.scrollHeight;
+  } }, t('seeMore'));
+  return h('div', { class: 'spell-box' }, h('div', { class: 'spell-name' }, '✦ ', b.spell.name), text, more);
+}
+/** Show "See more" only where the effect really runs past its 5 lines (they depend on the chat's width and text size). */
+let clampFrame = 0;
+function clampFx() {
+  if (clampFrame) return;
+  clampFrame = requestAnimationFrame(() => {
+    clampFrame = 0;
+    for (const el of document.querySelectorAll('.spell-fx:not(.open)')) {
+      const over = el.scrollHeight > el.clientHeight + 1;
+      el.classList.toggle('clamped', over);
+      el.parentElement?.querySelector('.see-more')?.classList.toggle('hidden', !over);
+    }
+  });
+}
+function rollCard(m, b, del, cont = false) {
   const mine = m.userId === S.me.id, ownsActor = m.actorId && actorById(m.actorId)?.perm === 'edit';
   const check = b.kind === 'stat';
-  return h('div', { class: 'msg roll' },
+  return h('div', { class: 'msg roll' + (cont ? ' cont' : '') },
     h('div', { class: 'roll-head' },
-      h('span', { class: 'msg-head' }, avatarEl(b.avatar ?? pictureOf(m.actorId)), h('b', {}, b.actorName), ' · ', b.label || b.title, m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'))),
+      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), h('b', {}, b.actorName), playerTag(m), ' · ', b.label || b.title, m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'))),
       del),
     h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
     b.results.map((r) => h('div', { class: 'res ' + (r.outcome ?? '') },
@@ -939,6 +1037,7 @@ function rollCard(m, b, del) {
       r.outcome && h('span', { class: 'badge ' + r.outcome }, t(r.outcome)))),
     b.talents && h('div', { class: 'formula' }, `${t('talents')} : ${b.talents.names.join(', ')} (${signed(b.talents.total)})`),
     b.count > 1 && h('div', { class: 'sum' }, 'Σ ', b.sum),
+    b.spell && spellFx(m, b), // success or failure, the spell's effect and its roll buttons
     h('div', { class: 'roll-actions' },
       (mine || isGM()) && h('button', { onclick: guard(() => api('POST', `/chat/${m.id}/reroll`)) }, '↻ ' + t('reroll')),
       isGM() && h('button', { title: t('freeRerollHint'), onclick: guard(() => api('POST', `/chat/${m.id}/reroll`, { free: true })) }, '↻ ' + t('freeReroll')),
@@ -1134,8 +1233,8 @@ function sheetView(a, { floating = false } = {}) {
     h('div', { class: 'line' }, h('label', { class: 'check' }, field(a, sp, 'armed', 'bool'), t('armed')), h('label', { class: 'check' }, field(a, sp, 'continuous', 'bool'), t('continuous')),
       h('button', { class: 'primary', onclick: guard(async () => {
         const stat = sp.armed ? sys.spells.armedStat : sys.spells.unarmedStat;
-        await doRoll(`/${stat} ${S.rollMod}|${sp.name}`, a.id);
-        if (pending.has(a.id)) await saveNow(a);
+        if (pending.has(a.id)) await saveNow(a); // the card shows the effect as saved, so save first
+        await doRoll(`/${stat} ${S.rollMod}|${sp.name}`, a.id, { spellId: sp.id });
         const r = await api('POST', `/actors/${a.id}/cast`, { spellId: sp.id }); upsert(S.actors, r); renderPanel();
       }) }, t('cast')), compBtn('spell', sp), h('button', { class: 'x', onclick: () => { d.spells.splice(i, 1); saveActor(a); renderPanel(); } }, '×')),
     h('div', { class: 'spell-effect' + (sp.locked || a.perm === 'view' ? ' locked' : '') },
