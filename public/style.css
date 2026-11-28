@@ -396,8 +396,21 @@ h4.fold-head { display: flex; }
 body.resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 760px) { .resize-edge { display: none; } }
 /* ROADMAP 4 §4: sheet list search and thumbnails, quick modifier buttons */
-.sheet-search { margin: 8px 0 2px; }
+.sheet-search { display: block; width: 100%; margin: 8px 0 2px; }
 .sheet-thumb { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; margin-right: 6px; vertical-align: middle; border: 1px solid var(--lilac); }
 .sheet-thumb.none { display: inline-grid; place-items: center; background: var(--raised); color: var(--lilac); font: 600 13px var(--serif); }
 .sheet-row .row { display: flex; align-items: center; gap: 4px; }
 .mod-steps { display: inline-flex; flex-wrap: wrap; gap: 2px; } .mod-steps button { padding: 0 5px; font-size: 12px; min-width: 30px; }
+/* ROADMAP 4 §5: the shared text editor (read mode: rendered; edit mode: raw Markdown with a toolbar) */
+.tx { display: grid; gap: 6px; }
+.tx-read { position: relative; display: grid; gap: 4px; } .tx-read .md { overflow-wrap: anywhere; }
+.tx-toggle { justify-self: start; font-size: 12px; padding: 1px 8px; }
+.tx-edit { display: grid; gap: 4px; }
+.tx-bar { display: flex; flex-wrap: wrap; gap: 2px; } .tx-bar button { min-width: 30px; padding: 1px 6px; }
+.tx-area { width: 100%; resize: vertical; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+.tx-actions { display: flex; gap: 6px; }
+.tx-notice { margin: 0; color: var(--gold); font-size: 12px; }
+.tx-rollform { display: grid; gap: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--void); }
+.tx-rollform.hidden { display: none; } .tx-rollform label { display: grid; gap: 2px; font-size: 12px; }
+.md h5, .md h6 { font-family: var(--serif); margin: 6px 0 2px; } .md h5 { font-size: 15px; } .md h6 { font-size: 14px; color: var(--lilac); }
+.md ol, .md ul { margin: 2px 0; padding-left: 22px; }

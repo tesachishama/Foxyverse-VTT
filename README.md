@@ -215,8 +215,18 @@ A **weapon** has a **Damage** line of roll buttons, e.g. `[pdmg 2d30 | physical]
 ### 6. Walls, doors, lights, teleports and fog (GM)
 Turn on **Fog** (and **Darkness** for a dark map). Draw walls with the tools at the bottom left of the map (see [Map tools](#map-tools)). Players only see what their tokens can see.
 
-### 7. Journal, sound, compendium
-*Journal* (GM only): write notes and handouts. Each entry belongs to the table (or to no table, from the global compendium) and optionally to a campaign. Players read the entries they may see in their **compendium** (*Journal* group).
+### 7. Notes, journal, sound, compendium
+**Notes** tab (everyone), two parts: **My notes**, private (only you; kept by the server for your player slot, so they follow you to another device; the GM's are shared by the GMs of the table)
+and **Shared notes**, one text for the whole table and the GM, that anybody edits. Saving the shared notes checks that nobody saved them since you started: if somebody did, you choose
+**Merge** (both versions are put together line by line; a passage changed on both sides keeps both, theirs first, and you read it again before saving) or **Reload** (theirs). Nothing is ever
+overwritten without asking. Both parts are in the table backup.
+
+**The text editor** (Background of a sheet, notes, journal entries): the text shows formatted, with clickable roll buttons; **✎ Edit** opens the raw text with a toolbar, **🔒 Save** saves
+and shows it formatted again (an empty text opens straight in edit mode). Toolbar: **bold** (Ctrl+B), *italic* (Ctrl+I), underlined (Ctrl+U), heading, bullet list, numbered list, and 🎲 a
+**roll button** (pick the type among the system's, a formula, a label; it shows a preview and inserts `[pdmg 2d6 | label]`). Enter in a list continues it (numbered: the next number),
+Enter on an empty item ends the list, Ctrl+Enter saves. See [Text formatting](#text-formatting).
+
+*Journal* (GM only): write notes and handouts (the text in place with the editor; *Settings* for the title, picture, visibility and campaign). Each entry belongs to the table (or to no table, from the global compendium) and optionally to a campaign. Players read the entries they may see in their **compendium** (*Journal* group).
 The **eye** button (journal entries, NPCs) pops an entry open, or an NPC's portrait and name, for the players you tick (or *Everyone*); they close it themselves and nothing is kept after a reload, unless you also tick *make it visible in the compendium*. Only the chosen players' pages receive it.
 *Sound*: upload audio or paste a **YouTube link**, and start sounds for everyone at once. Sort them in **groups** and **sub-groups**, add **tags**, search and sort them.
 *Compendium*: every item and spell named on a sheet enters the table's compendium by itself. Players see the entries on the sheets they can see, plus the ones you tick `👁`,
@@ -364,7 +374,7 @@ A backup or a pack is one ordinary ZIP file (any archive tool opens it):
 | Entry | Content |
 |---|---|
 | `manifest.json` | `{ "format": "foxyverse-vtt", "formatVersion": 1, "kind": "table" or "pack", "name", "created", "appVersion" }` |
-| `data.json` | the content: rules, slots, scenes, tokens, sheets with their rights, chat, journal, compendium, sounds and campaign references (a backup); the ticked items, spells, sheets, maps, journal entries, sounds and optional system (a pack) |
+| `data.json` | the content: rules, slots, scenes, tokens, sheets with their rights, chat, journal, compendium, sounds, notes and campaign references (a backup); the ticked items, spells, sheets, maps, journal entries, sounds and optional system (a pack) |
 | `files/<sha256>.<ext>` | every uploaded file the data points to |
 
 Files are written and read **as streams** (a big map or sound is never held whole in memory), with no extra dependency. `formatVersion` goes up when the content changes in a way an older server cannot read:
@@ -405,7 +415,7 @@ The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are 
 
     server/engine.js    formula language       server/rules.js   system validation, rolls, equipment, damage
     server/index.js     HTTP, live updates, API   server/db.js   SQLite schema and migrations
-    public/             the client (vanilla JS, no build step); the pure modules vision.js, walls.js, tp.js, slots.js,
+    public/             the client (vanilla JS, no build step); the pure modules vision.js, walls.js, tp.js, slots.js, textedit.js,
                         format.js and layout.js are shared with the server and the tests
     public/icons/       your icon set (door.svg, light.svg, antilight.svg and tp.svg are placeholders: replace them, same names, square)
     system/             the default Foxyverse system

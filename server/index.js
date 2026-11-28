@@ -439,6 +439,7 @@ tbl('DELETE', '/slots/:id', 'gm', ({ table, params }) => {
   const s = slotIn(table, params.id);
   dropPlayer(s.id, 'kicked');
   db.prepare('DELETE FROM slots WHERE id = ?').run(s.id); // its sheet rights go with it
+  db.prepare('DELETE FROM notes WHERE table_id = ? AND owner = ?').run(table.id, `slot:${s.id}`); // and its private notes
   broadcast(table.id, { type: 'refresh' });
   return { ok: true };
 });
@@ -777,6 +778,34 @@ tbl('POST', '/typing', 'player', ({ user, table, by, body }) => {
   if (on) typing.set(by, who); else typing.delete(by);
   broadcast(table.id, typingEvent(by, who, on)); // its own page ignores it (key)
   return { ok: true };
+});
+// ---- notes (ROADMAP 4 §5.2): each player's private notes (by player slot, so they follow the player to another device), the GM's own
+// (one for every GM of the table), and the shared notes of the whole table. Shared notes are saved only over the version the page started
+// from ("rev"); otherwise 409 with the current text, and the page offers to merge or reload: nobody's text is ever overwritten silently.
+const NOTE_MAX = 100_000;
+const noteOwner = (u) => (u.role === 'gm' ? 'gm' : `slot:${u.id}`);
+const noteRow = (tableId, owner) => db.prepare('SELECT * FROM notes WHERE table_id = ? AND owner = ?').get(tableId, owner);
+const noteView = (r) => ({ body: r?.body ?? '', rev: r?.rev ?? 0, updated: r?.updated ?? null, by: r?.by_name ?? null });
+function writeNote(tableId, owner, text, byName) {
+  const cur = noteRow(tableId, owner), rev = (cur?.rev ?? 0) + 1;
+  db.prepare('INSERT INTO notes (table_id, owner, body, rev, updated, by_name) VALUES (?,?,?,?,?,?) ON CONFLICT(table_id, owner) DO UPDATE SET body = excluded.body, rev = excluded.rev, updated = excluded.updated, by_name = excluded.by_name')
+    .run(tableId, owner, String(text ?? '').slice(0, NOTE_MAX), rev, now(), byName);
+  return noteRow(tableId, owner);
+}
+const whoName = (u) => (u.role === 'gm' ? GM.name : u.name);
+tbl('GET', '/notes', 'player', ({ user, table }) => ({ mine: noteView(noteRow(table.id, noteOwner(user))), shared: noteView(noteRow(table.id, 'shared')) }));
+tbl('PUT', '/notes/mine', 'player', ({ user, table, by, body }) => {
+  const view = noteView(writeNote(table.id, noteOwner(user), body.body, whoName(user)));
+  // the same player (or another GM) on another page sees it too; nobody else
+  broadcast(table.id, { type: 'note', scope: 'mine', data: view, by }, (u) => u.role === user.role && (u.role === 'gm' || u.id === user.id));
+  return view;
+});
+tbl('PUT', '/notes/shared', 'player', ({ user, table, by, body }) => {
+  const cur = noteRow(table.id, 'shared');
+  if (Number(body.rev) !== (cur?.rev ?? 0)) throw Object.assign(new HttpError(409, 'Someone changed the shared notes meanwhile'), { data: { note: noteView(cur) } });
+  const view = noteView(writeNote(table.id, 'shared', body.body, whoName(user)));
+  broadcast(table.id, { type: 'note', scope: 'shared', data: view, by });
+  return view;
 });
 /** A page closed while typing: tell the others it stopped. */
 function stopTyping(cid) { const t = typing.get(cid); if (t) { typing.delete(cid); broadcast(t.tableId, typingEvent(cid, t, false)); } }
@@ -1301,6 +1330,8 @@ function tableData(table) {
     journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
     compendium: comp.map((c) => ({ id: c.id, kind: c.kind, name: c.name, data: jparse(c.data, {}), visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, sourceId: c.source_id, sourceUpdated: c.source_updated, created: c.created, updated: c.updated })),
     sounds: all('SELECT * FROM sounds WHERE table_id = ? ORDER BY id').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created })),
+    // ROADMAP 4 §5.2: the shared notes, the GM's and every player's private notes (owner: 'shared', 'gm' or the slot id)
+    notes: all('SELECT * FROM notes WHERE table_id = ? ORDER BY owner').map((n) => ({ owner: n.owner.startsWith('slot:') ? Number(n.owner.slice(5)) : n.owner, body: n.body, updated: n.updated, by: n.by_name })),
   };
 }
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -1379,6 +1410,10 @@ function importTable(d, { name, slug }) {
       insertComp(tableId, c.kind, cname, data, { visible: c?.visible, auto: c?.auto, campaignId: campOf(c?.campaignId), sourceId: src?.id ?? null, sourceUpdated: src ? Number(c?.sourceUpdated) || null : null });
     }
     for (const s of list(d.sounds)) insertSound(tableId, s);
+    for (const n of list(d.notes)) { // older backups have none
+      const owner = n?.owner === 'shared' || n?.owner === 'gm' ? n.owner : slotMap.has(n?.owner) ? `slot:${slotMap.get(n.owner)}` : null;
+      if (owner && typeof n.body === 'string') db.prepare('INSERT OR REPLACE INTO notes (table_id, owner, body, rev, updated, by_name) VALUES (?,?,?,1,?,?)').run(tableId, owner, n.body.slice(0, NOTE_MAX), Number(n.updated) || now(), n.by ? String(n.by).slice(0, 60) : null);
+    }
     db.exec('COMMIT');
     return adminTableView(getRow('game_tables', tableId));
   } catch (e) { db.exec('ROLLBACK'); throw e; }

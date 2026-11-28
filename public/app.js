@@ -1,4 +1,6 @@
-import { h, $, $$, api, request, setApiBase, eventsUrl, CLIENT_ID, upload, toast, debounce, t, setLang, getLang, inline, markdown, setKnownRollTypes, ask, listContinuation } from './lib.js';
+import { h, $, $$, api, request, setApiBase, eventsUrl, CLIENT_ID, upload, toast, debounce, t, setLang, getLang, inline, markdown, setKnownRollTypes, ask, choose } from './lib.js';
+import { createEditor, dropEditor, editorState } from './editor.js';
+import { mergeText } from './textedit.js';
 import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
@@ -313,6 +315,7 @@ function onEvent(ev) {
     return;
   }
   if (type === 'typing') return onTyping(ev);
+  if (type === 'note') return onNote(ev);
 }
 
 // ------------------------------------------------------------------ shell
@@ -673,9 +676,9 @@ function gmNav() {
 }
 
 // The user's own icons (design-reference/icons) on the tabs, as in the plugin.
-const TAB_ICON = { sheets: 'bio', journal: 'notes', rules: 'stats', comp: 'inventory', table: 'tab', system: 'settings', map: 'tab' };
+const TAB_ICON = { sheets: 'bio', notes: 'edit', journal: 'notes', rules: 'stats', comp: 'inventory', table: 'tab', system: 'settings', map: 'tab' };
 // ROADMAP 3 §3.1: the journal tab is the GM's; players read the entries they may see in the compendium.
-const tabList = () => (S.mapMode ? [['map', t('mapLibrary')]] : [['sheets', t('sheets')], ...(isGM() ? [['journal', t('journal')]] : []), ['rules', t('rules')], ['comp', t('compendium')],
+const tabList = () => (S.mapMode ? [['map', t('mapLibrary')]] : [['sheets', t('sheets')], ['notes', t('notesTab')], ...(isGM() ? [['journal', t('journal')]] : []), ['rules', t('rules')], ['comp', t('compendium')],
   ...(isGM() ? [['table', t('table')], ['sound', t('sound')], ['system', t('system')]] : [])]);
 const tabLabel = (id) => tabList().find(([x]) => x === id)?.[1] ?? id;
 /** What a tab needs when it comes into view. */
@@ -699,7 +702,7 @@ function renderDock() {
     panelEl, footEl);
   renderPanel(); renderFoot();
 }
-const PANELS = () => ({ map: mapPanel, sheets: sheetsPanel, journal: journalPanel, rules: rulesPanel, table: tablePanel, sound: soundPanel, comp: compPanel, system: systemPanel });
+const PANELS = () => ({ map: mapPanel, sheets: sheetsPanel, notes: notesPanel, journal: journalPanel, rules: rulesPanel, table: tablePanel, sound: soundPanel, comp: compPanel, system: systemPanel });
 /** Is this tab on screen (docked or floating)? */
 const shown = (id) => (S.tab === id && !floats.has(id)) || floats.has(id);
 /** Is this element inside the docked panel or a floating window? */
@@ -1297,7 +1300,9 @@ function sheetView(a, { floating = false } = {}) {
 
   const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
   const money = section(t('currency'), h('div', { class: 'line' }, ['pc', 'pa', 'po'].map((k) => h('label', {}, k.toUpperCase(), field(a, d.currency, k, 'int', { min: 0, class: 'n wide' })))));
-  const notes = section(t('notes'), field(a, d, 'notes', 'area', { rows: 6 }));
+  // the Background (data key "notes"): the shared text editor, read-only on a view-only sheet
+  const notes = section(t('notes'), createEditor({ key: `bg:${a.id}`, value: d.notes, readOnly: a.perm === 'view', rows: 8,
+    onSave: (text) => { d.notes = text; saveActor(a); }, onRoll: (c) => doRoll(c, a.perm === 'edit' ? a.id : undefined), rollTypes }));
   const gm = isGM() && section('GM', h('div', { class: 'line' },
     viewScene() && h('button', { title: t('placeTokenHint'), onclick: () => placeToken(a) }, t('placeToken')),
     eyeBtn('npc', a),
@@ -1565,6 +1570,60 @@ function journalPanel() {
     !S.journals.length && h('p', { class: 'hint' }, t('empty')),
     h('ul', { class: 'list' }, S.journals.map((x) => h('li', {}, h('button', { class: 'row', onclick: () => { S.journalId = x.id; S.journalEdit = false; renderPanel(); } }, h('b', {}, x.title), isGM() && h('span', { class: 'dim right' }, visLabel(x) + (x.campaignId ? ' · ' + (S.campaigns.find((c) => c.id === x.campaignId)?.name ?? '') : '')))))));
 }
+/** Roll types for the editor's roll button form: stats, roll types, quick rolls of this table's system. */
+const rollTypes = () => !S.system ? [] : [
+  ...S.system.stats.map((x) => [x.id, x.label?.[getLang()] ?? x.label ?? x.id]),
+  ...S.system.rollTypes.map((x) => [x.id, x.label?.[getLang()] ?? x.label ?? x.id]),
+  ...S.system.quickRolls.map((x) => [x.id, x.label?.[getLang()] ?? x.label ?? x.id])].map(([id, l]) => [id, typeof l === 'string' ? l : id]);
+
+// ------------------------------------------------------------------ notes (ROADMAP 4 §5.2)
+// "Mine": this player's private notes (kept by the server for the player slot, so they follow the player), or the GM's own.
+// "Shared": one text for the whole table. Saving it checks nobody saved meanwhile; if somebody did, merge or reload, never overwrite.
+const loadNotes = guard(async () => { S.notes = await api('GET', '/notes'); if (shown('notes')) renderPanel('notes'); });
+function notesPanel() {
+  if (!S.notes) { loadNotes(); return h('div', { class: 'pad' }, h('p', { class: 'hint' }, '…')); }
+  const shared = S.notes.shared, editing = editorState('note:shared')?.editing;
+  const changedMeanwhile = editing && (editorState('note:shared').meta.rev ?? shared.rev) !== shared.rev;
+  return h('div', { class: 'pad notes-panel' },
+    h('section', { class: 'sec' }, h('h3', {}, t(isGM() ? 'notesGm' : 'notesMine')), h('p', { class: 'hint' }, t(isGM() ? 'notesGmHint' : 'notesMineHint')),
+      createEditor({ key: 'note:mine', value: S.notes.mine.body, rows: 10, rollTypes, onRoll: (c) => doRoll(c),
+        onSave: async (text) => { try { S.notes.mine = await api('PUT', '/notes/mine', { body: text }); return true; } catch (e) { toast(e.message); return false; } } })),
+    h('section', { class: 'sec' }, h('h3', {}, t('notesShared')),
+      h('p', { class: 'hint' }, t('notesSharedHint'), shared.by && shared.updated ? ` · ${t('lastEditBy').replace('{name}', shared.by)} ${new Date(shared.updated).toLocaleString(getLang())}` : ''),
+      createEditor({ key: 'note:shared', value: shared.body, rows: 12, rollTypes, onRoll: (c) => doRoll(c),
+        notice: changedMeanwhile ? t('notesChangedMeanwhile').replace('{name}', shared.by ?? '?') : null,
+        onEdit: (meta) => { meta.rev = S.notes.shared.rev; },
+        onSave: saveShared })));
+}
+/** Save the shared notes over the version this page started from; on a conflict, offer to merge (then read it again) or to reload. */
+async function saveShared(text, base, meta) {
+  try {
+    S.notes.shared = await api('PUT', '/notes/shared', { body: text, rev: meta.rev ?? S.notes.shared.rev });
+    return true;
+  } catch (e) {
+    if (e.status !== 409 || !e.data?.note) { toast(e.message); return false; }
+    const theirs = e.data.note; S.notes.shared = theirs;
+    const pick = await choose(t('notesConflict').replace('{name}', theirs.by ?? '?'), [['merge', t('merge')], ['reload', t('reloadTheirs')], [null, t('cancel')]]);
+    if (pick === 'merge') {
+      const m = mergeText(base, text, theirs.body);
+      meta.rev = theirs.rev; // the merge is based on their version now
+      if (m.conflicts) toast(t('mergeConflicts').replace('{n}', m.conflicts), false);
+      renderPanel('notes');
+      document.querySelector('.tx[data-key="note:shared"]')?.setDraft?.(m.text, theirs.body);
+      return false; // stays in edit mode: read the merge, then save
+    }
+    if (pick === 'reload') { dropEditor('note:shared'); renderPanel('notes'); return false; }
+    renderPanel('notes'); return false; // keep editing, nothing lost
+  }
+}
+function onNote(ev) {
+  if (!S.notes || ev.by === CLIENT_ID) return;
+  S.notes[ev.scope] = ev.data;
+  if (!shown('notes')) return;
+  // somebody saved while this page is editing that text: keep typing undisturbed; saving will offer to merge (nothing is overwritten)
+  if (editorState(`note:${ev.scope}`)?.editing) { if (ev.scope === 'shared') toast(t('notesChangedMeanwhile').replace('{name}', ev.data.by ?? '?'), false); return; }
+  renderPanel('notes');
+}
 function journalBody(j) {
   return h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
     markdown(j.body, (c) => { S.modal = null; renderModal(); doRoll(c); }));
@@ -1573,10 +1632,14 @@ function journalView(j) {
   return h('div', { class: 'pad' },
     h('div', { class: 'line' }, h('button', { class: 'quiet', onclick: () => { S.journalId = null; renderPanel(); } }, '← ' + t('back')), h('h3', { class: 'grow' }, j.title)),
     isGM() && h('div', { class: 'line' },
-      h('button', { onclick: () => { S.journalEdit = true; renderPanel(); } }, t('edit')),
+      h('button', { onclick: () => { S.journalEdit = true; renderPanel(); } }, t('entrySettings')),
       eyeBtn('journal', j),
       h('button', { class: 'danger', onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await api('DELETE', '/journals/' + j.id); S.journalId = null; }) }, t('del'))),
-    journalBody(j));
+    isGM() ? h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
+      // the GM writes the entry in place with the shared editor (ROADMAP 4 §5.1)
+      createEditor({ key: `journal:${j.id}`, value: j.body, rows: 14, rollTypes, onRoll: (c) => doRoll(c),
+        onSave: async (text) => { try { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { body: text })); return true; } catch (e) { toast(e.message); return false; } } }))
+      : journalBody(j));
 }
 function journalForm(j) {
   const d = { title: j.title, body: j.body, image: j.image, campaignId: j.campaignId ?? null, mode: j.visibility === 'all' ? 'all' : Array.isArray(j.visibility) ? 'custom' : 'gm', users: Array.isArray(j.visibility) ? [...j.visibility] : [] };
@@ -1591,7 +1654,7 @@ function journalForm(j) {
     h('button', { class: 'quiet', onclick: () => { d.image = null; toast(t('saved'), false); } }, t('del') + ' ' + t('image').toLowerCase()));
   return h('div', { class: 'pad' },
     h('input', { type: 'text', class: 'title', value: d.title, oninput: (e) => { d.title = e.target.value; } }),
-    img, h('textarea', { rows: 14, placeholder: t('body') + ' — **gras**, # titre, - liste, [str +2|label]', oninput: (e) => { d.body = e.target.value; } }, d.body),
+    img, createEditor({ key: `journalform:${j.id}`, form: true, value: d.body, rows: 14, rollTypes, onInput: (v) => { d.body = v; } }),
     h('div', { class: 'line' }, t('visibility'), modeSel), picks,
     h('div', { class: 'line' }, t('campaign'), (() => { const sel = h('select', { onchange: (e) => { d.campaignId = e.target.value ? Number(e.target.value) : null; } }, h('option', { value: '' }, t('noCampaign')), S.campaigns.map((c) => h('option', { value: c.id }, c.name))); sel.value = d.campaignId ?? ''; return sel; })()),
     h('div', { class: 'line' },

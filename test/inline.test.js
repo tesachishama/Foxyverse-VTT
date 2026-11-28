@@ -27,7 +27,7 @@ test('inline renders a spell description: text, **bold** and two roll buttons th
 });
 
 test('ROADMAP 4 §2.7: *italic*, **bold**, __underline__ (nested too); formulas keep their "*"', async () => {
-  const { markdown, listContinuation } = await import('../public/lib.js');
+  const { markdown } = await import('../public/lib.js');
   const tags = (out) => out.filter((n) => typeof n !== 'string').map((n) => n.tag);
   assert.deepEqual(tags(inline('a *b* c **d** e __f__', () => {})), ['em', 'strong', 'u']);
   const nested = inline('**bold *and italic* too**', () => {}).find((n) => n.tag === 'strong');
@@ -43,9 +43,4 @@ test('ROADMAP 4 §2.7: *italic*, **bold**, __underline__ (nested too); formulas 
   const md = markdown('# T\n- a\n- b\n3. c\n4. d\ntext', () => {});
   assert.deepEqual(md.kids.map((k) => k.tag), ['h4', 'ul', 'ol', 'p']);
   assert.equal(md.kids[2].attrs.start, '3');
-  // Enter in a list continues it (numbered: the next number); on an empty item it leaves the list
-  assert.deepEqual(listContinuation('- milk'), { insert: '\n- ' });
-  assert.deepEqual(listContinuation('  2. eggs'), { insert: '\n  3. ' });
-  assert.deepEqual(listContinuation('- '), { clear: true });
-  assert.equal(listContinuation('plain'), null);
 });

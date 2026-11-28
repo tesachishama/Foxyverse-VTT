@@ -64,6 +64,19 @@ export function ask(message, { input } = {}) {
     (field || wrap.querySelector('button.primary')).focus();
   });
 }
+/** A choice between a few buttons: choose(message, [[value, label], ...]) -> Promise<value | null> (null: Escape or a click outside). */
+export function choose(message, options) {
+  return new Promise((resolve) => {
+    const done = (v) => { wrap.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+    const wrap = h('div', { class: 'modal ask', onclick: (e) => { if (e.target === e.currentTarget) done(null); } },
+      h('div', { class: 'modal-card' }, h('p', {}, message),
+        h('div', { class: 'line' }, options.map(([v, label], i) => h('button', { class: i === 0 ? 'primary' : '', onclick: () => done(v) }, label)))));
+    document.body.append(wrap);
+    document.addEventListener('keydown', key, true);
+    wrap.querySelector('button.primary')?.focus();
+  });
+}
 export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 // ------------------------------------------------------------------ i18n
@@ -104,6 +117,8 @@ const DICT = {
     seeMore: 'Voir plus', chatSmaller: 'Texte du chat plus petit', chatBigger: 'Texte du chat plus grand', chatSoundHint: 'Son à chaque nouveau message des autres (clic : couper / remettre)', typingOne: '{names} écrit…', typingMany: '{names} écrivent…',
     resizeSide: 'Glisser : largeur · double-clic : largeur par défaut',
     searchSheets: 'Chercher une fiche (nom ou @alias)…', modStepHint: 'Ajouter au modificateur', hideName: 'Masquer le nom aux joueurs', hideNameHint: 'Les joueurs voient « ??? » partout (jeton, chat, compendium, pop-ups). Toi, tu vois toujours le vrai nom.', hideImage: 'Masquer l’image aux joueurs', hideImageHint: 'Les joueurs voient une image par défaut à la place du portrait et du jeton.',
+    emptyText: 'Rien d’écrit pour l’instant.', editorHint: 'Markdown : **gras**, *italique*, __souligné__, # titre, - liste, 1. liste, [pdmg 2d6 | libellé]', bold: 'Gras', italic: 'Italique', underline: 'Souligné', heading: 'Titre', bulletList: 'Liste à puces', numberedList: 'Liste numérotée', rollButton: 'Bouton de jet', rollLabel: 'Libellé', rollType: 'Type de jet', formula: 'Formule', preview: 'Aperçu :', insert: 'Insérer',
+    notesTab: 'Notes', notesMine: 'Mes notes', notesGm: 'Notes du MJ', notesMineHint: 'Privées : toi seul les vois, sur tous tes appareils.', notesGmHint: 'Privées : seuls les MJ de cette table les voient.', notesShared: 'Notes communes', notesSharedHint: 'Toute la table (et le MJ) les lit et les modifie.', lastEditBy: 'modifiées par {name} le', notesChangedMeanwhile: '{name} a enregistré les notes communes pendant que tu écris. À l’enregistrement, tu pourras fusionner.', notesConflict: '{name} a modifié les notes communes depuis que tu as commencé. Fusionner les deux versions (tu les reliras avant d’enregistrer) ou recharger la sienne (tes changements sont perdus) ?', merge: 'Fusionner', reloadTheirs: 'Recharger', mergeConflicts: '{n} passage(s) modifié(s) des deux côtés : les deux versions sont gardées l’une après l’autre. Relis avant d’enregistrer.', entrySettings: 'Réglages',
     newChar: 'Nouveau personnage', back: 'Retour', del: 'Supprimer', confirmDel: 'Supprimer définitivement ?', placeToken: 'Poser un jeton',
     level: 'Niveau', cls: 'Classe', element: 'Élément', owner: 'Joueur',
     hp: 'PV', temp: 'Temp.', mp: 'Mana', fav: 'Faveurs', actions: 'Actions', defP: 'DP', defM: 'DM',
@@ -264,6 +279,8 @@ const DICT = {
     seeMore: 'See more', chatSmaller: 'Smaller chat text', chatBigger: 'Bigger chat text', chatSoundHint: 'A sound for every new message from others (click: mute / unmute)', typingOne: '{names} is typing…', typingMany: '{names} are typing…',
     resizeSide: 'Drag: width · double-click: default width',
     searchSheets: 'Search a sheet (name or @alias)…', modStepHint: 'Add to the modifier', hideName: 'Hide the name from players', hideNameHint: 'Players see "???" everywhere (token, chat, compendium, pop-ups). You always see the real name.', hideImage: 'Hide the picture from players', hideImageHint: 'Players see a default picture instead of the portrait and the token.',
+    emptyText: 'Nothing written yet.', editorHint: 'Markdown: **bold**, *italic*, __underlined__, # heading, - list, 1. list, [pdmg 2d6 | label]', bold: 'Bold', italic: 'Italic', underline: 'Underlined', heading: 'Heading', bulletList: 'Bullet list', numberedList: 'Numbered list', rollButton: 'Roll button', rollLabel: 'Label', rollType: 'Roll type', formula: 'Formula', preview: 'Preview:', insert: 'Insert',
+    notesTab: 'Notes', notesMine: 'My notes', notesGm: 'GM notes', notesMineHint: 'Private: only you see them, on all your devices.', notesGmHint: 'Private: only the GMs of this table see them.', notesShared: 'Shared notes', notesSharedHint: 'The whole table (and the GM) reads and edits them.', lastEditBy: 'changed by {name} on', notesChangedMeanwhile: '{name} saved the shared notes while you are writing. When you save, you can merge.', notesConflict: '{name} changed the shared notes since you started. Merge both versions (you will read it before saving) or reload theirs (your changes are lost)?', merge: 'Merge', reloadTheirs: 'Reload', mergeConflicts: '{n} part(s) changed on both sides: both versions are kept one after the other. Read it before saving.', entrySettings: 'Settings',
     newChar: 'New character', back: 'Back', del: 'Delete', confirmDel: 'Delete for good?', placeToken: 'Place token',
     level: 'Level', cls: 'Class', element: 'Element', owner: 'Player',
     hp: 'HP', temp: 'Temp', mp: 'Mana', fav: 'Favors', actions: 'Actions', defP: 'DP', defM: 'DM',
@@ -465,11 +482,4 @@ export function markdown(text, onRoll) {
     else if (line.trim()) root.append(h('p', {}, inline(line, onRoll)));
   }
   return root;
-}
-/** Markdown list editing (the text editor): what Enter does on a line. null: a plain new line; else the text to put instead. */
-export function listContinuation(line) {
-  const b = /^(\s*)([-*])\s+(.*)$/.exec(line), n = /^(\s*)(\d{1,4})([.)])\s+(.*)$/.exec(line);
-  if (b) return b[3].trim() ? { insert: `\n${b[1]}${b[2]} ` } : { clear: true }; // an empty item ends the list
-  if (n) return n[4].trim() ? { insert: `\n${n[1]}${Number(n[2]) + 1}${n[3]} ` } : { clear: true };
-  return null;
 }
