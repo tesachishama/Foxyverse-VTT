@@ -56,8 +56,12 @@ function tokenDead(t) {
 }
 /** Darkvision comes from the linked sheet (a toggle on the sheet). */
 const tokenDarkvision = (t) => !!t.actor_id && jparse(getRow('actors', t.actor_id)?.data, {}).darkvision === true;
-const tokenView = (t) => ({ id: t.id, sceneId: t.scene_id, name: t.name, x: t.x, y: t.y, size: t.size, image: t.image, color: t.color, actorId: t.actor_id, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight,
-  life: t.life ?? 'auto', dead: tokenDead(t), pc: isPlayerCharacter(t), darkvision: tokenDarkvision(t) });
+/** A token as u may see it: a hidden NPC name shows "???", a hidden picture the app's default one (ROADMAP 4 §4.5-4.6). */
+function tokenView(t, u = GM) {
+  const k = t.actor_id && u?.role !== 'gm' ? maskOf(u, getRow('actors', t.actor_id)) : NO_MASK;
+  return { id: t.id, sceneId: t.scene_id, name: k.name ? UNKNOWN_NAME : t.name, x: t.x, y: t.y, size: t.size, image: k.image ? UNKNOWN_IMAGE : t.image, color: t.color, actorId: t.actor_id, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight,
+    life: t.life ?? 'auto', dead: tokenDead(t), pc: isPlayerCharacter(t), darkvision: tokenDarkvision(t) };
+}
 /** A player's token: some player has the edit right on its sheet (its light can beat an anti-light, see public/walls.js). */
 const isPlayerCharacter = (t) => !!t.actor_id && !!db.prepare("SELECT 1 FROM actor_perms WHERE actor_id = ? AND level = 'edit'").get(t.actor_id);
 const soundView = (s) => { const yt = youtubeId(s.url); return { id: s.id, name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, kind: yt ? 'youtube' : 'file', ...(yt ? { videoId: yt } : {}),
@@ -88,9 +92,35 @@ function namesSeenBy(u, tableId) {
 }
 /** Players see an entry when the GM ticked "visible", or when it is on a sheet they can edit or view. */
 const canSeeComp = (u, c, names) => u.role === 'gm' || !!c.visible || (names ?? namesSeenBy(u, c.table_id)).has(`${c.kind}:${compKey(c.name)}`);
-const npcsOf = (tableId) => db.prepare('SELECT id, name, data FROM actors WHERE table_id = ? AND shown = 1 ORDER BY name COLLATE NOCASE').all(tableId)
-  .map((a) => ({ id: a.id, name: a.name, portrait: tokenImage(jparse(a.data, {})) }));
-const chatView = (m) => ({ id: m.id, userId: m.user_id, userName: m.user_name, byGm: m.user_id === GM.id, actorId: m.actor_id, whisper: m.whisper, body: JSON.parse(m.body), ts: m.ts });
+const npcsOf = (tableId, u = GM) => db.prepare('SELECT * FROM actors WHERE table_id = ? AND shown = 1 ORDER BY name COLLATE NOCASE').all(tableId)
+  .map((a) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : tokenImage(jparse(a.data, {})) }; });
+/**
+ * A chat message as u may see it. The speaker's name and picture come from the sheet (by id) when the message is sent, not from what was
+ * stored: a renamed sheet shows its new name, and a hidden NPC name or picture is masked in the past messages too (ROADMAP 4 §4.5).
+ */
+function chatView(m, u = GM) {
+  const body = JSON.parse(m.body), sheets = new Map();
+  const sheet = (id) => { if (!id) return null; if (!sheets.has(id)) { const r = getRow('actors', id); sheets.set(id, r && r.table_id === m.table_id ? r : null); } return sheets.get(id); };
+  const look = (id) => { const r = sheet(id); return r ? lookOf(u, r) : null; };
+  const own = look(m.actor_id);
+  if (body.t === 'roll') {
+    if (own) { body.actorName = own.name; body.avatar = own.avatar; } else body.actorName ??= m.user_name;
+  } else if (body.t === 'text') {
+    if (own) { body.name = own.name; body.avatar = own.avatar; }
+  } else if (body.t === 'narration') {
+    for (const p of body.parts ?? []) {
+      const l = !p.narration && look(p.actorId);
+      if (l) { p.name = l.name; p.avatar = l.avatar; } else if (!p.narration) p.name ??= p.actorId ? '—' : m.user_name;
+    }
+  } else if (body.t === 'info') {
+    if (body.cast) { // "X casts Y (cost)": built when sent, with the name u may see
+      const c = body.cast;
+      body.text = `${own?.name ?? m.user_name} casts ${c.spell} (${c.cost || 'free'})${c.armed ? ' [armed]' : ''}`;
+    } else if (own?.mask.name) body.text = String(body.text ?? '').split(sheet(m.actor_id).name).join(UNKNOWN_NAME); // older messages kept the name in their text
+  }
+  for (const a of body.applied ?? []) { const l = look(a.actorId); if (l) a.name = l.name; } // "Gwen: took 5 damage"
+  return { id: m.id, userId: m.user_id, userName: m.user_name, byGm: m.user_id === GM.id, actorId: m.actor_id, whisper: m.whisper, body, ts: m.ts };
+}
 const canSeeChat = (u, m) => !m.whisper || u.role === 'gm' || m.user_id === u.id;
 
 // ---- per-sheet rights: for each player slot of the table, "edit", "view" or nothing (invisible). The GM can do everything.
@@ -99,12 +129,27 @@ const permsOf = (actorId) => Object.fromEntries(db.prepare('SELECT slot_id, leve
 const permOf = (u, actorId) => (u.role === 'gm' ? 'edit' : db.prepare('SELECT level FROM actor_perms WHERE actor_id = ? AND slot_id = ?').get(actorId, u.id)?.level ?? 'none');
 const canSeeActor = (u, row) => permOf(u, row.id) !== 'none';
 const canEditActor = (u, row) => permOf(u, row.id) === 'edit';
+// ---- hidden NPC names and pictures (ROADMAP 4 §4.5-4.6). Applied when each piece of data is sent to a player (history, live events,
+// compendium, pop-ups, tokens), from the sheet's id: what is stored never holds the masked name, and a box ticked later also covers the past.
+// Players with the edit right on the sheet are not concerned (it is theirs); the GM always sees everything.
+const UNKNOWN_NAME = '???', UNKNOWN_IMAGE = '/icons/unknown.svg';
+const NO_MASK = Object.freeze({ name: false, image: false });
+function maskOf(u, row) {
+  if (!row || !u || u.role === 'gm') return NO_MASK;
+  const d = jparse(row.data, {});
+  if (!d.hideName && !d.hideImage) return NO_MASK;
+  if (permOf(u, row.id) === 'edit') return NO_MASK;
+  return { name: !!d.hideName, image: !!d.hideImage };
+}
+/** A sheet's name and chat picture as player u may see them. */
+const lookOf = (u, row) => { const k = maskOf(u, row); return { name: k.name ? UNKNOWN_NAME : row.name, avatar: k.image ? UNKNOWN_IMAGE : avatarOf(row), mask: k }; };
 function actorView(row, u) {
   const sys = getSystem(row.table_id);
   const data = sanitizeActorData(JSON.parse(row.data), sys);
   const c = actorContext(sys, data);
-  const gm = u.role === 'gm';
-  return { id: row.id, name: row.name, perm: permOf(u, row.id), perms: gm ? permsOf(row.id) : undefined, alias: gm ? row.alias ?? '' : undefined, shown: gm ? !!row.shown : undefined, campaignId: gm ? row.campaign_id ?? null : undefined, data,
+  const gm = u.role === 'gm', k = maskOf(u, row);
+  if (k.image) { data.portrait = UNKNOWN_IMAGE; data.token = UNKNOWN_IMAGE; }
+  return { id: row.id, name: k.name ? UNKNOWN_NAME : row.name, perm: permOf(u, row.id), perms: gm ? permsOf(row.id) : undefined, alias: gm ? row.alias ?? '' : undefined, shown: gm ? !!row.shown : undefined, campaignId: gm ? row.campaign_id ?? null : undefined, data,
     computed: { stats: c.stats, derived: c.derived, errors: c.errors, pdef: c.pdef, mdef: c.mdef, points: pointBudget(sys, data) } };
 }
 
@@ -162,13 +207,13 @@ const sceneOf = (id) => getRow('scenes', id);
 const pushToken = (row, by, path = null) => {
   const sc = sceneOf(row.scene_id); if (!sc?.table_id) return;
   const pub = !!sc.active && !row.hidden;
-  broadcast(sc.table_id, { type: 'token', op: 'upsert', data: tokenView(row), by, ...(path ? { path } : {}) }, (u) => u.role === 'gm' || pub);
+  broadcast(sc.table_id, (u) => ({ type: 'token', op: 'upsert', data: tokenView(row, u), by, ...(path ? { path } : {}) }), (u) => u.role === 'gm' || pub);
   if (!pub) broadcast(sc.table_id, { type: 'token', op: 'delete', data: { id: row.id }, by }, (u) => u.role !== 'gm');
 };
 const pushJournal = (row) => { if (row.table_id != null) broadcast(row.table_id, (u) => (canSeeJournal(u, row) ? { type: 'journal', op: 'upsert', data: journalView(row, u) } : { type: 'journal', op: 'delete', data: { id: row.id } })); };
 const pushComp = (row) => broadcast(row.table_id, (u) => (canSeeComp(u, row) ? { type: 'comp', op: 'upsert', data: compView(row, u) } : { type: 'comp', op: 'delete', data: { id: row.id } }));
-const pushNpcs = (tableId) => broadcast(tableId, { type: 'npcs', data: npcsOf(tableId) });
-const pushChat = (row) => broadcast(row.table_id, { type: 'chat', op: 'upsert', data: chatView(row) }, (u) => canSeeChat(u, row));
+const pushNpcs = (tableId) => broadcast(tableId, (u) => ({ type: 'npcs', data: npcsOf(tableId, u) }));
+const pushChat = (row) => broadcast(row.table_id, (u) => ({ type: 'chat', op: 'upsert', data: chatView(row, u) }), (u) => canSeeChat(u, row));
 const playingByTable = new Map(); // table id -> Map(sound id -> { startedAt })
 const playingOf = (tableId) => { if (!playingByTable.has(tableId)) playingByTable.set(tableId, new Map()); return playingByTable.get(tableId); };
 
@@ -336,15 +381,15 @@ tbl('GET', '/state', 'player', ({ user, table }) => {
     scene: scene ? sceneView(scene) : null,
     scenes: gm ? db.prepare('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').all(table.id).map(sceneView) : [],
     tokens: gm ? db.prepare('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ?').all(table.id).map(tokenView)
-      : scene ? db.prepare('SELECT * FROM tokens WHERE scene_id = ?').all(scene.id).filter((t) => !t.hidden).map(tokenView) : [],
+      : scene ? db.prepare('SELECT * FROM tokens WHERE scene_id = ?').all(scene.id).filter((t) => !t.hidden).map((t) => tokenView(t, user)) : [],
     sounds: db.prepare('SELECT * FROM sounds WHERE table_id = ? ORDER BY name').all(table.id).map(soundView),
     playing: [...playingOf(table.id)].map(([id, v]) => ({ id, startedAt: v.startedAt })),
     serverTime: now(),
     journals: db.prepare('SELECT * FROM journals WHERE table_id = ? ORDER BY title').all(table.id).filter((j) => canSeeJournal(user, j)).map((j) => journalView(j, user)),
     compendium: (() => { const names = gm ? null : namesSeenBy(user, table.id); return db.prepare('SELECT * FROM compendium WHERE table_id = ? ORDER BY kind, name COLLATE NOCASE').all(table.id).filter((c) => canSeeComp(user, c, names)).map((c) => compView(c, user)); })(),
-    npcs: npcsOf(table.id),
+    npcs: npcsOf(table.id, user),
     actors: db.prepare('SELECT * FROM actors WHERE table_id = ? ORDER BY name').all(table.id).filter((a) => canSeeActor(user, a)).map((a) => actorView(a, user)),
-    chat: chat.map(chatView),
+    chat: chat.map((m) => chatView(m, user)),
   };
 });
 tbl('GET', '/events', 'player', ({ res, user, table, by }) => {
@@ -548,7 +593,7 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   const sc = sceneOf(cur.scene_id), from = { x: cur.x, y: cur.y };
   if (body.via !== undefined && body.via !== null) {
     const start = ghostStart(jparse(sc?.tps, []), sc?.grid || 70, cur, String(body.via));
-    if (!start) throw Object.assign(new HttpError(409, 'This token is not on a linked teleport cell'), { data: { token: tokenView(cur) } });
+    if (!start) throw Object.assign(new HttpError(409, 'This token is not on a linked teleport cell'), { data: { token: tokenView(cur, user) } });
     Object.assign(from, start);
   }
   // players cannot walk through tangible walls or closed doors (the GM always can). The page sends a move once, on release, with the
@@ -557,7 +602,7 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   if (!waypoints) throw bad('Bad path');
   const way = n.x !== from.x || n.y !== from.y ? [from, ...waypoints, { x: n.x, y: n.y }] : null;
   if (!gm && way && pathBlocked(jparse(sc?.walls, []).map(normWall), way)) {
-    throw Object.assign(new HttpError(409, 'A wall is in the way'), { data: { token: tokenView(cur) } }); // the page snaps back to it
+    throw Object.assign(new HttpError(409, 'A wall is in the way'), { data: { token: tokenView(cur, user) } }); // the page snaps back to it
   }
   if (gm) {
     n.name = body.name !== undefined ? String(body.name).slice(0, 60) : cur.name;
@@ -574,7 +619,7 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   db.prepare('UPDATE tokens SET name=?, x=?, y=?, size=?, image=?, color=?, actor_id=?, hidden=?, vision=?, light=?, sight=?, life=? WHERE id=?').run(m.name, m.x, m.y, m.size, m.image, m.color, m.actor_id, m.hidden, m.vision, m.light, m.sight, m.life ?? 'auto', cur.id);
   const row = getRow('tokens', cur.id), path = way?.map((p) => [p.x, p.y]) ?? null;
   pushToken(row, by, path);
-  return { ...tokenView(row), ...(path ? { path } : {}) };
+  return { ...tokenView(row, user), ...(path ? { path } : {}) };
 });
 tbl('DELETE', '/tokens/:id', 'gm', ({ table, by, params }) => {
   const row = tokenInTable(params.id, table.id); if (!row) throw notFound();
@@ -609,10 +654,12 @@ function editableActor(user, table, id) {
 tbl('PATCH', '/actors/:id', 'player', ({ user, table, by, params, body }) => {
   const cur = editableActor(user, table, params.id), sys = getSystem(table.id);
   const name = body.name !== undefined ? String(body.name).slice(0, 80) || cur.name : cur.name;
-  let data = JSON.parse(cur.data);
+  let data = JSON.parse(cur.data), masksChanged = false;
   if (body.data) { // a higher max (level, stats, gear) raises current HP/mana/favors by the same amount
     const next = sanitizeActorData(body.data, sys);
-    if (user.role !== 'gm') next.manual = sanitizeActorData(data, sys).manual; // the manual mode is the GM's alone
+    const was = sanitizeActorData(data, sys);
+    if (user.role !== 'gm') { next.manual = was.manual; next.hideName = was.hideName; next.hideImage = was.hideImage; } // the manual mode and the masks are the GM's alone
+    else if (next.hideName !== was.hideName || next.hideImage !== was.hideImage) masksChanged = true;
     data = followMax(resourceMaxes(sys, sanitizeActorData(data, sys)), resourceMaxes(sys, next), next);
   }
   if (body.shown !== undefined) { // list it to players in the compendium (name + picture only)
@@ -631,6 +678,7 @@ tbl('PATCH', '/actors/:id', 'player', ({ user, table, by, params, body }) => {
   pushActor(row, by);
   if (body.data) syncCompendium(table);
   if (row.shown || cur.shown) pushNpcs(table.id);
+  if (masksChanged) broadcast(table.id, { type: 'refresh' }, (u) => u.role === 'player'); // tokens, chat, compendium, sheets: everything is sent again, masked
   const oldPortrait = tokenImage(jparse(cur.data, {})), newPortrait = tokenImage(data); // the map tokens follow the sheet's picture
   if (body.data && oldPortrait !== newPortrait) {
     db.prepare('UPDATE tokens SET image = ? WHERE actor_id = ?').run(newPortrait, cur.id);
@@ -668,7 +716,7 @@ tbl('POST', '/actors/:id/cast', 'player', ({ user, table, by, params, body }) =>
   const row = getRow('actors', cur.id);
   pushActor(row, by);
   const cost = [mpSpent && `${mpSpent} mana`, hpSpent && `${hpSpent} HP`].filter(Boolean).join(' + ') || 'free';
-  postChat(table, user, cur.id, null, { t: 'info', text: `${cur.name} casts ${spell.name} (${cost})${spell.armed ? ' [armed]' : ''}` });
+  postChat(table, user, cur.id, null, { t: 'info', cast: { spell: spell.name, cost, armed: !!spell.armed } }); // the text is made by chatView(), with the name each page may see
   return actorView(row, user);
 });
 
@@ -699,25 +747,24 @@ tbl('POST', '/chat', 'player', ({ user, table, by, body }) => {
     let result;
     try { result = executeRoll(sys, cmd, actor ? sanitizeActorData(JSON.parse(actor.data), sys) : null); }
     catch (e) { if (e instanceof FormulaError || e instanceof Error) throw bad(e.message); throw e; }
-    const name = actor?.name ?? user.name;
     // casting a spell (ROADMAP 4 §2.1): the card keeps the spell's effect as it was written then, shown under the result whatever the outcome
     const sp = actor && body.spellId ? sanitizeActorData(JSON.parse(actor.data), sys).spells.find((s) => s.id === String(body.spellId)) : null;
     const spell = sp ? { name: sp.name, effect: sp.effect } : undefined;
-    return chatView(postChat(table, user, actor?.id, whisper, { t: 'roll', actorName: name, avatar: avatarOf(actor), ...result, ...(spell ? { spell } : {}) }));
+    // no name nor picture is stored for a sheet: chatView() takes them from the sheet when sending (ROADMAP 4 §4.5)
+    return chatView(postChat(table, user, actor?.id, whisper, { t: 'roll', ...(actor ? {} : { actorName: user.name }), ...result, ...(spell ? { spell } : {}) }), user);
   }
   const speaker = actorForRoll(user, table, body.actorId);
   if (user.role === 'gm') { // narration: "@Sheet text" lines and "@mj" narration, all in one message
     const actors = db.prepare('SELECT id, name, alias, data FROM actors WHERE table_id = ?').all(table.id);
     const parts = parseNarration(text, actors);
     if (parts) {
-      const byId = new Map(actors.map((a) => [a.id, a]));
       return chatView(postChat(table, user, speaker?.id, whisper, { t: 'narration', parts: parts.map((p) =>
         p.kind === 'narration' ? { narration: true, text: p.text }
-          : p.kind === 'actor' ? { actorId: p.actorId, name: byId.get(p.actorId).name, avatar: avatarOf(byId.get(p.actorId)), text: p.text }
-            : { actorId: speaker?.id ?? null, name: speaker?.name ?? user.name, avatar: avatarOf(speaker), text: p.text }) }));
+          : p.kind === 'actor' ? { actorId: p.actorId, text: p.text }
+            : { actorId: speaker?.id ?? null, ...(speaker ? {} : { name: user.name }), text: p.text }) }), user);
     }
   }
-  return chatView(postChat(table, user, speaker?.id, whisper, { t: 'text', text, avatar: avatarOf(speaker), name: speaker?.name }));
+  return chatView(postChat(table, user, speaker?.id, whisper, { t: 'text', text }), user);
 });
 // "Someone is typing…" (ROADMAP 4 §2.4): one event when a page starts typing, one when it stops (or sends, or closes). Nothing is stored.
 const typing = new Map(); // page id -> { tableId, name, color }
@@ -755,7 +802,7 @@ tbl('POST', '/chat/:id/reroll', 'player', ({ user, table, by, params, body: req 
   db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(next), msg.id);
   if (actorRow && !free) { db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(data), now(), actorRow.id); pushActor(getRow('actors', actorRow.id), by); }
   const row = getRow('chat', msg.id); pushChat(row);
-  return chatView(row);
+  return chatView(row, user);
 });
 tbl('POST', '/chat/:id/apply', 'player', ({ user, table, by, params, body }) => {
   const msg = chatIn(user, table, params.id);
@@ -786,7 +833,7 @@ tbl('POST', '/chat/:id/apply', 'player', ({ user, table, by, params, body }) => 
   }
   db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(roll), msg.id);
   const row = getRow('chat', msg.id); pushChat(row);
-  return chatView(row);
+  return chatView(row, user);
 });
 // Undo one application: gives back exactly what it took (or takes back what it gave); the same roll can be applied again.
 tbl('POST', '/chat/:id/undo', 'player', ({ user, table, by, params, body }) => {
@@ -804,7 +851,7 @@ tbl('POST', '/chat/:id/undo', 'player', ({ user, table, by, params, body }) => {
   entry.undone = true;
   db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(roll), msg.id);
   const row = getRow('chat', msg.id); pushChat(row);
-  return chatView(row);
+  return chatView(row, user);
 });
 tbl('DELETE', '/chat/:id', 'gm', ({ table, params }) => {
   const m = inTable('chat', params.id, table.id); if (!m) throw notFound();
@@ -962,7 +1009,7 @@ tbl('POST', '/actors/:id/show', 'gm', ({ table, params, body }) => { // an NPC: 
   const targets = showTargets(table, body.slots ?? 'all');
   if (body.reveal === true && !row.shown) { db.prepare('UPDATE actors SET shown = 1 WHERE id = ?').run(row.id); row = getRow('actors', row.id); pushNpcs(table.id); }
   const d = jparse(row.data, {});
-  showTo(table, targets, { type: 'show', kind: 'npc', data: { id: row.id, name: row.name, portrait: d.portrait || d.token || null } });
+  showTo(table, targets, (u) => { const k = maskOf(u, row); return { type: 'show', kind: 'npc', data: { id: row.id, name: k.name ? UNKNOWN_NAME : row.name, portrait: k.image ? UNKNOWN_IMAGE : d.portrait || d.token || null } }; });
   return { ok: true, shown: !!row.shown, shownTo: [...targets] };
 });
 
@@ -1025,7 +1072,7 @@ function patchComp(cur, body, sys) {
 }
 tbl('GET', '/compendium', 'player', ({ user, table }) => { // a player's fresh view (what their sheets carry changes all the time)
   const names = user.role === 'gm' ? null : namesSeenBy(user, table.id);
-  return { entries: db.prepare('SELECT * FROM compendium WHERE table_id = ? ORDER BY kind, name COLLATE NOCASE').all(table.id).filter((c) => canSeeComp(user, c, names)).map((c) => compView(c, user)), npcs: npcsOf(table.id) };
+  return { entries: db.prepare('SELECT * FROM compendium WHERE table_id = ? ORDER BY kind, name COLLATE NOCASE').all(table.id).filter((c) => canSeeComp(user, c, names)).map((c) => compView(c, user)), npcs: npcsOf(table.id, user) };
 });
 tbl('POST', '/compendium', 'gm', ({ table, body }) => {
   const kind = body.kind, name = compName(body.name, body.data?.name);

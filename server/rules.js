@@ -116,7 +116,7 @@ export function defaultActorData(sys) {
   const stats = {};
   sys.stats.forEach((s) => { stats[s.id] = { base: sys.character.baseStat, passive: 0 }; });
   const data = { bio: { race: '', class: '', element: '', level: 1 }, stats, hp: { cur: 0, temp: 0 }, mp: { cur: 0 }, fav: { cur: 0 },
-    bonact: 0, bonspe: 0, darkvision: false, talents: [], spells: [], items: [], currency: { pc: 0, pa: 0, po: 0 }, notes: '' };
+    bonact: 0, bonspe: 0, darkvision: false, hideName: false, hideImage: false, talents: [], spells: [], items: [], currency: { pc: 0, pa: 0, po: 0 }, notes: '' };
   return fillResources(sys, data);
 }
 
@@ -165,6 +165,7 @@ export function sanitizeActorData(raw, sys) {
     fav: { cur: int(r.fav?.cur, 0, 999) },
     bonact: int(r.bonact, -99, 99), bonspe: int(r.bonspe, -999, 999),
     darkvision: r.darkvision === true, // sees its whole vision zone without light (in black and white where it is dark)
+    hideName: r.hideName === true, hideImage: r.hideImage === true, // the GM hides this NPC's name / picture from players (ROADMAP 4 §4.5-4.6; only the GM changes them)
     manual: cleanManual(r.manual), // the GM's manual mode: typed maxima, actions and defenses (only the GM changes it, see server/index.js)
     // a ticked talent is a passive modifier on every stat check (see talentModifier)
     talents: list(r.talents, (t) => ({ id: str(t?.id, 16) || newId(), name: str(t?.name, 80), tier: int(t?.tier ?? 0, 0, 20), enabled: t?.enabled === true, description: str(t?.description, 4000) })),

@@ -169,7 +169,9 @@ Mouse wheel zooms, right/middle-drag pans, two-finger pinch works on touch scree
 
 ### 3. Characters and tokens
 **Sheets** tab, *New character* (GM only). Click the round picture to set a **portrait** (the whole character) and frame its round **token** (drag and zoom; or send a ready-made token): the token is what the map, the chat and the NPC list show. Fill stats, level and equipment. In *Player rights* at the bottom of the sheet, give each player **Edit**, **View only** or **None** (the sheet is then invisible to them); then **Place token**: the token **follows the mouse** and is put down with a click on the map (on the grid, by the snapping mode); Esc cancels. Nothing appears for players before that click.
-The GM's sheet list has two automatic sections: **PCs** (a player can edit the sheet) and **NPCs** (the others), each line with `⧉` (open in a window) and `⊕ Token`.
+The GM's sheet list has two automatic sections: **PCs** (a player can edit the sheet) and **NPCs** (the others), each line with the sheet's token, its HP (live), `⧉` (open in a window) and `⊕ Token`.
+The **search box** above it filters both sections by name or `@` alias.
+**Hiding an NPC (GM):** two boxes in the sheet's header, *Hide the name from players* and *Hide the picture from players*. Players then see `???` and a default picture (`public/icons/unknown.svg`) everywhere: token, chat (the past messages too), compendium, pop-ups, and the sheet itself if they may view it. The server does it when it sends each piece of data to a player, from the sheet's id; chat messages never store a sheet's name, so ticking the box later also covers the history. A player who has the *Edit* right on the sheet is not concerned. Backups keep the real names.
 Any sheet you can at least see opens in its **own window** with `⧉` (several at once, read-only when you can only view it); double-click a window's title to fold it.
 Double-click a token to open its sheet. Players move the tokens of the sheets they can edit. Tokens snap to the grid.
 **Moving a token:** while you drag it, nothing is sent; on release the move goes to the server **once**, with the way the token went (going round a wall corner is fine:
@@ -180,6 +182,7 @@ the token running quickly **along that way** (never more than about a second). A
 Select a token (GM) to edit its name, size, linked character, **vision** (cells, 100 by default, 0 = no vision), **light**, its **state**, whether it **shares its sight with all players**, colour, image, or hide it.
 A token whose sheet is at 0 HP or less turns **black and white** (50 % opacity) for everyone and **sees nothing**; the state can force *dead* or *alive*.
 The sheet's **Darkvision** box lets its tokens see without light (see [Fog, vision and darkness](#fog-vision-and-darkness)). The GM also sets each sheet's **`@` alias** there (see below).
+The free text at the bottom of the sheet is the **Background** (the data keeps its old key `notes`). Next to the **roll modifier**, the buttons `−10 −5 −3 −1 +1 +3 +5 +10` add their value to it (the field stays editable).
 The bio has class, element, level and **race**; their labels can be renamed per language in the *System* tab (*Bio labels*).
 **Manual mode (GM):** a box next to *HP / Mana / Favors*, per sheet, unlocks typing max HP, max mana, max favors, actions and both defenses by hand (empty = the formula). Only the GM can turn it on or change it.
 

@@ -395,3 +395,9 @@ h4.fold-head { display: flex; }
 .resize-edge:hover, .resize-edge.on { background: linear-gradient(90deg, transparent 2px, var(--lilac) 2px, var(--lilac) 5px, transparent 5px); }
 body.resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 760px) { .resize-edge { display: none; } }
+/* ROADMAP 4 §4: sheet list search and thumbnails, quick modifier buttons */
+.sheet-search { margin: 8px 0 2px; }
+.sheet-thumb { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; margin-right: 6px; vertical-align: middle; border: 1px solid var(--lilac); }
+.sheet-thumb.none { display: inline-grid; place-items: center; background: var(--raised); color: var(--lilac); font: 600 13px var(--serif); }
+.sheet-row .row { display: flex; align-items: center; gap: 4px; }
+.mod-steps { display: inline-flex; flex-wrap: wrap; gap: 2px; } .mod-steps button { padding: 0 5px; font-size: 12px; min-width: 30px; }

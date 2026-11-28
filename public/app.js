@@ -3,7 +3,7 @@ import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
 import { openTokenCropper } from './tokencrop.js';
-import { signed, tierLabel, damageText, matchesSearch } from './format.js';
+import { signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
@@ -298,7 +298,8 @@ function onEvent(ev) {
     upsert(S.actors, data);
     if (!had) { if (!S.actorId) S.actorId = data.id; renderAll(); return; }
     map.redraw(); renderChatWho();
-    if (shown('sheets') && (S.sheetId === data.id || !S.sheetId)) renderPanel('sheets'); // the open sheet, or the list (its HP column)
+    if (shown('sheets') && S.sheetId === data.id) renderPanel('sheets');
+    else if (shown('sheets') && !S.sheetId) refreshSheetList(); // the list: its HP column (the search keeps its focus)
     renderSheetFloats(actorById(data.id));
     return;
   }
@@ -1145,15 +1146,25 @@ function sheetsPanel() {
   return h('div', { class: 'pad' },
     isGM() && h('button', { class: 'primary wide', onclick: guard(async () => { const r = await api('POST', '/actors', { name: t('newChar') }); upsert(S.actors, r); S.actorId = r.id; S.sheetId = r.id; renderAll(); }) }, '+ ' + t('newChar')),
     !S.actors.length && h('p', { class: 'hint' }, t('empty')),
-    isGM() ? (() => { // the GM: two automatic sections, player characters (a player can edit the sheet) and NPCs (the others)
-      const { pcs, npcs } = splitSheets(S.actors);
-      return [[t('pcs'), pcs], [t('npcs'), npcs]].map(([title, list]) => list.length > 0 && h('section', { class: 'sec' }, h('h3', {}, `${title} (${list.length})`), sheetRows(list)));
-    })() : sheetRows(S.actors));
+    isGM() && S.actors.length > 0 && h('input', { type: 'search', class: 'sheet-search wide', placeholder: t('searchSheets'), value: S.sheetQuery ?? '',
+      oninput: (e) => { S.sheetQuery = e.target.value; refreshSheetList(); } }),
+    sheetListBox = h('div', { class: 'sheet-lists' }, sheetLists()));
 }
-/** One line per sheet: open it; the GM can also put down a token of it (it follows the pointer until a click). */
+let sheetListBox = null;
+/** The GM: two automatic sections, player characters (a player can edit the sheet) and NPCs (the others), filtered by the search. */
+function sheetLists() {
+  if (!isGM()) return sheetRows(S.actors);
+  const q = S.sheetQuery ?? '', { pcs, npcs } = splitSheets(S.actors.filter((a) => sheetMatches(a, q)));
+  if (q.trim() && !pcs.length && !npcs.length) return h('p', { class: 'hint' }, t('noMatch'));
+  return [[t('pcs'), pcs], [t('npcs'), npcs]].map(([title, list]) => list.length > 0 && h('section', { class: 'sec' }, h('h3', {}, `${title} (${list.length})`), sheetRows(list)));
+}
+/** Redraw only the lines (live HP, search): the search box keeps its focus. */
+function refreshSheetList() { if (sheetListBox?.isConnected) fill(sheetListBox, sheetLists()); else renderPanel('sheets'); }
+/** One line per sheet: its token, open it; the GM can also put down a token of it (it follows the pointer until a click). */
 function sheetRows(list) {
   return h('ul', { class: 'list' }, list.map((x) => h('li', { class: 'line sheet-row' },
     h('button', { class: 'row grow', onclick: () => { S.sheetId = x.id; renderPanel(); } },
+      (x.data.token || x.data.portrait) ? h('img', { class: 'sheet-thumb', src: x.data.token || x.data.portrait, alt: '' }) : h('span', { class: 'sheet-thumb none' }, (x.name[0] || '?').toUpperCase()),
       h('b', {}, x.name), h('span', { class: 'dim' }, ` ${t('level')} ${x.data.bio.level}${isGM() ? ' · ' + permSummary(x) : x.perm === 'view' ? ' · ' + t('permView') : ''}`),
       h('span', { class: 'dim right' }, `${x.data.hp.cur}/${x.computed.derived.maxhp} ${t('hp')}`)),
     h('button', { class: 'quiet', title: t('popOutSheet'), 'aria-label': t('popOutSheet'), onclick: () => popOut(sheetFloatId(x.id)) }, '⧉'),
@@ -1213,7 +1224,10 @@ function sheetView(a, { floating = false } = {}) {
       h('label', { class: 'check', title: t('darkvisionHint') }, field(a, d, 'darkvision', 'bool'), t('darkvision')), // where "elemental" was
       h('label', {}, bioLabel('race'), field(a, d.bio, 'race')),
       isGM() && h('label', { title: t('aliasHint') }, t('alias'), h('input', { type: 'text', class: 'code', value: a.alias ?? '', maxlength: 40, placeholder: t('aliasAuto'),
-        onchange: guard(async (e) => { if (pending.has(a.id)) await saveNow(a); const r = await api('PATCH', '/actors/' + a.id, { alias: e.target.value }); a.alias = r.alias; e.target.value = r.alias; }) }))));
+        onchange: guard(async (e) => { if (pending.has(a.id)) await saveNow(a); const r = await api('PATCH', '/actors/' + a.id, { alias: e.target.value }); a.alias = r.alias; e.target.value = r.alias; }) })),
+      // the GM hides an NPC's name / picture from players (ROADMAP 4 §4.5-4.6): the server masks them in everything it sends to players
+      isGM() && h('label', { class: 'check', title: t('hideNameHint') }, field(a, d, 'hideName', 'bool'), t('hideName')),
+      isGM() && h('label', { class: 'check', title: t('hideImageHint') }, field(a, d, 'hideImage', 'bool'), t('hideImage'))));
 
   // the GM's manual mode (ROADMAP 3 §2.3): typed maxima, actions and defenses win over the formulas, for this sheet only (empty = formula)
   const man = d.manual ??= { on: false };
@@ -1235,7 +1249,10 @@ function sheetView(a, { floating = false } = {}) {
     h('td', {}, num(d.stats[s.id], 'base')), h('td', { class: 'dim' }, C(a, `stats.${s.id}.item`)),
     h('td', {}, num(d.stats[s.id], 'passive', -999)), h('td', { class: 'tot' }, C(a, `stats.${s.id}.total`))));
   const stats = section(t('modifier'), h('div', {},
-    h('div', { class: 'mod-row' }, modInput, h('span', { class: 'dim' }, `${t('points')}: `, C(a, 'points.spent'), ' / ', C(a, 'points.budget'))),
+    h('div', { class: 'mod-row' }, modInput,
+      h('span', { class: 'mod-steps' }, MOD_STEPS.map((n) => h('button', { type: 'button', class: 'quiet', title: t('modStepHint'),
+        onclick: () => { S.rollMod = bumpMod(S.rollMod, n); for (const el of $$('input.mod')) el.value = S.rollMod; } }, n > 0 ? `+${n}` : `−${-n}`))),
+      h('span', { class: 'dim' }, `${t('points')}: `, C(a, 'points.spent'), ' / ', C(a, 'points.budget'))),
     h('table', { class: 'stats' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, t('base')), h('th', {}, t('item')), h('th', {}, t('passive')), h('th', {}, t('total')))), h('tbody', {}, rows)),
     h('div', { class: 'quick' }, sys.quickRolls.map((q) => rollBtn(q.id, q.label, 'roll wide')),
       h('label', {}, t('actions') + ' +', num(d, 'bonact', -99)), h('label', {}, '+', num(d, 'bonspe', -999)))));

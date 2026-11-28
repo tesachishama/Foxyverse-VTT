@@ -31,3 +31,16 @@ test('1.8 a dead token: 50 % opacity, forced by the GM or from the sheet HP', ()
   assert.equal(isTokenDead({ life: 'alive' }, -2), false); assert.equal(isTokenDead({ life: 'dead' }, 10), true);
   assert.equal(isTokenDead({ life: 'auto', dead: true }), true); // no sheet on this page: what the server says
 });
+
+test('ROADMAP 4 §4.4 quick modifier buttons add to the modifier; §4.2 the sheet search looks in names and aliases', async () => {
+  const { bumpMod, MOD_STEPS, sheetMatches } = await import('../public/format.js');
+  assert.equal(bumpMod('', 3), '+3');
+  assert.equal(bumpMod('+3', -5), '-2');
+  assert.equal(bumpMod('-2', 2), '');
+  assert.equal(bumpMod('1d4', 5), '1d4+5');
+  assert.equal(bumpMod('1d4', -1), '1d4-1');
+  assert.deepEqual(MOD_STEPS, [-10, -5, -3, -1, 1, 3, 5, 10]);
+  assert.ok(sheetMatches({ name: 'Gwendoline', alias: 'Gwen' }, 'doli'));
+  assert.ok(sheetMatches({ name: 'Le Roi', alias: 'Roi' }, '@roi'));
+  assert.ok(!sheetMatches({ name: 'Le Roi', alias: 'Roi' }, 'gwen'));
+});
