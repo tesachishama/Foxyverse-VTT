@@ -68,13 +68,13 @@ function tokenView(t, u = GM) {
 const isPlayerCharacter = (t) => !!t.actor_id && !!db.prepare("SELECT 1 FROM actor_perms WHERE actor_id = ? AND level = 'edit'").get(t.actor_id);
 const soundView = (s) => { const yt = youtubeId(s.url); return { id: s.id, name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, kind: yt ? 'youtube' : 'file', ...(yt ? { videoId: yt } : {}),
   group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created }; };
-const journalView = (j, u = GM) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), updated: j.updated, ...(u.role === 'gm' ? { campaignId: j.campaign_id ?? null } : {}) });
+const journalView = (j, u = GM) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), created: j.created, updated: j.updated, ...(u.role === 'gm' ? { campaignId: j.campaign_id ?? null } : {}) });
 const canSeeJournal = (u, j) => { const v = jparse(j.visibility, 'gm'); return u.role === 'gm' || v === 'all' || (Array.isArray(v) && v.includes(u.id)); };
 // ---- compendium entries (items and spells). They link to sheets by kind + name, case-insensitive.
 const compKey = (name) => String(name ?? '').trim().toLowerCase();
 function compView(c, u = GM) {
   const data = jparse(c.data, {});
-  const v = { id: c.id, kind: c.kind, name: c.name, category: c.kind === 'item' ? data.type ?? 'other' : 'spell', data };
+  const v = { id: c.id, kind: c.kind, name: c.name, category: c.kind === 'item' ? data.type ?? 'other' : 'spell', data, created: c.created };
   if (u.role !== 'gm') return v;
   const src = c.source_id ? getRow('compendium', c.source_id) : null;
   return { ...v, visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, updated: c.updated,
@@ -95,7 +95,7 @@ function namesSeenBy(u, tableId) {
 /** Players see an entry when the GM ticked "visible", or when it is on a sheet they can edit or view. */
 const canSeeComp = (u, c, names) => u.role === 'gm' || !!c.visible || (names ?? namesSeenBy(u, c.table_id)).has(`${c.kind}:${compKey(c.name)}`);
 const npcsOf = (tableId, u = GM) => db.prepare('SELECT * FROM actors WHERE table_id = ? AND shown = 1 ORDER BY name COLLATE NOCASE').all(tableId)
-  .map((a) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : tokenImage(jparse(a.data, {})) }; });
+  .map((a) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : tokenImage(jparse(a.data, {})), created: a.created }; });
 /**
  * A chat message as u may see it. The speaker's name and picture come from the sheet (by id) when the message is sent, not from what was
  * stored: a renamed sheet shows its new name, and a hidden NPC name or picture is masked in the past messages too (ROADMAP 4 §4.5).
@@ -151,7 +151,7 @@ function actorView(row, u) {
   const c = actorContext(sys, data);
   const gm = u.role === 'gm', k = maskOf(u, row);
   if (k.image) { data.portrait = UNKNOWN_IMAGE; data.token = UNKNOWN_IMAGE; }
-  return { id: row.id, name: k.name ? UNKNOWN_NAME : row.name, perm: permOf(u, row.id), perms: gm ? permsOf(row.id) : undefined, alias: gm ? row.alias ?? '' : undefined, shown: gm ? !!row.shown : undefined, campaignId: gm ? row.campaign_id ?? null : undefined, data,
+  return { id: row.id, created: row.created, name: k.name ? UNKNOWN_NAME : row.name, perm: permOf(u, row.id), perms: gm ? permsOf(row.id) : undefined, alias: gm ? row.alias ?? '' : undefined, shown: gm ? !!row.shown : undefined, campaignId: gm ? row.campaign_id ?? null : undefined, data,
     computed: { stats: c.stats, derived: c.derived, errors: c.errors, pdef: c.pdef, mdef: c.mdef, points: pointBudget(sys, data) } };
 }
 
@@ -1086,14 +1086,15 @@ function showTargets(table, slots) {
   if (slots === 'all') return new Set(ids);
   return new Set((Array.isArray(slots) ? slots : []).map(idOf).filter((id) => ids.includes(id)));
 }
-const showTo = (table, targets, ev) => broadcast(table.id, ev, (u) => u.role === 'player' && targets.has(u.id));
+// gm: the GM's pages get it too (ROADMAP 4 §7.4: the GM sees the pop-up as the players do)
+const showTo = (table, targets, ev, gm = false) => broadcast(table.id, ev, (u) => (u.role === 'player' && targets.has(u.id)) || (gm && u.role === 'gm'));
 tbl('POST', '/journals/:id/show', 'gm', ({ table, params, body }) => {
   let row = journalIn(table, params.id);
   const targets = showTargets(table, body.slots ?? 'all');
   if (body.reveal === true && jparse(row.visibility, 'gm') !== 'all') {
     db.prepare('UPDATE journals SET visibility = ? WHERE id = ?').run('"all"', row.id); row = getRow('journals', row.id); pushJournal(row);
   }
-  showTo(table, targets, { type: 'show', kind: 'journal', data: journalView(row, { role: 'player' }) });
+  showTo(table, targets, { type: 'show', kind: 'journal', data: journalView(row, { role: 'player' }) }, body.gm === true);
   return { ...journalView(row), shownTo: [...targets] };
 });
 tbl('POST', '/actors/:id/show', 'gm', ({ table, params, body }) => { // an NPC: its portrait and its name, nothing else
@@ -1101,7 +1102,7 @@ tbl('POST', '/actors/:id/show', 'gm', ({ table, params, body }) => { // an NPC: 
   const targets = showTargets(table, body.slots ?? 'all');
   if (body.reveal === true && !row.shown) { db.prepare('UPDATE actors SET shown = 1 WHERE id = ?').run(row.id); row = getRow('actors', row.id); pushNpcs(table.id); }
   const d = jparse(row.data, {});
-  showTo(table, targets, (u) => { const k = maskOf(u, row); return { type: 'show', kind: 'npc', data: { id: row.id, name: k.name ? UNKNOWN_NAME : row.name, portrait: k.image ? UNKNOWN_IMAGE : d.portrait || d.token || null } }; });
+  showTo(table, targets, (u) => { const k = maskOf(u, row); return { type: 'show', kind: 'npc', data: { id: row.id, name: k.name ? UNKNOWN_NAME : row.name, portrait: k.image ? UNKNOWN_IMAGE : d.portrait || d.token || null } }; }, body.gm === true);
   return { ok: true, shown: !!row.shown, shownTo: [...targets] };
 });
 

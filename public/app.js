@@ -5,7 +5,7 @@ import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
 import { openTokenCropper } from './tokencrop.js';
-import { signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches } from './format.js';
+import { signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
@@ -279,7 +279,7 @@ function onEvent(ev) {
     if (shown('journal') && !S.journalEdit) renderPanel('journal');
     if (shown('comp') && !compEditing()) renderPanel('comp'); return;
   }
-  if (type === 'show') { if (ev.kind) { S.modal = ev; renderModal(); } return; } // the GM's eye: a pop-up, kept nowhere
+  if (type === 'show') { if (ev.kind) openPopup(ev.kind, ev.data); return; } // the GM's eye: a pop-up window, kept nowhere
   if (type === 'explored') { if (explored?.sceneId === ev.sceneId) { explored = null; exploredKey = null; syncExplored(); } return; } // the GM reset it
   if (type === 'comp') {
     if (op === 'delete') remove(S.compendium, data.id); else upsert(S.compendium, data);
@@ -574,7 +574,7 @@ function buildShell() {
     e.preventDefault();
     if (k === 'undo') undoSceneEdit(); else deleteSelection();
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.modal) { S.modal = null; renderModal(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && popups.size && !typingTarget(document.activeElement) && !document.querySelector('.modal')) closeTopPopup(); });
   document.addEventListener('keydown', moveByKey);
   document.addEventListener('keydown', copyPasteTokens);
   document.addEventListener('click', () => { if (S.audioBlocked) { S.audioBlocked = false; audio.unlock(); renderFoot(); } });
@@ -1696,7 +1696,7 @@ function onNote(ev) {
 }
 function journalBody(j) {
   return h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
-    markdown(j.body, (c) => { S.modal = null; renderModal(); doRoll(c); }));
+    markdown(j.body, (c) => doRoll(c)));
 }
 function journalView(j) {
   return h('div', { class: 'pad' },
@@ -1733,15 +1733,48 @@ function journalForm(j) {
       h('button', { onclick: () => { S.journalEdit = false; renderPanel(); } }, t('back'))));
 }
 /** What the GM shows with the eye: a whole journal entry, or an NPC's portrait and name (click the picture to see it big). */
-function renderModal() {
-  $('.modal.shown')?.remove();
-  const m = S.modal; if (!m?.data) return;
-  const close = () => { S.modal = null; renderModal(); };
-  const body = m.kind === 'npc'
-    ? h('div', { class: 'npc-show' }, m.data.portrait ? h('img', { class: 'npc-portrait', src: m.data.portrait, alt: m.data.name, title: t('zoomImage'), onclick: (e) => e.currentTarget.classList.toggle('big') }) : h('div', { class: 'portrait empty' }, '?'))
-    : journalBody(m.data);
-  document.body.append(h('div', { class: 'modal shown', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
-    h('div', { class: 'modal-card' }, h('button', { class: 'x close', onclick: close }, '×'), h('h3', {}, m.kind === 'npc' ? m.data.name : m.data.title), body)));
+/**
+ * A pop-up window (ROADMAP 4 §7.5): an NPC's portrait and name, or a journal entry. Like the other windows: it does not block the page,
+ * moves by its title, folds with a double click on the title (to the title's width), and closes with ×. One per entry; nothing is kept.
+ */
+const popups = new Map(); // "kind:id" -> window
+function openPopup(kind, data) {
+  if (!data) return;
+  const key = `${kind}:${data.id}`;
+  popups.get(key)?.remove();
+  const title = kind === 'npc' ? data.name : data.title;
+  const body = kind === 'npc'
+    ? h('div', { class: 'npc-show' }, data.portrait ? h('img', { class: 'npc-portrait', src: data.portrait, alt: data.name, title: t('zoomImage'), onclick: (e) => e.currentTarget.classList.toggle('big') }) : h('div', { class: 'portrait empty' }, '?'))
+    : journalBody(data);
+  const close = () => { win.remove(); popups.delete(key); };
+  const head = h('div', { class: 'float-head', title: t('foldHint') }, h('b', { class: 'grow float-title' }, title),
+    kind === 'journal' && isGM() && h('button', { class: 'quiet', title: t('openJournal'), onclick: () => { S.journalId = data.id; S.journalEdit = false; openTab('journal'); } }, '✎'),
+    h('button', { class: 'quiet', title: t('close'), 'aria-label': t('close'), onclick: close }, '×'));
+  const win = h('div', { class: 'float-win popup-win', role: 'dialog', 'aria-label': title }, head, h('div', { class: 'float-body pad' }, body));
+  head.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) win.classList.toggle('folded'); });
+  const n = popups.size, w = Math.min(440, innerWidth - 40);
+  placeFloat(win, clampRect({ x: Math.round(innerWidth / 2 - w / 2) + n * 26, y: 70 + n * 26, w, h: Math.min(560, innerHeight - 100) }, innerWidth, innerHeight));
+  win.style.height = 'auto'; win.style.maxHeight = Math.min(620, innerHeight - 60) + 'px';
+  document.body.append(win);
+  win.style.zIndex = String(++floatZ);
+  win.addEventListener('pointerdown', () => { win.style.zIndex = String(++floatZ); });
+  dragByHead(head, win);
+  popups.set(key, win);
+}
+function closeTopPopup() {
+  const [key, win] = [...popups].sort((a, b) => Number(b[1].style.zIndex) - Number(a[1].style.zIndex))[0] ?? [];
+  if (win) { win.remove(); popups.delete(key); }
+}
+/** Move a window by its title bar (kept inside the page). onEnd() when let go. */
+function dragByHead(head, win, onEnd) {
+  head.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    e.preventDefault(); head.setPointerCapture(e.pointerId);
+    const sx = e.clientX, sy = e.clientY, ox = win.offsetLeft, oy = win.offsetTop;
+    const move = (ev) => { const r = clampRect({ x: ox + ev.clientX - sx, y: oy + ev.clientY - sy, w: win.offsetWidth, h: win.offsetHeight }, innerWidth, innerHeight); win.style.left = r.x + 'px'; win.style.top = r.y + 'px'; };
+    const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); onEnd?.(); };
+    head.addEventListener('pointermove', move); head.addEventListener('pointerup', up);
+  });
 }
 /** The GM's eye button (journal entries, NPCs). */
 const eyeBtn = (kind, x) => h('button', { class: 'quiet eye-btn', title: t('showTo'), 'aria-label': t('showTo'), onclick: (e) => { e.stopPropagation(); eyeDialog(kind, x); } }, h('img', { class: 'tool-ico small', src: iconUrl('eye'), alt: '' }));
@@ -1749,16 +1782,18 @@ const eyeBtn = (kind, x) => h('button', { class: 'quiet eye-btn', title: t('show
 function eyeDialog(kind, x) {
   const players = S.users.filter((u) => u.role === 'player');
   const chosen = new Set(players.map((u) => u.id)), visible = kind === 'npc' ? !!x.shown : x.visibility === 'all';
-  let reveal = false;
+  let reveal = false, gmToo = false;
+  const gmBox = h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: (e) => { gmToo = e.target.checked; } }), h('span', {}, t('gmLong'))); // ROADMAP 4 §7.4
   const boxes = players.map((u) => h('input', { type: 'checkbox', checked: true, onchange: (e) => { if (e.target.checked) chosen.add(u.id); else chosen.delete(u.id); all.checked = chosen.size === players.length; } }));
   const all = h('input', { type: 'checkbox', checked: true, onchange: (e) => { boxes.forEach((b, i) => { b.checked = e.target.checked; if (b.checked) chosen.add(players[i].id); else chosen.delete(players[i].id); }); } });
   dialog(`${t('showTo')} : ${kind === 'npc' ? x.name : x.title}`, h('div', { class: 'eye-dialog' },
     !players.length ? h('p', { class: 'hint' }, t('noSlots')) : [h('label', { class: 'check' }, all, h('b', {}, t('everyone'))),
       players.map((u, i) => h('label', { class: 'check' }, boxes[i], h('span', { style: `color:${u.color}` }, u.name)))],
+    gmBox,
     !visible && h('label', { class: 'check reveal-box' }, h('input', { type: 'checkbox', onchange: (e) => { reveal = e.target.checked; } }), t('alsoInCompendium')),
     h('p', { class: 'hint' }, kind === 'npc' ? t('eyeNpcHint') : t('eyeJournalHint'))),
   [[t('showPlayers'), async () => {
-    const r = await api('POST', `/${kind === 'npc' ? 'actors' : 'journals'}/${x.id}/show`, { slots: chosen.size === players.length ? 'all' : [...chosen], reveal });
+    const r = await api('POST', `/${kind === 'npc' ? 'actors' : 'journals'}/${x.id}/show`, { slots: chosen.size === players.length ? 'all' : [...chosen], reveal, gm: gmToo });
     if (kind === 'npc') x.shown = r.shown; else upsert(S.journals, r);
     toast(t('shownTo').replace('{n}', r.shownTo.length), false); renderPanel();
   }, true], [t('cancel'), () => {}]]);
@@ -1862,7 +1897,14 @@ function entryEditor(e, save) {
 }
 /** Live name filter shared by every compendium view; keeps the caret where it was across re-renders. */
 let compSearch = '';
-const found = (list) => list.filter((x) => matchesSearch(x.name, compSearch));
+let compSort = readJSON((() => { try { return window.localStorage; } catch { return null; } })(), 'compSort', 'az');
+/** The entries that match the search, in the chosen order (ROADMAP 4 §7.1). Journal entries match by title. */
+const found = (list) => sortEntries(list.filter((x) => matchesSearch(x.name ?? x.title, compSearch)), compSort);
+function compSortBox() {
+  const sel = h('select', { class: 'comp-sort', title: t('sortBy'), onchange: (e) => { compSort = e.target.value; writeJSON(storage(), 'compSort', compSort); renderPanel('comp', { force: true }); } },
+    COMP_SORTS.map((k) => h('option', { value: k }, t('sort_' + k))));
+  sel.value = compSort; return sel;
+}
 function searchBox() {
   return h('input', { type: 'search', class: 'search', placeholder: '🔍 ' + t('search'), value: compSearch, 'data-search': '1', oninput: (e) => {
     compSearch = e.target.value; const pos = e.target.selectionStart;
@@ -1887,21 +1929,23 @@ function compPanel() {
   if (!isGM()) return playerCompendium();
   const sw = h('div', { class: 'line seg' },
     ['table', 'global'].map((v) => h('button', { class: S.compView === v ? 'on' : '', onclick: () => { S.compView = v; compOpen = new Set(); refreshComp(); renderPanel(); } }, v === 'table' ? t('compThis') : t('compGlobal'))));
-  return h('div', { class: 'pad' }, sw, searchBox(), S.compView === 'global' ? globalCompendium() : tableCompendium());
+  return h('div', { class: 'pad' }, sw, h('div', { class: 'line comp-tools' }, searchBox(), compSortBox()), S.compView === 'global' ? globalCompendium() : tableCompendium());
 }
 /** Players: items by category, spells, NPCs (name and picture only). Read-only. */
 function playerCompendium() {
   const entry = (e) => h('details', { class: 'entry' }, h('summary', {}, h('b', {}, e.name), h('span', { class: 'dim' }, ' ' + entrySummary(e))),
     e.data.notes && h('p', {}, e.data.notes), e.data.effect && h('p', { class: 'effect-text' }, inline(e.data.effect, (c) => doRoll(c))));
-  const all = found(S.compendium), npcs = found(S.npcs), journals = S.journals.filter((j) => matchesSearch(j.title, compSearch));
+  const all = found(S.compendium), npcs = found(S.npcs), journals = found(S.journals);
   const items = byCategory(all), spells = all.filter((e) => e.kind === 'spell');
   return h('div', { class: 'pad' },
-    (S.compendium.length > 0 || S.npcs.length > 0 || S.journals.length > 0) && searchBox(),
+    (S.compendium.length > 0 || S.npcs.length > 0 || S.journals.length > 0) && h('div', { class: 'line comp-tools' }, searchBox(), compSortBox()),
     !S.compendium.length && !S.npcs.length && !S.journals.length && h('p', { class: 'hint' }, t('compPlayerHint')),
     items.length > 0 && h('section', { class: 'sec' }, h('h3', {}, t('items')), items.map(([label, list, k]) => fold('cat:' + k, h('h4', {}, label), list.map(entry)))),
     spells.length > 0 && fold('spells', h('h3', {}, t('spells')), spells.map(entry)),
-    journals.length > 0 && fold('journal', h('h3', {}, t('journal')), journals.map((j) => h('details', { class: 'entry' }, h('summary', {}, h('b', {}, j.title)), journalBody(j)))),
-    npcs.length > 0 && fold('npcs', h('h3', {}, t('npcs')), h('div', { class: 'npcs' }, npcs.map((n) => h('div', { class: 'npc' }, n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name))))));
+    // a journal entry opens in its own window (ROADMAP 4 §7.2); an NPC shows the same pop-up as the GM's eye (§7.3)
+    journals.length > 0 && fold('journal', h('h3', {}, t('journal')), journals.map((j) => h('div', { class: 'entry' }, h('button', { class: 'row grow', title: t('openWindow'), onclick: () => openPopup('journal', j) }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ⧉'))))),
+    npcs.length > 0 && fold('npcs', h('h3', {}, t('npcs')), h('div', { class: 'npcs' }, npcs.map((n) => h('button', { type: 'button', class: 'npc', title: t('openWindow'), onclick: () => openPopup('npc', n) },
+      n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name))))));
 }
 /** GM, this table: edit in place, show to players, update copies whose original changed, NPC list. */
 function tableCompendium() {
@@ -1930,8 +1974,8 @@ function tableCompendium() {
       !spells.length && h('p', { class: 'hint' }, t('empty')), spells.map(row)),
     fold('journal', h('h3', {}, t('journal')),
       !S.journals.length && h('p', { class: 'hint' }, t('empty')),
-      S.journals.filter((j) => matchesSearch(j.title, compSearch)).map((j) => h('div', { class: 'entry' }, h('div', { class: 'line' },
-        h('button', { class: 'row grow', title: t('openJournal'), onclick: () => { S.journalId = j.id; S.journalEdit = false; openTab('journal'); } }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ' + visLabel(j))),
+      found(S.journals).map((j) => h('div', { class: 'entry' }, h('div', { class: 'line' },
+        h('button', { class: 'row grow', title: t('openWindow'), onclick: () => openPopup('journal', j) }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ' + visLabel(j) + ' ⧉')),
         eyeBtn('journal', j),
         h('label', { class: 'check', title: t('journalVisibleHint') }, h('input', { type: 'checkbox', checked: j.visibility === 'all', onchange: guard(async (ev) => { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { visibility: ev.target.checked ? 'all' : 'gm' })); renderPanel(); }) }), '👁'))))),
     fold('npcs', h('h3', {}, t('npcs')), h('p', { class: 'hint' }, t('npcHint')),

@@ -92,3 +92,17 @@ test('6.8 images by link: downloaded and kept like an upload (checked by content
     assert.equal(svg.status, 400);
   } finally { await s2.stop(); }
 });
+
+test('7.4 the eye can show a pop-up to the GM too; 7.1 entries carry their creation date for sorting', async () => {
+  const npc = (await gm('POST', '/actors', { name: 'Shopkeeper' })).body;
+  const gmSse = await srv.events(`/admin/api/t/${T.slug}/events`);
+  await gm('POST', `/actors/${npc.id}/show`, { slots: [], gm: true });
+  const ev = await gmSse.next((e) => e.type === 'show');
+  assert.equal(ev.data.name, 'Shopkeeper');
+  gmSse.close();
+  const j = (await gm('POST', '/journals', { title: 'Lore' })).body;
+  assert.ok(j.created > 0);
+  await gm('PATCH', `/actors/${npc.id}`, { shown: true });
+  const st = (await pip('GET', '/state')).body;
+  assert.ok(st.npcs.every((n) => n.created > 0));
+});

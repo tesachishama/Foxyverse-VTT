@@ -333,7 +333,8 @@ input.search { width: 100%; margin: 0 0 8px; }
 .wall-flag { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; }
 .wall-flag.off { opacity: .45; }
 .sel-filter summary { cursor: pointer; }
-.float-win.folded { height: auto !important; min-height: 0 !important; resize: none; }
+.float-win.folded { height: auto !important; min-height: 0 !important; width: max-content !important; min-width: 0 !important; max-width: 90vw; resize: none; } /* folded: just its title (ROADMAP 4 §7.6) */
+.float-win.folded .float-title { flex: 0 1 auto; }
 .float-win.folded > .float-body { display: none; }
 .float-head { user-select: none; }
 /* ROADMAP 3 §2.2: darkvision sits where "elemental" was, on the line of the sheet's other options (next to the level) */
@@ -421,3 +422,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .scene-thumb { width: 44px; height: 30px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); }
 /* a folded side slides out of the window: never let it make the page scroll */
 #layout { overflow: hidden; }
+/* ROADMAP 4 §7: pop-up windows (the eye, the compendium) and the compendium's order */
+.popup-win { width: 440px; overflow: auto; } .popup-win .float-body { overflow: auto; }
+.comp-tools { flex-wrap: nowrap; } .comp-tools .search { flex: 1; min-width: 0; } .comp-sort { max-width: 46%; }
+button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; font: inherit; display: grid; justify-items: center; gap: 2px; }

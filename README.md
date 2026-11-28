@@ -192,7 +192,7 @@ The bio has class, element, level and **race**; their labels can be renamed per 
 Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or be **dynamic**:
 a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat).
 **Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat.
-The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar and back. Windows come back where they were after a reload (remembered in this browser).
+The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar (just as wide as its title) and back. Windows come back where they were after a reload (remembered in this browser).
 
 Shift+Enter makes a new line in the chat. Each message shows the speaker's token (about 48 px, ringed with the player's colour) next to the name, and the player's name after the
 character's: `Gwen (Sam)` (nothing for the GM). Messages in a row from the same person as the same character do not repeat the token. The *As* selector chooses who speaks.
@@ -229,10 +229,13 @@ and shows it formatted again (an empty text opens straight in edit mode). Toolba
 Enter on an empty item ends the list, Ctrl+Enter saves. See [Text formatting](#text-formatting).
 
 *Journal* (GM only): write notes and handouts (the text in place with the editor; *Settings* for the title, picture, visibility and campaign). Each entry belongs to the table (or to no table, from the global compendium) and optionally to a campaign. Players read the entries they may see in their **compendium** (*Journal* group).
-The **eye** button (journal entries, NPCs) pops an entry open, or an NPC's portrait and name, for the players you tick (or *Everyone*); they close it themselves and nothing is kept after a reload, unless you also tick *make it visible in the compendium*. Only the chosen players' pages receive it.
+The **eye** button (journal entries, NPCs) pops an entry open, or an NPC's portrait and name, for the players you tick (or *Everyone*), and for the GM too if you tick *GM*; they close it themselves and nothing is kept after a reload, unless you also tick *make it visible in the compendium*. Only the chosen pages receive it.
+Pop-ups are **windows like the others**: they do not block the page, move by their title, fold to their title with a double click on it, and close with ×.
 *Sound*: upload audio or paste a **YouTube link**, and start sounds for everyone at once. Sort them in **groups** and **sub-groups**, add **tags**, search and sort them.
 *Compendium*: every item and spell named on a sheet enters the table's compendium by itself. Players see the entries on the sheets they can see, plus the ones you tick `👁`,
 and the NPCs you list (name and picture only). The *Global* view shows every table and the entries outside tables, with filters on tables and campaigns; *Add to this table* makes a copy.
+A selector next to the search sorts the entries **A → Z**, **Z → A**, or by creation date (**newest** or **oldest** first; remembered in this browser). A journal entry opens in its **own window**;
+a player who clicks an NPC sees the same pop-up as the GM's eye (picture and name, hidden ones as `???`).
 Every group (each item category, spells, journal, NPCs) **folds** with a click on its title; groups start folded and the open ones are remembered in this browser; a search opens them all.
 
 ### 8. Campaigns and saved systems (GM home)
