@@ -125,6 +125,8 @@ addColumn('journals', 'campaign_id', CAMPAIGN);
 addColumn('sounds', 'grp', "TEXT NOT NULL DEFAULT ''");
 addColumn('sounds', 'subgrp', "TEXT NOT NULL DEFAULT ''");
 addColumn('sounds', 'tags', "TEXT NOT NULL DEFAULT '[]'"); // ROADMAP 3 §3.1: a journal entry belongs to a table (or none) and to a campaign (optional)
+addColumn('sounds', 'live', 'INTEGER NOT NULL DEFAULT 0'); // ROADMAP 4 §8: a YouTube live stream (a radio), relayed by ffmpeg, never downloaded
+addColumn('sounds', 'origin', 'TEXT'); // the YouTube link a downloaded sound came from
 addColumn('actors', 'alias_auto', 'INTEGER NOT NULL DEFAULT 1');
 for (const a of db.prepare('SELECT id, table_id, name FROM actors WHERE alias IS NULL ORDER BY id').all()) {
   const taken = db.prepare('SELECT alias FROM actors WHERE table_id IS ? AND alias IS NOT NULL').all(a.table_id).map((r) => r.alias);
@@ -139,6 +141,16 @@ db.exec(`CREATE TABLE IF NOT EXISTS explored (
   cols INTEGER NOT NULL, rows INTEGER NOT NULL, bits BLOB NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY (scene_id, slot_id))`);
 addColumn('scenes', 'tps', "TEXT NOT NULL DEFAULT '[]'"); // teleport cells [{ id, x, y, group }] (public/tp.js)
 addColumn('explored', 'color', 'BLOB'); // the half cells seen in colour (the others were seen only through darkvision: they stay black and white)
+// notes (ROADMAP 4 §5.2): owner 'shared' (every player and the GM), 'gm' (the GM's private notes), 'slot:<id>' (a player's private notes).
+// rev goes up on every save: the shared notes are only saved over the version the page started from (no silent overwrite).
+db.exec(`CREATE TABLE IF NOT EXISTS notes (table_id INTEGER NOT NULL REFERENCES game_tables(id) ON DELETE CASCADE, owner TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0, by_name TEXT, PRIMARY KEY (table_id, owner))`);
+// ROADMAP 4 §6: a scene without a drawn grid (it still works the same), several background images (switched by the GM), the tokens' order
+// (front / back), and the GM's freeze (players cannot move their tokens)
+addColumn('scenes', 'nogrid', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('scenes', 'images', "TEXT NOT NULL DEFAULT '[]'");
+addColumn('tokens', 'z', 'REAL NOT NULL DEFAULT 0');
+addColumn('game_tables', 'frozen', 'INTEGER NOT NULL DEFAULT 0');
 // A token vision of 0 used to mean "unlimited"; now 0 is "no vision". Existing tokens at 0 become 100 cells (once).
 if (!db.prepare("SELECT 1 FROM settings WHERE key = 'vision100'").get()) {
   db.exec("UPDATE tokens SET vision = 100 WHERE vision = 0; INSERT INTO settings (key, value) VALUES ('vision100', '1');");

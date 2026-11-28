@@ -25,3 +25,22 @@ test('inline renders a spell description: text, **bold** and two roll buttons th
   assert.deepEqual(rolled, ['/pdmg 2d30|physique', '/for +2|Résister']);
   assert.equal(buttons[0].attrs.type, 'button');
 });
+
+test('ROADMAP 4 §2.7: *italic*, **bold**, __underline__ (nested too); formulas keep their "*"', async () => {
+  const { markdown } = await import('../public/lib.js');
+  const tags = (out) => out.filter((n) => typeof n !== 'string').map((n) => n.tag);
+  assert.deepEqual(tags(inline('a *b* c **d** e __f__', () => {})), ['em', 'strong', 'u']);
+  const nested = inline('**bold *and italic* too**', () => {}).find((n) => n.tag === 'strong');
+  assert.ok(nested && nested.kids.some((k) => k.tag === 'em'));
+  assert.deepEqual(tags(inline('2*3 + 4*5', () => {})), []);                       // multiplications
+  assert.deepEqual(tags(inline('[fingers]*2 ou [arms]*2', () => {})), []);         // slot expressions
+  assert.deepEqual(inline('/pdmg 2*3 *x*', () => {}), ['/pdmg 2*3 *x*']);          // a command stays plain
+  const btn = inline('[pdmg 2*3*4 | *coup*]', () => {}).find((n) => n.tag === 'button');
+  assert.equal(text(btn), '*coup*');                                               // inside a roll button: as typed
+  assert.equal(btn.attrs.title, '/pdmg 2*3*4|*coup*');
+  assert.deepEqual(tags(inline('snake_case_name and a__b__c', () => {})), []);    // no underline inside words
+  // blocks: headings, bullet and numbered lists (numbering keeps its start)
+  const md = markdown('# T\n- a\n- b\n3. c\n4. d\ntext', () => {});
+  assert.deepEqual(md.kids.map((k) => k.tag), ['h4', 'ul', 'ol', 'p']);
+  assert.equal(md.kids[2].attrs.start, '3');
+});

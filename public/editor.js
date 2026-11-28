@@ -1,0 +1,101 @@
+// The one text editor for long texts (ROADMAP 4 §5.1): a sheet's Background, private and shared notes, journal entries.
+// Read mode shows the text rendered (lib.js markdown(), roll buttons clickable); "✎ Edit" opens raw Markdown with a toolbar, "🔒 Save" saves
+// and goes back to reading. An empty text opens straight in edit mode. The editing rules themselves are pure, in textedit.js.
+import { h, t, markdown, inline } from './lib.js';
+import { surround, prefixLines, enterInList, rollTag, insertAt } from './textedit.js';
+
+// Editors are drawn again with their panel (live updates): what is being typed lives here, by key, so a redraw never loses it.
+const states = new Map(); // key -> { editing, draft, base }
+export const editorState = (key) => states.get(key);
+/** Forget a draft (after a save made elsewhere, or a "reload" in a conflict). */
+export const dropEditor = (key) => states.delete(key);
+
+/**
+ * o: { key, value, onSave(text, base, meta) -> false to stay in edit mode, onEdit(meta): editing starts (meta: the caller's notes, e.g. a revision), onRoll(cmd), readOnly, rollTypes() -> [[id, label]], placeholder,
+ *      rows, notice (a line shown above the text while editing), form (always editing, no Save button: onInput(text) on every change) }
+ */
+export function createEditor(o) {
+  let value = String(o.value ?? '');
+  let st = states.get(o.key);
+  if (!st) { st = { editing: !o.readOnly && !value.trim(), draft: null, base: null, meta: {} }; states.set(o.key, st); if (st.editing) { st.base = value; o.onEdit?.(st.meta); } }
+  if (o.readOnly) st.editing = false;
+  const root = h('div', { class: 'tx' + (o.form ? ' tx-form' : ''), 'data-key': o.key });
+  const draw = () => root.replaceChildren(st.editing || o.form ? editView() : readView());
+
+  function readView() {
+    return h('div', { class: 'tx-read' },
+      value.trim() ? markdown(value, o.onRoll ?? (() => {})) : h('p', { class: 'hint' }, o.readOnly ? '—' : t('emptyText')),
+      !o.readOnly && h('button', { type: 'button', class: 'quiet tx-toggle', onclick: () => { st.editing = true; st.base = value; st.draft = value; o.onEdit?.(st.meta); draw(); focusSoon(); } }, '✎ ' + t('edit')));
+  }
+
+  let ta;
+  const focusSoon = () => setTimeout(() => ta?.focus(), 0);
+  const apply = (r) => {
+    if (!r) return;
+    ta.value = r.value; ta.setSelectionRange(r.start, r.end); ta.focus();
+    st.draft = ta.value; o.onInput?.(ta.value);
+  };
+  const sel = () => [ta.selectionStart, ta.selectionEnd];
+  const tool = (label, title, fn, cls = '') => h('button', { type: 'button', class: 'quiet ' + cls, title, 'aria-label': title,
+    onmousedown: (e) => e.preventDefault(), onclick: () => apply(fn(ta.value, ...sel())) }, label); // mousedown: the text keeps the focus and the selection
+
+  function editView() {
+    ta = h('textarea', { class: 'tx-area', rows: o.rows ?? 8, placeholder: o.placeholder ?? t('editorHint'), oninput: () => { st.draft = ta.value; o.onInput?.(ta.value); } });
+    ta.value = o.form ? value : st.draft ?? value;
+    ta.addEventListener('keydown', (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey && !e.shiftKey && ['b', 'i', 'u'].includes(e.key.toLowerCase())) {
+        e.preventDefault(); apply(surround(ta.value, ...sel(), { b: '**', i: '*', u: '__' }[e.key.toLowerCase()])); return;
+      }
+      if (mod && e.key === 'Enter' && !o.form) { e.preventDefault(); save(); return; }
+      if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey && ta.selectionStart === ta.selectionEnd) {
+        const r = enterInList(ta.value, ta.selectionStart);
+        if (r) { e.preventDefault(); apply(r); }
+      }
+    });
+    const rollBox = h('div', { class: 'tx-rollform hidden' });
+    const bar = h('div', { class: 'tx-bar', role: 'toolbar' },
+      tool(h('b', {}, 'B'), t('bold') + ' (Ctrl+B)', (v, s, e) => surround(v, s, e, '**')),
+      tool(h('i', {}, 'I'), t('italic') + ' (Ctrl+I)', (v, s, e) => surround(v, s, e, '*')),
+      tool(h('u', {}, 'U'), t('underline') + ' (Ctrl+U)', (v, s, e) => surround(v, s, e, '__')),
+      tool('H', t('heading'), (v, s, e) => prefixLines(v, s, e, 'heading')),
+      tool('•', t('bulletList'), (v, s, e) => prefixLines(v, s, e, 'bullet')),
+      tool('1.', t('numberedList'), (v, s, e) => prefixLines(v, s, e, 'numbered')),
+      h('button', { type: 'button', class: 'quiet', title: t('rollButton'), onmousedown: (e) => e.preventDefault(), onclick: () => openRollForm(rollBox) }, '🎲'));
+    return h('div', { class: 'tx-edit' },
+      o.notice && h('p', { class: 'tx-notice' }, o.notice),
+      bar, rollBox, ta,
+      !o.form && h('div', { class: 'tx-actions' },
+        h('button', { type: 'button', class: 'primary', onclick: save }, '🔒 ' + t('save')),
+        st.base != null && value.trim() && h('button', { type: 'button', class: 'quiet', onclick: () => { st.editing = false; st.draft = null; draw(); } }, t('cancel'))));
+  }
+
+  /** The roll button form: a type from the system, a formula, a label; the button is previewed and goes in at the caret. */
+  function openRollForm(box) {
+    const at = sel(), types = o.rollTypes?.() ?? [];
+    const type = h('select', {}, types.map(([id, label]) => h('option', { value: id }, label === id ? id : `${id} — ${label}`)));
+    const formula = h('input', { type: 'text', class: 'code', placeholder: '2d6+str' }), label = h('input', { type: 'text', placeholder: t('rollLabel') });
+    const preview = h('span', { class: 'tx-preview' });
+    const show = () => preview.replaceChildren(...[inline(rollTag(type.value, formula.value, label.value), () => {})].flat());
+    for (const el of [type, formula, label]) el.addEventListener('input', show);
+    const close = () => { box.classList.add('hidden'); box.replaceChildren(); };
+    box.replaceChildren(
+      h('label', {}, t('rollType'), type), h('label', {}, t('formula'), formula), h('label', {}, t('rollLabel'), label),
+      h('div', { class: 'line' }, t('preview'), preview),
+      h('div', { class: 'line' },
+        h('button', { type: 'button', class: 'primary', onclick: () => { close(); apply(insertAt(ta.value, at[0], at[1], rollTag(type.value, formula.value, label.value))); } }, t('insert')),
+        h('button', { type: 'button', class: 'quiet', onclick: () => { close(); ta.focus(); } }, t('cancel'))));
+    box.classList.remove('hidden'); show(); formula.focus();
+  }
+
+  async function save() {
+    const text = ta.value;
+    const ok = await o.onSave?.(text, st.base ?? value, st.meta);
+    if (ok === false) return; // the caller kept it open (a conflict to look at, an error)
+    value = text; st.editing = false; st.draft = null; st.base = null; draw();
+  }
+  /** Put a text in the editor and keep editing (a merge to read again before saving); base: the version it is now based on. */
+  root.setDraft = (text, base) => { st.editing = true; st.draft = text; st.base = base; draw(); focusSoon(); };
+  draw();
+  return root;
+}

@@ -7,7 +7,7 @@ install, and the rules themselves (stats, formulas, roll types, rules text) are 
 * Tabs on the left and chat on the right, both foldable; any tab can float in its own window
 * Character sheets driven by your formulas, with the full 33-slot equipment system and silhouette
 * Dice chat with the Foxyverse roll language, nat 1 / nat max grading, favors and one-click damage/heal application
-* Journal and image handouts (shown to chosen players with the GM's eye), synchronized soundboard with groups, tags and YouTube music, compendium of items / spells / journal entries / NPCs
+* Journal and image handouts (shown to chosen players with the GM's eye), synchronized soundboard with groups, tags, YouTube music (downloaded by the server) and YouTube live radios, compendium of items / spells / journal entries / NPCs
 * One-file **table backups** and **campaign packs** (ZIP, versioned format)
 * Several **tables** (each one is a separate game, like a save file: its own scenes, sheets, chat, rules...), a map library outside tables
 * Players pick their player at the table's address, no password; the GM area sits behind your reverse proxy's login (Authelia). English and French interface
@@ -120,16 +120,18 @@ Coming from v1 (one global game with accounts): everything moves into a first ta
 | `DATA_DIR` | `/data` (Docker) | database and uploads |
 | `ADMIN_SECRET` | empty | the reverse proxy must send it as `X-Admin-Secret` for every `/admin` request. Empty: development mode, `/admin` open to all |
 | `SLOT_GRACE_MS` | `60000` | how long a player slot stays taken after its page closed (reload, network blip) |
-| `UPLOAD_MAX_MB` | `25` | map and image upload limit for the GM (players: 5 MB images) |
+| `UPLOAD_MAX_MB` | `25` | map and image upload limit for the GM (players: 5 MB images); the same limits for images from a link |
 | `AUDIO_MAX_MB` | `60` | audio upload limit (GM only) |
 | `IMPORT_MAX_MB` | `4096` | largest backup or pack file accepted on import |
+| `YTDLP_AUTO_INSTALL`, `YTDLP_AUTO_UPDATE` | `1`, `1` | `0`: do not download yt-dlp into `/data/bin` when it is missing / do not run `yt-dlp -U` at start |
+| `YTDLP_PATH`, `FFMPEG_PATH` | `/data/bin/yt-dlp`, `ffmpeg` | use another yt-dlp or ffmpeg (e.g. outside Docker) |
 
 ---
 
 ## Where your data lives
 
 Everything is saved: tables, player slots, character sheets, scenes, walls, tokens, journals, compendium, sounds and **all uploaded images and audio**. It is a SQLite
-database (`foxy.db`, plus `-wal` and `-shm` files) and an `uploads/` folder, all inside one directory: `/data` in the container.
+database (`foxy.db`, plus `-wal` and `-shm` files) and an `uploads/` folder, all inside one directory: `/data` in the container. `bin/` there holds yt-dlp (downloaded and updated by the app).
 
 * With a **named volume** (`foxyverse-data:/data`) Docker stores it in its own area, **not in your stack folder**. Dockge prefixes the stack name, so a stack called `vttest`
   makes `vttest_foxyverse-data`. Find it with `docker volume inspect vttest_foxyverse-data` (the `Mountpoint`, usually `/var/lib/docker/volumes/vttest_foxyverse-data/_data`).
@@ -163,27 +165,42 @@ A slot is held by one browser at a time; closing the page frees it after **60 se
 The GM home also holds the **map library**: maps prepared outside any table (walls, lights, grid), copied into a table with *Copy to…*. A table scene can be copied back into the library with `⇪`.
 
 ### 2. Build a scene (GM, Table tab)
-Create a scene with a map image (PNG, JPEG, WebP or GIF). Set the **grid size** in pixels so it matches your map, and the offset if the grid does not start at the corner.
+Create a scene with a map image (PNG, JPEG, WebP or GIF), uploaded or **from a link** (🔗: the server downloads the image and keeps it like an upload, see [Images from a link](#images-from-a-link)).
+A scene can have **several background images** (day / night, before / after...): add them under *Background images* in the scene settings, and switch with the selector at the top of the map; it changes for everybody, walls, lights and tokens stay. **No grid** hides the grid lines of a scene; snapping and moves work the same.
+**Freeze** (❄, top of the map): while it is on, players cannot move their tokens (the server refuses, and they see a banner); the GM still moves everything. Set the **grid size** in pixels so it matches your map, and the offset if the grid does not start at the corner.
 The dropdown at the top right of the map lets you **prepare any scene** while players keep seeing the active one; *Show to players* switches everybody over.
 Mouse wheel zooms, right/middle-drag pans, two-finger pinch works on touch screens, the arrows button fits the map.
 
 ### 3. Characters and tokens
 **Sheets** tab, *New character* (GM only). Click the round picture to set a **portrait** (the whole character) and frame its round **token** (drag and zoom; or send a ready-made token): the token is what the map, the chat and the NPC list show. Fill stats, level and equipment. In *Player rights* at the bottom of the sheet, give each player **Edit**, **View only** or **None** (the sheet is then invisible to them); then **Place token**: the token **follows the mouse** and is put down with a click on the map (on the grid, by the snapping mode); Esc cancels. Nothing appears for players before that click.
-The GM's sheet list has two automatic sections: **PCs** (a player can edit the sheet) and **NPCs** (the others), each line with `⧉` (open in a window) and `⊕ Token`.
+The GM's sheet list has two automatic sections: **PCs** (a player can edit the sheet) and **NPCs** (the others), each line with the sheet's token, its HP (live), `⧉` (open in a window) and `⊕ Token`.
+The **search box** above it filters both sections by name or `@` alias.
+**Hiding an NPC (GM):** two boxes in the sheet's header, *Hide the name from players* and *Hide the picture from players*. Players then see `???` and a default picture (`public/icons/unknown.svg`) everywhere: token, chat (the past messages too), compendium, pop-ups, and the sheet itself if they may view it. The server does it when it sends each piece of data to a player, from the sheet's id; chat messages never store a sheet's name, so ticking the box later also covers the history. A player who has the *Edit* right on the sheet is not concerned. Backups keep the real names.
 Any sheet you can at least see opens in its **own window** with `⧉` (several at once, read-only when you can only view it); double-click a window's title to fold it.
 Double-click a token to open its sheet. Players move the tokens of the sheets they can edit. Tokens snap to the grid.
+**Moving a token:** while you drag it, nothing is sent; on release the move goes to the server **once**, with the way the token went (going round a wall corner is fine:
+the server checks every segment of the way against tangible walls and closed doors, and one blocked segment refuses the whole move). Once accepted, every page shows
+the token running quickly **along that way** (never more than about a second). Arrow keys send one move per key press.
+**Step by step:** start the move with **Ctrl** held (**⌘** on a Mac) and click each waypoint (Alt: off the grid): the way shows as a dashed line with its length in cells
+(a diagonal step counts as one cell), red where a wall blocks it. **Double-click** or **Enter** sends it, **Backspace** removes the last point, **Esc** cancels.
 Select a token (GM) to edit its name, size, linked character, **vision** (cells, 100 by default, 0 = no vision), **light**, its **state**, whether it **shares its sight with all players**, colour, image, or hide it.
 A token whose sheet is at 0 HP or less turns **black and white** (50 % opacity) for everyone and **sees nothing**; the state can force *dead* or *alive*.
 The sheet's **Darkvision** box lets its tokens see without light (see [Fog, vision and darkness](#fog-vision-and-darkness)). The GM also sets each sheet's **`@` alias** there (see below).
+The free text at the bottom of the sheet is the **Background** (the data keeps its old key `notes`). Next to the **roll modifier**, the buttons `−10 −5 −3 −1 +1 +3 +5 +10` add their value to it (the field stays editable).
 The bio has class, element, level and **race**; their labels can be renamed per language in the *System* tab (*Bio labels*).
 **Manual mode (GM):** a box next to *HP / Mana / Favors*, per sheet, unlocks typing max HP, max mana, max favors, actions and both defenses by hand (empty = the formula). Only the GM can turn it on or change it.
 
 ### 4. Layout and rolling
 Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or be **dynamic**:
-a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat). While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat.
-The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar and back. Windows come back where they were after a reload (remembered in this browser).
+a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat).
+**Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat.
+The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar (just as wide as its title) and back. Windows come back where they were after a reload (remembered in this browser).
 
-Shift+Enter makes a new line in the chat. Each message shows the speaker's token next to the name; the *As* selector chooses who speaks.
+Shift+Enter makes a new line in the chat. Each message shows the speaker's token (about 48 px, ringed with the player's colour) next to the name, and the player's name after the
+character's: `Gwen (Sam)` (nothing for the GM). Messages in a row from the same person as the same character do not repeat the token. The *As* selector chooses who speaks.
+In the chat header, **A− / A+** change the size of the chat's text and cards, and **🔔 / 🔕** turns the sound played for every new message from someone else on or off (both remembered
+in this browser). *Sam is typing…* shows under the messages while someone types (one event when they start, one when they stop or send).
+Casting a spell from a sheet puts the **spell's effect** under the result of its roll card, success or failure, with its roll buttons; past 5 lines it is cut, and **See more** shows it all.
 **GM narration:** each sheet has an **`@` alias** (its name without spaces, e.g. `GwenDoline`; a number is added if two sheets would share it; only the GM sees and edits it; `mj` and `gm` are reserved).
 Type `@` for the list (typing part of a name finds it too): `@GwenDoline Hello` makes Gwen speak, `@mj The door creaks` narrates in italics, the speaker stays until the next `@`, and the whole text is one message.
 Type in the chat or click buttons on the sheet. `/int`, `/str +2` (a stat check: d20 roll-under with a modifier), `/pdmg 2d6+str`, `/pdmg 10 2d4|label`, `/gm /pdmg 1d8` (GM-only). Long rolls wrap onto several lines.
@@ -202,12 +219,25 @@ A **weapon** has a **Damage** line of roll buttons, e.g. `[pdmg 2d30 | physical]
 ### 6. Walls, doors, lights, teleports and fog (GM)
 Turn on **Fog** (and **Darkness** for a dark map). Draw walls with the tools at the bottom left of the map (see [Map tools](#map-tools)). Players only see what their tokens can see.
 
-### 7. Journal, sound, compendium
-*Journal* (GM only): write notes and handouts. Each entry belongs to the table (or to no table, from the global compendium) and optionally to a campaign. Players read the entries they may see in their **compendium** (*Journal* group).
-The **eye** button (journal entries, NPCs) pops an entry open, or an NPC's portrait and name, for the players you tick (or *Everyone*); they close it themselves and nothing is kept after a reload, unless you also tick *make it visible in the compendium*. Only the chosen players' pages receive it.
-*Sound*: upload audio or paste a **YouTube link**, and start sounds for everyone at once. Sort them in **groups** and **sub-groups**, add **tags**, search and sort them.
+### 7. Notes, journal, sound, compendium
+**Notes** tab (everyone), two parts: **My notes**, private (only you; kept by the server for your player slot, so they follow you to another device; the GM's are shared by the GMs of the table)
+and **Shared notes**, one text for the whole table and the GM, that anybody edits. Saving the shared notes checks that nobody saved them since you started: if somebody did, you choose
+**Merge** (both versions are put together line by line; a passage changed on both sides keeps both, theirs first, and you read it again before saving) or **Reload** (theirs). Nothing is ever
+overwritten without asking. Both parts are in the table backup.
+
+**The text editor** (Background of a sheet, notes, journal entries): the text shows formatted, with clickable roll buttons; **✎ Edit** opens the raw text with a toolbar, **🔒 Save** saves
+and shows it formatted again (an empty text opens straight in edit mode). Toolbar: **bold** (Ctrl+B), *italic* (Ctrl+I), underlined (Ctrl+U), heading, bullet list, numbered list, and 🎲 a
+**roll button** (pick the type among the system's, a formula, a label; it shows a preview and inserts `[pdmg 2d6 | label]`). Enter in a list continues it (numbered: the next number),
+Enter on an empty item ends the list, Ctrl+Enter saves. See [Text formatting](#text-formatting).
+
+*Journal* (GM only): write notes and handouts (the text in place with the editor; *Settings* for the title, picture, visibility and campaign). Each entry belongs to the table (or to no table, from the global compendium) and optionally to a campaign. Players read the entries they may see in their **compendium** (*Journal* group).
+The **eye** button (journal entries, NPCs) pops an entry open, or an NPC's portrait and name, for the players you tick (or *Everyone*), and for the GM too if you tick *GM*; they close it themselves and nothing is kept after a reload, unless you also tick *make it visible in the compendium*. Only the chosen pages receive it.
+Pop-ups are **windows like the others**: they do not block the page, move by their title, fold to their title with a double click on it, and close with ×.
+*Sound*: upload audio or paste a **YouTube link** (a video is downloaded, a live stream becomes a radio: see [Sound](#sound)), and start sounds for everyone at once. Sort them in **groups** and **sub-groups**, add **tags**, search and sort them.
 *Compendium*: every item and spell named on a sheet enters the table's compendium by itself. Players see the entries on the sheets they can see, plus the ones you tick `👁`,
 and the NPCs you list (name and picture only). The *Global* view shows every table and the entries outside tables, with filters on tables and campaigns; *Add to this table* makes a copy.
+A selector next to the search sorts the entries **A → Z**, **Z → A**, or by creation date (**newest** or **oldest** first; remembered in this browser). A journal entry opens in its **own window**;
+a player who clicks an NPC sees the same pop-up as the GM's eye (picture and name, hidden ones as `???`).
 Every group (each item category, spells, journal, NPCs) **folds** with a click on its title; groups start folded and the open ones are remembered in this browser; a search opens them all.
 
 ### 8. Campaigns and saved systems (GM home)
@@ -235,7 +265,9 @@ See [Backups and packs](#backups-and-packs) for the file format.
 | Create / delete characters | yes | no |
 | See a character | all | the ones they have *Edit* or *View only* on |
 | Edit a character, roll and speak as it | all | *Edit* only |
-| Move tokens | all, through any wall | tokens of characters they can edit; not through tangible walls or closed doors |
+| Move tokens | all, through any wall, even frozen | tokens of characters they can edit; not through tangible walls or closed doors; not while the GM froze them |
+| Freeze, token order, copy / paste tokens, scene images | yes | no |
+| Ping, images from a link | yes | yes (images up to 5 MB) |
 | Open / close doors | all | unlocked doors of the active scene |
 | Upload | images, maps, audio | images up to 5 MB |
 | Reroll a roll | costs a favor of the rolling character (free without one), or **Reroll (free)** | own rolls, costs a favor |
@@ -281,8 +313,8 @@ On the silhouette: hover a slot for its name and item, click an equipped slot to
 ### Map tools
 | Tool | How it works |
 |---|---|
-| Select | **drag on the empty map**: selection rectangle; **Shift+click**: add / remove; **Shift+drag**: free-hand lasso (adds). Boxes in *Select…* choose what is picked (tokens, walls, doors, lights, TP cells, revealed areas; all ticked). Drag any part of a selection to **move it all** (on the grid; Alt: free); **Delete** removes it, **Ctrl+Z** undoes. Single items: double-click a token for its sheet, the inspector (right of the map) sets up a wall, door, light or TP cell. Arrow keys / WASD (ZQSD on a French keyboard) move the selected tokens one cell. Pan with right/middle drag |
-| Wall | one tool with a sub-menu: the **shape** (line: click points, right-click or Esc finishes; curve: start, end, bend; rectangle and circle: drag) and three boxes: **tangible** (blocks players' movement, not the GM's), **opaque** (blocks sight and light), **door** (a line only: each door is one segment, its icon sits in its middle; anyone clicks it to open or close; closed: blocks everything, open: nothing; *Locked* in the inspector: only the GM). With *door* ticked, clicking an existing door opens or closes it |
+| Select | **drag on the empty map**: selection rectangle; **Shift+click**: add / remove; **Shift+drag**: free-hand lasso (adds). Boxes in *Select…* choose what is picked (tokens, walls, doors, lights, TP cells, revealed areas; all ticked). Drag any part of a selection to **move it all** (on the grid; Alt: free); **Delete** removes it, **Ctrl+Z** undoes. Single items: double-click a token for its sheet, the inspector (right of the map) sets up a wall, door, light or TP cell. Arrow keys / WASD (ZQSD on a French keyboard) move the selected tokens one cell. **Ctrl+C / Ctrl+V** (⌘ on a Mac) copy the selected tokens and paste them under the pointer, with all their settings and the link to their sheet (not while typing in a field). In the token's inspector, **Front / Back** puts it above or under the other tokens (kept). **Alt+click** (or a finger held still on a touch screen) **pings**: rings in your colour, for everybody, for a moment (players can ping too). Pan with right/middle drag |
+| Wall | one tool with a sub-menu: the **shape** (line: click points, right-click or Esc finishes; curve: start, end, bend; rectangle and circle: drag) and three boxes (tangible and opaque are ticked by default): **tangible** (blocks players' movement, not the GM's), **opaque** (blocks sight and light), **door** (a line only: each door is one segment, its icon sits in its middle; anyone clicks it to open or close; closed: blocks everything, open: nothing; *Locked* in the inspector: only the GM). With *door* ticked, clicking an existing door opens or closes it |
 | Edit | drag a node: every wall attached to it follows; click a segment to add a node there; two nodes merge only when you let go on top of another |
 | Light | click to place a light (a small GM-only icon); with Select, drag it, and resize it with the handle on its circle (steps of half a cell); tokens can also carry light |
 | Anti-light | like a light, but removes light under its area. It beats every light, unless *Players' light wins* is ticked: then the lights carried by players' tokens still shine |
@@ -291,7 +323,7 @@ On the silhouette: hover a slot for its name and item, click an equipped slot to
 | Erase | click a wall, light, TP cell or revealed area to delete it |
 
 Every wall has two independent properties, **blocks movement** and **blocks sight and light**; the tool's boxes set them for new walls, the inspector changes them afterwards. The tools are icons (square SVGs in `public/icons/tool_*.svg`, replaceable under the same name); hover one for its name.
-**Teleport cells:** a token standing on a TP cell shows as a see-through **ghost** on every linked cell. The ghost gives the vision seen from there, and the player can **click the ghost** (the token jumps there; a ghost stays on the cell it left) or **drag it**: the token teleports to that cell and keeps moving (the server checks that it starts from a linked cell, and checks walls from there). Ghosts are never saved, they follow the token.
+**Teleport cells:** a token standing on a TP cell shows as a see-through **ghost** on every linked cell. The ghost gives the vision seen from there, and the player can **click the ghost** (the token jumps there; a ghost stays on the cell it left) or **drag it** (or Ctrl/⌘ for a step-by-step move): the token teleports to that cell and keeps moving (the server checks that it starts from a linked cell, and checks the way's walls from there). Ghosts are never saved, they follow the token.
 
 **Snapping** (selector appears with the drawing tools): *Grid* (cell corners), *Half cell*, *Free*. Hold **Shift or Alt** to place freely for one click, ignoring both the grid and magnetism to existing corners.
 Wall ends are magnetic by default so corners close cleanly. **Undo** with the button or Ctrl+Z (60 steps, per scene).
@@ -302,20 +334,55 @@ Wall ends are magnetic by default so corners close cleanly. **Undo** with the bu
 * **What a player sees:** in a dark scene, **V ∩ L**; in a lit scene, V. A token with **darkvision** (sheet toggle) sees its whole V without light, but what lies outside L is shown in **black and white**.
 * **Whose eyes:** the player's tokens in *Edit* (alive). Tokens they can only *View* count too when the scene has **Shared vision** (box next to *Darkness*), or automatically while the player has no living token in *Edit* on the scene.
   A token with **Shares its sight** gives its vision to everyone (the GM's override). Dead tokens see nothing. A player always sees their own tokens, even in the dark (not the map around them).
+* **Moving reveals nothing until the server accepts it:** during a drag (free or step by step) a player's vision stays where the token started, and the token being moved
+  gives no vision. Once the move is accepted, the vision follows the token **along its way**, cell by cell, and everything seen on the way goes into the exploration memory.
+  A refused move reveals nothing. The GM is not concerned. Ghosts standing on TP cells still give their vision; a ghost being dragged gives none.
 * **Exploration memory** (*Table* tab, scene section, on by default): places a player has seen stay **dimmed** instead of going black again, without the tokens; places seen only through darkvision stay black and white.
   It is kept on the server per player and per scene (it survives a reload and follows the player to another device). *Reset exploration…* clears it for one player or everyone.
 * **Player view** (GM, next to the Fog switch): shows exactly what players see, with a selector: *All players*, one player (with that player's exploration memory), or the *Selected token* (handy to test with a GM-owned character).
   If no token gives sight, a red notice explains why the map is black.
 * Fog is enforced in the browser: the full map image is delivered to every player (as in other virtual tabletops), so do not rely on it to hide secrets from a determined player who reads the network traffic.
 
+### Images from a link
+Next to an upload, **🔗** takes the link of an image (a map, a portrait, a token, a journal picture): the **server** downloads it and keeps it as an uploaded file, so it never breaks when the link
+goes away and it is part of the backups. The same checks as an upload apply: PNG, JPEG, WebP or GIF (checked by the content, not the name), the same size limits. To protect your network, the server
+refuses links to **local and private addresses** (localhost, 127.x, 10.x, 192.168.x, 172.16-31.x, link-local, IPv6 local...), checks every address a name points to (and every redirect, 3 at
+most) and only uses the usual web ports (80, 443, 8080, 8443). `ALLOW_PRIVATE_FETCH=1` lifts the address rule: only for the automated tests.
+
+### Text formatting
+One small Markdown renderer is shared by the chat, the journal, notes and sheet texts (it never lets raw HTML through):
+
+| You type | You get |
+|---|---|
+| `# Title`, `## Title`, `### Title` | headings (lines) |
+| `- item` | bullet list |
+| `1. item` | numbered list (it keeps its first number) |
+| `**bold**`, `*italic*` | **bold**, *italic* |
+| `__underlined__` | underlined. **A Foxyverse convention**: in standard Markdown `__x__` means bold |
+| `[pdmg 2d6 \| label]` | a roll button |
+
+Formulas are never formatted: the inside of a roll button, a chat command (`/pdmg 2*3`), and a `*` stuck to a letter or a digit on its outer side (`2*3`, `[fingers]*2`) stay as typed.
+The chat shows the inline marks (bold, italic, underlined, buttons); headings and lists are for the longer texts.
+
 ### Journal and handouts
-Markdown subset: `# heading`, `- list`, `**bold**`, `[str +2|label]` roll buttons, an optional image. Visible to the GM only, everyone (the compendium's `👁` box), or chosen players. The journal tab is the GM's; players read entries in their compendium, or in the eye's pop-up.
+Text with the [formatting](#text-formatting) above, `[str +2|label]` roll buttons, an optional image. Visible to the GM only, everyone (the compendium's `👁` box), or chosen players. The journal tab is the GM's; players read entries in their compendium, or in the eye's pop-up.
 
 ### Sound
 Upload MP3, OGG, WAV, M4A, FLAC or WebM. Sounds start for every connected client in sync (late joiners jump to the right position). Loop and volume per sound; each person has a volume slider and mute.
 Browsers block sound until the page has been clicked once, so an *Enable sound* button appears when needed.
-**YouTube:** paste a video link (watch, youtu.be, shorts, embed, music...). Each browser plays it with **YouTube's own embedded player**, shown small at the top of the screen while it plays; it is **never downloaded or converted**. It starts at the right position for late joiners, but less precisely than a file.
-Limits: YouTube may play **ads**; some videos **forbid embedding** (the player shows ✕); every player's browser must be able to **reach YouTube**. Volume follows each person's slider.
+**YouTube** (the server does it all with **yt-dlp** and **ffmpeg**; players never reach YouTube, no ads, no "embedding forbidden"). Paste a link (watch, youtu.be, shorts, live, music...);
+the server looks at it first:
+* **A video** is downloaded, **audio only**, converted to M4A, and becomes an **ordinary sound** (in sync, loop, volume, groups, tags, backups), named after the video. The Sound tab shows the
+  download's progress, and a clear message when it fails (too long for `AUDIO_MAX_MB`, private, removed...). The sound remembers the link it came from (**YT** badge).
+* **A live stream** becomes a **radio** (**● Radio** badge): nothing is downloaded. While the GM plays it, the server runs **one ffmpeg per radio** (whatever the number of listeners), which
+  relays it as continuous MP3 at `/api/t/<table>/radio/<id>`; every page listens with a plain audio player (own volume and mute, no position to sync). YouTube's stream addresses
+  **expire** after a few hours: when ffmpeg stops or the stream breaks, the server asks yt-dlp for a fresh address and starts again by itself (2 s, then up to a minute between tries).
+  ffmpeg stops when the GM stops the radio, or 15 s after the last page stopped listening. Expect **a few seconds of delay** on radios.
+* **yt-dlp** breaks now and then when YouTube changes something. It is **not in the image**: on its first start the server downloads the official standalone build into `/data/bin`, and
+  updates it (`yt-dlp -U`) at every start. The Sound tab shows its **version** and an **Update yt-dlp** button: no need to rebuild the image. If YouTube sounds stop working, press it first.
+  ffmpeg is in the image. Without network access at start, YouTube is unavailable until the button succeeds.
+* Sounds added through the former embedded player (before version 0.5) show **⤓ YouTube**: one click downloads them once and they play again (same name, group and tags).
+Limits: YouTube may refuse some videos (age, region, private); radios lag a few seconds; everything depends on yt-dlp keeping up with YouTube (update it with the button).
 **Organising:** each sound has a **group** and a **sub-group** (two levels; sounds without a group are in *No group*) and free **tags** (▾ on a sound). The search looks in names, groups and tags; sort by name or by date added.
 
 ### Compendium
@@ -333,7 +400,7 @@ A backup or a pack is one ordinary ZIP file (any archive tool opens it):
 | Entry | Content |
 |---|---|
 | `manifest.json` | `{ "format": "foxyverse-vtt", "formatVersion": 1, "kind": "table" or "pack", "name", "created", "appVersion" }` |
-| `data.json` | the content: rules, slots, scenes, tokens, sheets with their rights, chat, journal, compendium, sounds and campaign references (a backup); the ticked items, spells, sheets, maps, journal entries, sounds and optional system (a pack) |
+| `data.json` | the content: rules, slots, scenes, tokens, sheets with their rights, chat, journal, compendium, sounds, notes and campaign references (a backup); the ticked items, spells, sheets, maps, journal entries, sounds and optional system (a pack) |
 | `files/<sha256>.<ext>` | every uploaded file the data points to |
 
 Files are written and read **as streams** (a big map or sound is never held whole in memory), with no extra dependency. `formatVersion` goes up when the content changes in a way an older server cannot read:
@@ -362,6 +429,7 @@ The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are 
 | A player sees through another character's token | they have *View only* on it and either the scene has *Shared vision*, or none of their own *Edit* tokens on the scene is alive |
 | A player cannot move their token somewhere | a tangible wall or a closed door is in the way (the GM can pass) |
 | No sound | click anywhere on the page (browser autoplay rule) or press *Enable sound*; check the mute switch |
+| A YouTube link fails, or a radio stays silent | press **Update yt-dlp** in the Sound tab (YouTube changed something); the error under the link says why; `docker logs` shows the radio's retries |
 | Cannot find my data | see [Where your data lives](#where-your-data-lives) |
 
 ---
@@ -374,7 +442,8 @@ The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are 
 
     server/engine.js    formula language       server/rules.js   system validation, rolls, equipment, damage
     server/index.js     HTTP, live updates, API   server/db.js   SQLite schema and migrations
-    public/             the client (vanilla JS, no build step); the pure modules vision.js, walls.js, tp.js, slots.js,
+    server/ytdlp.js     YouTube: yt-dlp, downloads, radios   server/netguard.js   images from a link (no local addresses)
+    public/             the client (vanilla JS, no build step); the pure modules vision.js, walls.js, tp.js, slots.js, textedit.js,
                         format.js and layout.js are shared with the server and the tests
     public/icons/       your icon set (door.svg, light.svg, antilight.svg and tp.svg are placeholders: replace them, same names, square)
     system/             the default Foxyverse system

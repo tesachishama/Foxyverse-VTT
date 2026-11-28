@@ -64,7 +64,7 @@ test('players see the entries on sheets they can see, plus the ones the GM shows
   assert.equal((await pip('PATCH', `/actors/${secret.id}`, { shown: true })).status, 403);
   await T.gm('PATCH', `/actors/${secret.id}`, { shown: true });
   const npcs = (await pip('GET', '/state')).body.npcs;
-  assert.deepEqual(npcs, [{ id: secret.id, name: 'Villain', portrait: null }]);
+  assert.deepEqual(npcs.map(({ created, ...n }) => n), [{ id: secret.id, name: 'Villain', portrait: null }]); // name and picture (and its creation date, for sorting: ROADMAP 4 §7.1)
   assert.ok(!(await pip('GET', '/state')).body.actors.some((a) => a.id === secret.id));
   assert.ok(!names((await pip('GET', '/compendium')).body.entries).includes('item:Cursed blade'));
 });

@@ -64,6 +64,19 @@ export function ask(message, { input } = {}) {
     (field || wrap.querySelector('button.primary')).focus();
   });
 }
+/** A choice between a few buttons: choose(message, [[value, label], ...]) -> Promise<value | null> (null: Escape or a click outside). */
+export function choose(message, options) {
+  return new Promise((resolve) => {
+    const done = (v) => { wrap.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+    const wrap = h('div', { class: 'modal ask', onclick: (e) => { if (e.target === e.currentTarget) done(null); } },
+      h('div', { class: 'modal-card' }, h('p', {}, message),
+        h('div', { class: 'line' }, options.map(([v, label], i) => h('button', { class: i === 0 ? 'primary' : '', onclick: () => done(v) }, label)))));
+    document.body.append(wrap);
+    document.addEventListener('keydown', key, true);
+    wrap.querySelector('button.primary')?.focus();
+  });
+}
 export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 // ------------------------------------------------------------------ i18n
@@ -101,11 +114,19 @@ const DICT = {
     opAdded: 'ajouté', opRemoved: 'retiré', opChanged: 'modifié',
     chat: 'Chat', sheets: 'Fiches', table: 'Table', rules: 'Règles', system: 'Système',
     chatHint: 'Message ou /jet… (/gm pour le MJ seul)', speakingAs: 'En tant que', noChar: '— aucun personnage —',
+    seeMore: 'Voir plus', chatSmaller: 'Texte du chat plus petit', chatBigger: 'Texte du chat plus grand', chatSoundHint: 'Son à chaque nouveau message des autres (clic : couper / remettre)', typingOne: '{names} écrit…', typingMany: '{names} écrivent…',
+    resizeSide: 'Glisser : largeur · double-clic : largeur par défaut',
+    searchSheets: 'Chercher une fiche (nom ou @alias)…', modStepHint: 'Ajouter au modificateur', hideName: 'Masquer le nom aux joueurs', hideNameHint: 'Les joueurs voient « ??? » partout (jeton, chat, compendium, pop-ups). Toi, tu vois toujours le vrai nom.', hideImage: 'Masquer l’image aux joueurs', hideImageHint: 'Les joueurs voient une image par défaut à la place du portrait et du jeton.',
+    emptyText: 'Rien d’écrit pour l’instant.', editorHint: 'Markdown : **gras**, *italique*, __souligné__, # titre, - liste, 1. liste, [pdmg 2d6 | libellé]', bold: 'Gras', italic: 'Italique', underline: 'Souligné', heading: 'Titre', bulletList: 'Liste à puces', numberedList: 'Liste numérotée', rollButton: 'Bouton de jet', rollLabel: 'Libellé', rollType: 'Type de jet', formula: 'Formule', preview: 'Aperçu :', insert: 'Insérer',
+    notesTab: 'Notes', notesMine: 'Mes notes', notesGm: 'Notes du MJ', notesMineHint: 'Privées : toi seul les vois, sur tous tes appareils.', notesGmHint: 'Privées : seuls les MJ de cette table les voient.', notesShared: 'Notes communes', notesSharedHint: 'Toute la table (et le MJ) les lit et les modifie.', lastEditBy: 'modifiées par {name} le', notesChangedMeanwhile: '{name} a enregistré les notes communes pendant que tu écris. À l’enregistrement, tu pourras fusionner.', notesConflict: '{name} a modifié les notes communes depuis que tu as commencé. Fusionner les deux versions (tu les reliras avant d’enregistrer) ou recharger la sienne (tes changements sont perdus) ?', merge: 'Fusionner', reloadTheirs: 'Recharger', mergeConflicts: '{n} passage(s) modifié(s) des deux côtés : les deux versions sont gardées l’une après l’autre. Relis avant d’enregistrer.', entrySettings: 'Réglages',
+    live: "Radio", ytOldHint: "Ancien son YouTube (lecteur intégré, retiré) : clique pour le télécharger une fois, il redevient jouable.", yt_probing: "lien en cours de lecture…", yt_downloading: "téléchargement", yt_saving: "enregistrement…", yt_done: "prêt", yt_error: "erreur", ytdlpHint: "yt-dlp récupère les sons YouTube. YouTube change souvent : s'il ne marche plus, mets-le à jour ici (pas besoin de reconstruire l'image).", ytdlpBusy: "yt-dlp : mise à jour…", ytdlpMissing: "pas installé", ytdlpUpdate: "Mettre à jour yt-dlp",
+    sort_az: "A → Z", sort_za: "Z → A", sort_new: "Création (récent d’abord)", sort_old: "Création (ancien d’abord)", openWindow: "Ouvrir dans une fenêtre", gmLong: "MJ (tous les MJ de la table)",
+    frozenBanner: "Le MJ a figé les jetons : personne ne bouge pour l’instant.", freeze: "Figer", unfreeze: "Dégeler", freezeHint: "Empêche les joueurs de bouger leurs jetons (le serveur refuse). Toi, tu bouges tout.", sceneImage: "Image de fond affichée (pour tout le monde)", order: "Ordre", toFront: "Devant", toBack: "Derrière", toFrontHint: "Au premier plan, au-dessus des autres jetons", toBackHint: "À l’arrière-plan, sous les autres jetons", fromLink: "Depuis un lien", pasteLink: "Colle le lien de l’image (le serveur la télécharge et la garde) :", downloading: "Téléchargement…", noGrid: "Sans grille", noGridHint: "La grille n’est plus dessinée, mais elle marche toujours pareil (déplacements, aimantation).", sceneImages: "Images de fond", sceneImagesHint: "Plusieurs images pour la même scène (jour / nuit, avant / après…). Murs, lumières et jetons ne changent pas. Choisis celle affichée ici ou en haut de la carte.", shown: "affichée", show: "Afficher", addImage: "Image", tokensCopied: "{n} jeton(s) copié(s) : Ctrl+V pour les coller sous le pointeur.",
     newChar: 'Nouveau personnage', back: 'Retour', del: 'Supprimer', confirmDel: 'Supprimer définitivement ?', placeToken: 'Poser un jeton',
     level: 'Niveau', cls: 'Classe', element: 'Élément', owner: 'Joueur',
     hp: 'PV', temp: 'Temp.', mp: 'Mana', fav: 'Faveurs', actions: 'Actions', defP: 'DP', defM: 'DM',
     base: 'Base', item: 'Objets', passive: 'Passif', total: 'Total', points: 'Points', modifier: 'Modificateur de jet',
-    talents: 'Talents', spells: 'Sorts', items: 'Équipement', notes: 'Notes', currency: 'Monnaie', add: 'Ajouter', cast: 'Lancer', use: 'Utiliser',
+    talents: 'Talents', spells: 'Sorts', items: 'Équipement', notes: 'Background', currency: 'Monnaie', add: 'Ajouter', cast: 'Lancer', use: 'Utiliser',
     armed: 'Armé', continuous: 'Continu', equipped: 'Équipé', qty: 'Qté', bonuses: 'Bonus (ex. for+2 agi-1)', cost: 'Coût', effect: 'Effet', effectHint: 'Effet : **gras**, boutons [pdmg 2d30 | physique], [str +2|label]', tier: 'Palier',
     critSuccess: 'Réussite critique', success: 'Réussite', failure: 'Échec', critFailure: 'Échec critique',
     reroll: 'Relancer (faveur)', apply: 'Appliquer', noTarget: 'Sélectionnez un jeton sur la carte.', applied: 'Appliqué', undoApply: 'Annuler cette application',
@@ -121,6 +142,7 @@ const DICT = {
     viewAs: 'Voir comme', viewPlayers: 'Tous les joueurs', viewSelected: 'Jeton sélectionné', sight: 'Partage sa vue', sightHint: 'Ce jeton donne sa vue à tous les joueurs (allié, porteur de torche...)',
     noViewers: "Aucun jeton ne donne la vue : le brouillard est total. Lie un jeton à un personnage de joueur, coche « Partage sa vue », ou choisis « Jeton sélectionné ».",
     noViewersPlayer: "Aucun jeton à toi sur cette scène : le MJ doit lier un jeton à ton personnage.",
+    wallInWay: 'Un mur ou une porte fermée bloque ce chemin.',
     portrait: 'Portrait', toComp: 'Enregistrer au compendium', fromComp: '+ compendium', journal: 'Journal', sound: 'Son', compendium: 'Compendium',
     newEntry: 'Nouvelle entrée', edit: 'Modifier', showPlayers: 'Montrer aux joueurs', visibility: 'Visible par', visGM: 'MJ seul', visAll: 'Tout le monde', visCustom: 'Joueurs choisis',
     image: 'Image', body: 'Texte', title: 'Titre', play: 'Lecture', stop: 'Stop', stopAll: 'Tout arrêter', loop: 'Boucle', volume: 'Volume', uploadAudio: 'Ajouter un son',
@@ -179,7 +201,7 @@ const DICT = {
     soundTagsHint: "séparés par des virgules",
     youtubeUrl: "Lien d'une vidéo YouTube",
     youtubeSound: "Musique YouTube",
-    youtubeHint: "Joué par le lecteur YouTube intégré dans le navigateur de chacun (jamais téléchargé). Pubs possibles ; certaines vidéos interdisent l'intégration ; les joueurs doivent pouvoir joindre YouTube.",
+    youtubeHint: "Colle un lien YouTube : une vidéo est téléchargée par le serveur (l'audio seul) et devient un son comme les autres ; un live devient une radio relayée par le serveur (quelques secondes de retard). Les joueurs n'ont jamais besoin d'accéder à YouTube.",
     showTo: "Montrer à…",
     alsoInCompendium: "Le rendre aussi visible dans le compendium des joueurs",
     eyeNpcHint: "Les joueurs choisis voient le portrait et le nom seulement, dans une fenêtre qu'ils ferment eux-mêmes. Rien n'est gardé.",
@@ -257,11 +279,19 @@ const DICT = {
     opAdded: 'added', opRemoved: 'removed', opChanged: 'changed',
     chat: 'Chat', sheets: 'Sheets', table: 'Table', rules: 'Rules', system: 'System',
     chatHint: 'Message or /roll… (/gm for GM-only)', speakingAs: 'As', noChar: '— no character —',
+    seeMore: 'See more', chatSmaller: 'Smaller chat text', chatBigger: 'Bigger chat text', chatSoundHint: 'A sound for every new message from others (click: mute / unmute)', typingOne: '{names} is typing…', typingMany: '{names} are typing…',
+    resizeSide: 'Drag: width · double-click: default width',
+    searchSheets: 'Search a sheet (name or @alias)…', modStepHint: 'Add to the modifier', hideName: 'Hide the name from players', hideNameHint: 'Players see "???" everywhere (token, chat, compendium, pop-ups). You always see the real name.', hideImage: 'Hide the picture from players', hideImageHint: 'Players see a default picture instead of the portrait and the token.',
+    emptyText: 'Nothing written yet.', editorHint: 'Markdown: **bold**, *italic*, __underlined__, # heading, - list, 1. list, [pdmg 2d6 | label]', bold: 'Bold', italic: 'Italic', underline: 'Underlined', heading: 'Heading', bulletList: 'Bullet list', numberedList: 'Numbered list', rollButton: 'Roll button', rollLabel: 'Label', rollType: 'Roll type', formula: 'Formula', preview: 'Preview:', insert: 'Insert',
+    notesTab: 'Notes', notesMine: 'My notes', notesGm: 'GM notes', notesMineHint: 'Private: only you see them, on all your devices.', notesGmHint: 'Private: only the GMs of this table see them.', notesShared: 'Shared notes', notesSharedHint: 'The whole table (and the GM) reads and edits them.', lastEditBy: 'changed by {name} on', notesChangedMeanwhile: '{name} saved the shared notes while you are writing. When you save, you can merge.', notesConflict: '{name} changed the shared notes since you started. Merge both versions (you will read it before saving) or reload theirs (your changes are lost)?', merge: 'Merge', reloadTheirs: 'Reload', mergeConflicts: '{n} part(s) changed on both sides: both versions are kept one after the other. Read it before saving.', entrySettings: 'Settings',
+    live: "Radio", ytOldHint: "An old YouTube sound (embedded player, removed): click to download it once, it plays again.", yt_probing: "reading the link…", yt_downloading: "downloading", yt_saving: "saving…", yt_done: "ready", yt_error: "error", ytdlpHint: "yt-dlp fetches YouTube sounds. YouTube changes often: if it stops working, update it here (no need to rebuild the image).", ytdlpBusy: "yt-dlp: updating…", ytdlpMissing: "not installed", ytdlpUpdate: "Update yt-dlp",
+    sort_az: "A → Z", sort_za: "Z → A", sort_new: "Created (newest first)", sort_old: "Created (oldest first)", openWindow: "Open in a window", gmLong: "GM (every GM of the table)",
+    frozenBanner: "The GM froze the tokens: nobody moves for now.", freeze: "Freeze", unfreeze: "Unfreeze", freezeHint: "Stops players from moving their tokens (the server refuses). You still move everything.", sceneImage: "Background image shown (for everybody)", order: "Order", toFront: "Front", toBack: "Back", toFrontHint: "To the front, above the other tokens", toBackHint: "To the back, under the other tokens", fromLink: "From a link", pasteLink: "Paste the image's link (the server downloads and keeps it):", downloading: "Downloading…", noGrid: "No grid", noGridHint: "The grid is not drawn any more, but it still works the same (moves, snapping).", sceneImages: "Background images", sceneImagesHint: "Several images for the same scene (day / night, before / after…). Walls, lights and tokens stay. Pick the one shown here or at the top of the map.", shown: "shown", show: "Show", addImage: "Image", tokensCopied: "{n} token(s) copied: Ctrl+V pastes them under the pointer.",
     newChar: 'New character', back: 'Back', del: 'Delete', confirmDel: 'Delete for good?', placeToken: 'Place token',
     level: 'Level', cls: 'Class', element: 'Element', owner: 'Player',
     hp: 'HP', temp: 'Temp', mp: 'Mana', fav: 'Favors', actions: 'Actions', defP: 'DP', defM: 'DM',
     base: 'Base', item: 'Items', passive: 'Passive', total: 'Total', points: 'Points', modifier: 'Roll modifier',
-    talents: 'Talents', spells: 'Spells', items: 'Equipment', notes: 'Notes', currency: 'Currency', add: 'Add', cast: 'Cast', use: 'Use',
+    talents: 'Talents', spells: 'Spells', items: 'Equipment', notes: 'Background', currency: 'Currency', add: 'Add', cast: 'Cast', use: 'Use',
     armed: 'Armed', continuous: 'Continuous', equipped: 'Equipped', qty: 'Qty', bonuses: 'Bonuses (e.g. str+2 agi-1)', cost: 'Cost', effect: 'Effect', effectHint: 'Effect: **bold**, buttons [pdmg 2d30 | physical], [str +2|label]', tier: 'Tier',
     critSuccess: 'Critical success', success: 'Success', failure: 'Failure', critFailure: 'Critical failure',
     reroll: 'Reroll (favor)', apply: 'Apply', noTarget: 'Select a token on the map first.', applied: 'Applied', undoApply: 'Undo this application',
@@ -277,6 +307,7 @@ const DICT = {
     viewAs: 'View as', viewPlayers: 'All players', viewSelected: 'Selected token', sight: 'Shares its sight', sightHint: 'This token gives its sight to every player (ally, torch bearer...)',
     noViewers: 'No token provides sight, so the fog is total. Link a token to a player character, tick "Shares its sight", or choose "Selected token".',
     noViewersPlayer: 'None of your tokens is on this scene: the GM needs to link a token to your character.',
+    wallInWay: 'A wall or a closed door blocks that way.',
     portrait: 'Portrait', toComp: 'Save to compendium', fromComp: '+ compendium', journal: 'Journal', sound: 'Sound', compendium: 'Compendium',
     newEntry: 'New entry', edit: 'Edit', showPlayers: 'Show to players', visibility: 'Visible to', visGM: 'GM only', visAll: 'Everyone', visCustom: 'Chosen players',
     image: 'Image', body: 'Text', title: 'Title', play: 'Play', stop: 'Stop', stopAll: 'Stop all', loop: 'Loop', volume: 'Volume', uploadAudio: 'Add a sound',
@@ -335,7 +366,7 @@ const DICT = {
     soundTagsHint: "comma separated",
     youtubeUrl: "YouTube video link",
     youtubeSound: "YouTube music",
-    youtubeHint: "Played by YouTube's embedded player in each browser (never downloaded). Ads may play; some videos forbid embedding; players must be able to reach YouTube.",
+    youtubeHint: "Paste a YouTube link: a video is downloaded by the server (audio only) and becomes a sound like the others; a live stream becomes a radio relayed by the server (a few seconds late). Players never need to reach YouTube.",
     showTo: "Show to…",
     alsoInCompendium: "Also make it visible in the players' compendium",
     eyeNpcHint: "The chosen players see the portrait and the name only, in a window they close themselves. Nothing is kept.",
@@ -401,14 +432,29 @@ export function setKnownRollTypes(system) {
 }
 const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-/** Inline text with **bold** and [type formula|label] roll buttons. onRoll(commandString) is called on click. */
+/**
+ * Inline text: **bold**, *italic*, __underlined__ (a Foxyverse convention: in standard Markdown it means bold) and [type formula|label]
+ * roll buttons. onRoll(commandString) is called on click. Formulas are never formatted: the inside of a roll button stays as it is, a
+ * text that is a command ("/pdmg 2*3") stays plain, and a "*" touching a letter or digit on its outer side ("2*3", "[fingers]*2") is not
+ * an italic mark. Safe: only text nodes and a few known elements are made, never raw HTML.
+ */
+const INLINE = new RegExp([
+  String.raw`\[([\p{L}_]+)\s*([^\]|]*)(?:\|([^\]]*))?\]`,                                       // 1-3 roll button
+  String.raw`\*\*(?=\S)(.+?)(?<=\S)\*\*`,                                                    // 4 bold
+  String.raw`(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])`,                       // 5 underline
+  String.raw`(?<![\p{L}\p{N}*\]\\])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])`,             // 6 italic
+].join('|'), 'gu');
 export function inline(text, onRoll) {
+  text = String(text ?? '');
+  if (/^\s*\//.test(text) && !text.includes('\n')) return [text]; // a command: a formula, not prose
   const out = [];
-  const re = /\[([\p{L}_]+)\s*([^\]|]*)(?:\|([^\]]*))?\]|\*\*([^*]+)\*\*/gu;
+  const re = new RegExp(INLINE.source, 'gu');
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[4] != null) out.push(h('strong', {}, m[4]));
+    if (m[4] != null) out.push(h('strong', {}, inline(m[4], onRoll)));
+    else if (m[5] != null) out.push(h('u', {}, inline(m[5], onRoll)));
+    else if (m[6] != null) out.push(h('em', {}, inline(m[6], onRoll)));
     else if (knownTypes.has(norm(m[1]))) {
       const cmd = `/${m[1]} ${m[2].trim()}${m[3] ? '|' + m[3].trim() : ''}`.replace(/\s+\|/, '|');
       out.push(h('button', { class: 'inline-roll', type: 'button', title: cmd, onclick: () => onRoll(cmd) }, (m[3] || `${m[1]} ${m[2]}`).trim()));
@@ -419,15 +465,26 @@ export function inline(text, onRoll) {
   return out;
 }
 
-/** Tiny block renderer for rules and notes: "# heading", "- list", paragraphs. */
+/**
+ * The one block renderer (chat, journal, notes, sheets, rules): "# heading" (up to ###), "- list", "1. numbered list", paragraphs,
+ * and the inline marks of inline(). Shared by every text so that they all render the same way.
+ */
 export function markdown(text, onRoll) {
   const root = h('div', { class: 'md' });
-  let list = null;
-  for (const block of String(text).split('\n')) {
-    const line = block.trimEnd();
-    if (line.startsWith('- ')) { if (!list) root.append((list = h('ul'))); list.append(h('li', {}, inline(line.slice(2), onRoll))); continue; }
-    list = null;
-    if (line.startsWith('# ')) root.append(h('h4', {}, line.slice(2)));
+  let list = null, kind = null;
+  for (const block of String(text ?? '').split('\n')) {
+    const line = block.trimEnd(), num = /^(\d{1,4})[.)]\s+(.*)$/.exec(line);
+    if (line.startsWith('- ') || line.startsWith('* ')) {
+      if (kind !== 'ul') { root.append((list = h('ul'))); kind = 'ul'; }
+      list.append(h('li', {}, inline(line.slice(2), onRoll))); continue;
+    }
+    if (num) {
+      if (kind !== 'ol') { root.append((list = h('ol', Number(num[1]) !== 1 ? { start: num[1] } : {}))); kind = 'ol'; }
+      list.append(h('li', {}, inline(num[2], onRoll))); continue;
+    }
+    list = null; kind = null;
+    const head = /^(#{1,3})\s+(.*)$/.exec(line);
+    if (head) root.append(h(['h4', 'h5', 'h6'][head[1].length - 1], {}, inline(head[2], onRoll)));
     else if (line.trim()) root.append(h('p', {}, inline(line, onRoll)));
   }
   return root;

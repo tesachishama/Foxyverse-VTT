@@ -1,22 +1,24 @@
-import { h, $, $$, api, request, setApiBase, eventsUrl, CLIENT_ID, upload, toast, debounce, t, setLang, getLang, inline, markdown, setKnownRollTypes, ask } from './lib.js';
+import { h, $, $$, api, request, setApiBase, eventsUrl, CLIENT_ID, upload, toast, debounce, t, setLang, getLang, inline, markdown, setKnownRollTypes, ask, choose } from './lib.js';
+import { createEditor, dropEditor, editorState } from './editor.js';
+import { mergeText } from './textedit.js';
 import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
 import { openTokenCropper } from './tokencrop.js';
-import { signed, tierLabel, damageText, matchesSearch } from './format.js';
+import { signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
-import { radiusStep, moveBlocked } from './walls.js';
+import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
-import { tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
+import { tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
-import { defaultFilter, SELECT_KINDS, deleteItems, liveItems } from './select.js';
+import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt } from './select.js';
 import { splitSheets } from './sheets.js';
 import { searchSounds, sortSounds, groupSounds } from './sounds.js';
 
 const S = {
   me: null, users: [], system: null, scene: null, scenes: [], tokens: [], actors: [], chat: [], table: null, allTables: [], mapMode: false,
   tab: 'sheets', sheetId: null, selected: new Set(), rollMod: '', draft: null,
-  sounds: [], playing: [], journals: [], compendium: [], npcs: [], compView: 'table', compGlobal: null, compFilter: { tables: null, campaigns: null }, campaigns: [], savedSystems: [], timeOffset: 0, viewId: null, tool: { name: 'select', radius: 6, snap: 'grid', filter: defaultFilter(), shape: 'line', wall: { move: false, sight: true, door: false } }, items: [], playerView: false, viewAs: 'players', undo: [],
+  sounds: [], playing: [], journals: [], compendium: [], npcs: [], compView: 'table', compGlobal: null, compFilter: { tables: null, campaigns: null }, campaigns: [], savedSystems: [], timeOffset: 0, viewId: null, tool: { name: 'select', radius: 6, snap: 'grid', filter: defaultFilter(), shape: 'line', wall: { move: true, sight: true, door: false } }, items: [], playerView: false, viewAs: 'players', undo: [],
   picked: null, // the GM's picked map item: { kind: 'wall', index } or { kind: 'light', id }
   journalId: null, journalEdit: false, modal: null, audioBlocked: false, openItems: new Set(),
   actorId: Number(localStorage.getItem('speakAs')) || null,
@@ -246,7 +248,7 @@ function onEvent(ev) {
   if (type === 'left') { es?.close(); return location.reload(); } // "switch player" in another tab of this browser
   if (type === 'table') { // renamed, or moved to a new address
     if (data.slug !== S.table.slug) return location.assign((isGM() ? '/admin/' : '/') + data.slug);
-    S.table = data; document.title = `${S.table.name} · Foxyverse VTT`; if (shown('table')) renderPanel('table'); return;
+    S.table = data; document.title = `${S.table.name} · Foxyverse VTT`; if (shown('table')) renderPanel('table'); renderHud(); return;
   }
   if (type === 'refresh') return loadState().then(renderAll);
   if (type === 'user') { upsert(S.users, data); if (shown('table')) renderPanel('table'); return; }
@@ -256,7 +258,11 @@ function onEvent(ev) {
   }
   if (type === 'token') {
     if (by === CLIENT_ID) return; // this page is the source; its local copy is authoritative
-    if (op === 'delete') remove(S.tokens, data.id); else upsert(S.tokens, data);
+    if (op === 'delete') { remove(S.tokens, data.id); anims.delete(data.id); } else {
+      const before = S.tokens.find((x) => x.id === data.id);
+      upsert(S.tokens, data);
+      if (ev.path && before) animateMove(data, ev.path, true); // an accepted move: every page shows it along the way it went
+    }
     map.redraw(); renderInspector(); return;
   }
   if (type === 'sound') {
@@ -273,7 +279,7 @@ function onEvent(ev) {
     if (shown('journal') && !S.journalEdit) renderPanel('journal');
     if (shown('comp') && !compEditing()) renderPanel('comp'); return;
   }
-  if (type === 'show') { if (ev.kind) { S.modal = ev; renderModal(); } return; } // the GM's eye: a pop-up, kept nowhere
+  if (type === 'show') { if (ev.kind) openPopup(ev.kind, ev.data); return; } // the GM's eye: a pop-up window, kept nowhere
   if (type === 'explored') { if (explored?.sceneId === ev.sceneId) { explored = null; exploredKey = null; syncExplored(); } return; } // the GM reset it
   if (type === 'comp') {
     if (op === 'delete') remove(S.compendium, data.id); else upsert(S.compendium, data);
@@ -295,6 +301,7 @@ function onEvent(ev) {
     if (!had) { if (!S.actorId) S.actorId = data.id; renderAll(); return; }
     map.redraw(); renderChatWho();
     if (shown('sheets') && S.sheetId === data.id) renderPanel('sheets');
+    else if (shown('sheets') && !S.sheetId) refreshSheetList(); // the list: its HP column (the search keeps its focus)
     renderSheetFloats(actorById(data.id));
     return;
   }
@@ -304,13 +311,20 @@ function onEvent(ev) {
     if (S.chat.length > 300) S.chat.splice(0, S.chat.length - 300);
     renderChat();
     if (fresh) bubble(data);
+    if (fresh && data.userId !== S.me?.id) ding(); // someone else's new message
+    return;
   }
+  if (type === 'typing') return onTyping(ev);
+  if (type === 'note') return onNote(ev);
+  if (type === 'ytjob') return onYtJob(data);
+  if (type === 'ping') { if (ev.sceneId === viewScene()?.id) map.ping(ev.x, ev.y, ev.color); return; }
 }
 
 // ------------------------------------------------------------------ shell
 // The GM can look at (and prepare) any scene; players only ever see the active one.
 const viewScene = () => (isGM() ? S.scenes.find((s) => s.id === S.viewId) ?? S.scene : S.scene);
-const viewTokens = () => { const sc = viewScene(); return sc ? S.tokens.filter((t) => t.sceneId === sc.id) : []; };
+/** The tokens of the scene on screen, in their order (ROADMAP 4 §6.4: the GM's front / back), the top one last. */
+const viewTokens = () => { const sc = viewScene(); return sc ? S.tokens.filter((t) => t.sceneId === sc.id).sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id) : []; };
 /** Forced by the GM, else the sheet's HP when this page has it, else what the server says. */
 const tokenDead = (tok) => { const a = tok.actorId && actorById(tok.actorId); return isTokenDead(tok, a ? a.data.hp.cur : null); };
 /** Darkvision: the sheet's toggle when this page has the sheet, else what the server says. */
@@ -332,8 +346,48 @@ function viewersOf(tokens) {
   return pickViewers(tokens, permFor, tokenDead, viewScene()?.sharedVision);
 }
 
+// ---- moves (ROADMAP 4 §1.1): sent once, on release; once the server accepts one, the token runs along its path on every page, and the
+// vision follows it cell by cell (what it sees on the way is remembered). Until then a player's vision stays where the token was.
+const anims = new Map(); // token id -> { pts, samples, total, t0, dur, draw, d }
+let animFrame = 0;
+/** draw: move the token itself along the way (false for the page that dragged it: it is already at the end; only its vision follows). */
+function animateMove(tok, path, draw) {
+  const sc = S.scenes.find((s) => s.id === tok.sceneId) ?? viewScene(), pts = (path || []).map(([x, y]) => ({ x, y }));
+  const total = pathLength(pts);
+  if (!sc || pts.length < 2 || !total) { anims.delete(tok.id); return; }
+  const a = { pts, samples: pathSamples(pts, sc.grid), total, t0: performance.now(), dur: Math.max(150, animDuration(pts, sc.grid)), draw, d: 0 };
+  anims.set(tok.id, a);
+  if (draw) Object.assign(tok, pts[0]);
+  if (!animFrame) animFrame = requestAnimationFrame(stepAnims);
+}
+function stepAnims() {
+  animFrame = 0;
+  const now = performance.now(), held = map?.dragging?.() ?? new Map();
+  for (const [id, a] of anims) {
+    if (held.has(id)) { anims.delete(id); continue; } // picked up again on this page: the drag wins
+    const tok = S.tokens.find((x) => x.id === id), k = Math.min(1, (now - a.t0) / a.dur);
+    a.d = k * a.total;
+    if (tok && a.draw) Object.assign(tok, k >= 1 ? a.pts[a.pts.length - 1] : pointAlong(a.pts, a.d));
+    if (k >= 1) anims.delete(id);
+  }
+  map?.redraw();
+  if (anims.size) animFrame = requestAnimationFrame(stepAnims);
+}
+/** Where a token's eyes are for this page: the last cell reached on its way, where it stood before a drag (players), else where it is. */
+function eyesAt(tok) {
+  const a = anims.get(tok.id);
+  if (a) { let s = a.samples[0]; for (const q of a.samples) { if (q.d > a.d) break; s = q; } return s; }
+  return isGM() ? null : map?.dragging?.().get(tok.id) ?? null;
+}
+const sendMove = (tok, x, y, { via = null, path = [], steps = false } = {}) => {
+  const home = { x: tok.x, y: tok.y };
+  api('PATCH', '/tokens/' + tok.id, { x, y, ...(via ? { via } : {}), ...(path.length ? { path: path.map((p) => [p.x, p.y]) } : {}) })
+    .then((r) => { const cur = S.tokens.find((t) => t.id === tok.id); if (cur && r.path) { if (steps) Object.assign(cur, home); animateMove(cur, r.path, steps); } })
+    .catch((e) => { if (e.data?.token) { Object.assign(tok, e.data.token); map.redraw(); } if (e.status === 423) toast('❄ ' + t('frozenBanner'), false); else if (e.status !== 409) toast(e.message); else toast(t('wallInWay'), false); }); // a wall: back to where the server has it
+};
+
 // ---- exploration memory ("dynamic fog"): what this player has seen of the scene, kept by the server per player and scene
-let explored = null, exploredKey = null, markTimer = null, sendTimer = null;
+let explored = null, exploredKey = null, sendTimer = null;
 const exploreOn = (sc) => !!sc?.fog && !!sc?.explore;
 /** Load the memory to show: the player's own, or for the GM's "view as <player>", that player's. Only when something changed. */
 const syncExplored = guard(async () => {
@@ -349,17 +403,17 @@ const syncExplored = guard(async () => {
   explored = { sceneId: sc.id, dims, bits: bitsFromBase64(r.bits, dims), color: bitsFromBase64(r.color, dims), rev: 1 };
   map?.redraw();
 });
-/** The vision changed: mark what is seen now (a moment later, not on every frame of a drag), and send it a bit later. */
+/**
+ * The vision changed: mark what is seen now, and send it a bit later. The vision only moves in steps (a move accepted by the server,
+ * sampled at every cell of its way, never the drag itself), so every step goes into the memory.
+ */
 function rememberSeen(scene, vis) {
   if (isGM() || !explored || explored.sceneId !== scene.id || !exploreOn(scene)) return;
-  clearTimeout(markTimer);
-  markTimer = setTimeout(() => {
-    // seen at all, and seen in colour (what only darkvision showed stays black and white in the memory)
-    const seen = markSeen(explored.bits, explored.dims, vis.canSee), inColor = markSeen(explored.color, explored.dims, (x, y) => vis.canSee(x, y) && !vis.grey(x, y));
-    if (!seen && !inColor) return;
-    explored.rev++; map.redraw();
-    clearTimeout(sendTimer); sendTimer = setTimeout(sendExplored, 2000);
-  }, 250);
+  // seen at all, and seen in colour (what only darkvision showed stays black and white in the memory)
+  const seen = markSeen(explored.bits, explored.dims, vis.canSee), inColor = markSeen(explored.color, explored.dims, (x, y) => vis.canSee(x, y) && !vis.grey(x, y));
+  if (!seen && !inColor) return;
+  explored.rev++; map.redraw();
+  clearTimeout(sendTimer); sendTimer = setTimeout(sendExplored, 2000);
 }
 const exploredBody = () => ({ cols: explored.dims.cols, rows: explored.dims.rows, bits: bitsToBase64(explored.bits), color: bitsToBase64(explored.color) });
 const sendExplored = guard(async () => {
@@ -411,7 +465,7 @@ const toggleDoor = guard(async (w) => {
 function moveByKey(e) {
   const step = keyStep(e), sc = viewScene();
   if (!step || !sc || !S.selected.size || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
-  const toks = S.tokens.filter((x) => S.selected.has(x.id) && x.sceneId === sc.id && (isGM() || (!!x.actorId && actorById(x.actorId)?.perm === 'edit')));
+  const toks = S.tokens.filter((x) => S.selected.has(x.id) && x.sceneId === sc.id && (isGM() || (!S.table?.frozen && !!x.actorId && actorById(x.actorId)?.perm === 'edit')));
   if (!toks.length) return;
   e.preventDefault(); // arrows would scroll the page
   for (const tok of toks) {
@@ -419,11 +473,39 @@ function moveByKey(e) {
     if (x < 0 || y < 0 || (sc.width && x > sc.width) || (sc.height && y > sc.height)) continue; // stays on the map
     if (!isGM() && moveBlocked(sc.walls, tok.x, tok.y, x, y)) continue;
     Object.assign(tok, { x, y });
-    api('PATCH', '/tokens/' + tok.id, { x, y }).catch((err) => { if (err.data?.token) { Object.assign(tok, err.data.token); map.redraw(); } });
+    sendMove(tok, x, y);
   }
   map.redraw();
 }
 
+/**
+ * The GM copies the selected tokens (Ctrl/⌘+C) and pastes them where the pointer is on the map (Ctrl/⌘+V), with all their settings and
+ * the link to their sheet (ROADMAP 4 §6.5). Never while typing in a field, nor when some text is selected (a normal copy then).
+ */
+let tokenClip = null;
+function copyPasteTokens(e) {
+  if (!isGM() || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'c') {
+    if (String(globalThis.getSelection?.() ?? '').trim()) return;
+    const toks = viewTokens().filter((x) => S.selected.has(x.id)); if (!toks.length) return;
+    tokenClip = toks.map((x) => structuredClone(x));
+    toast(t('tokensCopied').replace('{n}', toks.length), false);
+  } else if (k === 'v' && tokenClip?.length && viewScene()) {
+    e.preventDefault();
+    pasteTokens(viewScene(), map.pointer() ?? map.viewCenter());
+  }
+}
+const pasteTokens = guard(async (sc, at) => {
+  const cx = tokenClip.reduce((s, x) => s + x.x, 0) / tokenClip.length, cy = tokenClip.reduce((s, x) => s + x.y, 0) / tokenClip.length, made = new Set();
+  for (const tk of tokenClip) {
+    const { id, sceneId, dead, pc, darkvision, z, path, actorId, ...rest } = tk;
+    const pos = placeAt(sc, tk.size || 1, tk.x - cx + at.x, tk.y - cy + at.y, S.tool.snap); // same layout, around the pointer, on the grid
+    const r = await api('POST', '/tokens', { ...rest, ...pos, sceneId: sc.id, actorId: S.actors.some((a) => a.id === actorId) ? actorId : null });
+    upsert(S.tokens, r); made.add(r.id);
+  }
+  setSelection(made, []); map.redraw();
+});
 /**
  * Undo the last map edit. An entry holds the scene lists as they were (prev), and possibly token positions to put back
  * (tokens: [{ id, x, y }]) and deleted tokens to create again (recreate: [token]).
@@ -485,21 +567,26 @@ function buildShell() {
   chatPane = !S.mapMode && h('aside', { id: 'chatpane', class: 'side right' });
   app.replaceChildren(h('div', { id: 'layout', class: S.mapMode ? 'no-chat' : '' }, dockPane, stage, chatPane));
   mountSide('dock');
-  audio = createAudio({ getOffset: () => S.timeOffset, onBlocked: () => { if (!S.audioBlocked) { S.audioBlocked = true; renderFoot(); } } });
+  audio = createAudio({ getOffset: () => S.timeOffset, onBlocked: () => { if (!S.audioBlocked) { S.audioBlocked = true; renderFoot(); } },
+    radioUrl: (id) => `${ROUTE.gm ? '/admin/api/t/' : '/api/t/'}${ROUTE.slug}/radio/${id}` }); // a live radio, relayed by the server
   // GM map shortcuts, at a table and in the map library editor: Delete removes the selection, Ctrl+Z undoes (not while typing or in a dialog)
   document.addEventListener('keydown', (e) => {
     const k = mapShortcut(e);
-    if (!k || !isGM() || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
+    if (!k || !isGM() || map?.stepping() || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
     e.preventDefault();
     if (k === 'undo') undoSceneEdit(); else deleteSelection();
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.modal) { S.modal = null; renderModal(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && popups.size && !typingTarget(document.activeElement) && !document.querySelector('.modal')) closeTopPopup(); });
   document.addEventListener('keydown', moveByKey);
+  document.addEventListener('keydown', copyPasteTokens);
   document.addEventListener('click', () => { if (S.audioBlocked) { S.audioBlocked = false; audio.unlock(); renderFoot(); } });
   map = createMap(canvas, {
     state: () => {
-      const sc = viewScene(), tokens = viewTokens(), { eyes, own } = viewersOf(tokens);
-      const ghosts = sc ? ghostsOf(tokens.filter((x) => !x.hidden || isGM()), sc.tps, sc.grid) : []; // tokens on TP cells, copied on the linked cells
+      const sc = viewScene(), tokens = viewTokens();
+      // vision, lights and TP ghosts come from where the tokens' eyes are (a drag reveals nothing before the server accepts it)
+      const seeing = tokens.map((x) => { const at = eyesAt(x); return at ? { ...x, x: at.x, y: at.y } : x; });
+      const { eyes, own } = viewersOf(seeing);
+      const ghosts = sc ? ghostsOf(seeing.filter((x) => !x.hidden || isGM()), sc.tps, sc.grid) : []; // tokens on TP cells, copied on the linked cells
       const eye = (x, at = x) => ({ x: at.x, y: at.y, vision: x.vision, darkvision: tokenDarkvision(x) });
       return {
         scene: sc, tokens, selected: S.selected, tool: S.tool, gm: isGM(), playerView: S.playerView, picked: S.picked, items: S.items, filter: S.tool.filter,
@@ -509,18 +596,20 @@ function buildShell() {
         // GM lights and anti-lights, plus the lights tokens carry (a player's token light can beat an anti-light that allows it),
         // and the same lights shining from the tokens' TP ghosts
         lights: [...(sc?.lights ?? []).map((l) => ({ x: l.x, y: l.y, radius: l.radius, anti: l.kind === 'anti', playersWin: !!l.playersWin })),
-          ...tokens.filter((x) => x.light > 0 && !x.hidden).map((x) => ({ x: x.x, y: x.y, radius: x.light, player: !!x.pc })),
+          ...seeing.filter((x) => x.light > 0 && !x.hidden).map((x) => ({ x: x.x, y: x.y, radius: x.light, player: !!x.pc })),
           ...ghostLights(ghosts)],
       };
     },
-    canMove: (tok) => isGM() || (!!tok.actorId && actorById(tok.actorId)?.perm === 'edit'),
+    canMove: (tok) => isGM() || (!S.table?.frozen && !!tok.actorId && actorById(tok.actorId)?.perm === 'edit'), // frozen by the GM: nothing moves
+    onPing: (w) => api('POST', '/ping', { x: Math.round(w.x), y: Math.round(w.y), sceneId: viewScene()?.id }).catch(() => {}),
     onFog: (total) => fogNote.classList.toggle('hidden', !total),
     isDead: tokenDead,
     hpRatio: (tok) => { const a = tok.actorId && actorById(tok.actorId); const max = a?.computed.derived.maxhp; return max ? a.data.hp.cur / max : null; },
     onSelect: (set, items) => setSelection(set, items ?? []),
     onGroupMove,
     newTpGroup: () => newGroup(viewScene()?.tps),
-    onMove: (tok, x, y, final, via) => { api('PATCH', '/tokens/' + tok.id, via ? { x, y, via } : { x, y }).catch((e) => { if (e.data?.token) { Object.assign(tok, e.data.token); map.redraw(); } }); }, // a wall: back to where the server has it
+    onMove: sendMove,
+    onBlocked: () => toast(t('wallInWay'), false),
     onDoor: toggleDoor,
     onVision: rememberSeen,
     onPick: (item) => setSelection(new Set(), item ? [item] : []),
@@ -561,7 +650,7 @@ const toolButton = (tl, { on = false, disabled = false, onclick, hint } = {}) =>
 function renderHud() {
   hudEl.replaceChildren(toolButton(TOOL_BUTTONS.find((b) => b.id === 'fit'), { onclick: () => map.fit() }));
   topEl.replaceChildren();
-  if (!isGM()) return;
+  if (!isGM()) { if (S.table?.frozen) add(topEl, h('div', { class: 'frozen-banner', role: 'status' }, '❄ ' + t('frozenBanner'))); return; }
   const sc = viewScene();
   const sel = h('select', { title: t('scenes'), onchange: (e) => { S.viewId = Number(e.target.value); S.selected = new Set(); S.items = []; S.picked = null; renderAll(); } },
     S.scenes.map((s) => h('option', { value: s.id }, s.name + (s.active ? ' ●' : ''))));
@@ -577,7 +666,13 @@ function renderHud() {
     sc && flag(t('dark'), sc.dark, (v) => sceneEdit({ dark: v }, { undoable: false })),
     sc && h('span', { title: t('sharedVisionHint') }, flag(t('sharedVision'), sc.sharedVision, (v) => sceneEdit({ sharedVision: v }, { undoable: false }))),
     sc?.fog && !S.mapMode && flag(t('playerView'), S.playerView, (v) => { S.playerView = v; renderHud(); map.redraw(); syncExplored(); }),
-    sc?.fog && S.playerView && viewAs);
+    sc?.fog && S.playerView && viewAs,
+    // several background images (ROADMAP 4 §6.7): the GM switches, for everybody
+    sc?.images?.length > 1 && (() => { const s = h('select', { title: t('sceneImage'), onchange: (e) => sceneEdit({ image: e.target.value }, { undoable: false }) },
+      sc.images.map((x, i) => h('option', { value: x.url }, x.name || `${t('image')} ${i + 1}`))); s.value = sc.image ?? ''; return s; })(),
+    // the freeze (ROADMAP 4 §6.2): players cannot move their tokens while it is on
+    !S.mapMode && h('button', { class: 'freeze-btn' + (S.table?.frozen ? ' primary' : ''), title: t('freezeHint'), 'aria-pressed': String(!!S.table?.frozen),
+      onclick: guard(async () => { S.table = await api('POST', '/freeze', { on: !S.table?.frozen }); renderHud(); }) }, '❄ ' + t(S.table?.frozen ? 'unfreeze' : 'freeze')));
   if (!sc) return;
   const snapSel = h('select', { title: t('snap'), onchange: (e) => { S.tool.snap = e.target.value; } },
     h('option', { value: 'grid' }, t('snapGrid')), h('option', { value: 'half' }, t('snapHalf')), h('option', { value: 'off' }, t('snapOff')));
@@ -621,9 +716,9 @@ function gmNav() {
 }
 
 // The user's own icons (design-reference/icons) on the tabs, as in the plugin.
-const TAB_ICON = { sheets: 'bio', journal: 'notes', rules: 'stats', comp: 'inventory', table: 'tab', system: 'settings', map: 'tab' };
+const TAB_ICON = { sheets: 'bio', notes: 'edit', journal: 'notes', rules: 'stats', comp: 'inventory', table: 'tab', system: 'settings', map: 'tab' };
 // ROADMAP 3 §3.1: the journal tab is the GM's; players read the entries they may see in the compendium.
-const tabList = () => (S.mapMode ? [['map', t('mapLibrary')]] : [['sheets', t('sheets')], ...(isGM() ? [['journal', t('journal')]] : []), ['rules', t('rules')], ['comp', t('compendium')],
+const tabList = () => (S.mapMode ? [['map', t('mapLibrary')]] : [['sheets', t('sheets')], ['notes', t('notesTab')], ...(isGM() ? [['journal', t('journal')]] : []), ['rules', t('rules')], ['comp', t('compendium')],
   ...(isGM() ? [['table', t('table')], ['sound', t('sound')], ['system', t('system')]] : [])]);
 const tabLabel = (id) => tabList().find(([x]) => x === id)?.[1] ?? id;
 /** What a tab needs when it comes into view. */
@@ -647,7 +742,7 @@ function renderDock() {
     panelEl, footEl);
   renderPanel(); renderFoot();
 }
-const PANELS = () => ({ map: mapPanel, sheets: sheetsPanel, journal: journalPanel, rules: rulesPanel, table: tablePanel, sound: soundPanel, comp: compPanel, system: systemPanel });
+const PANELS = () => ({ map: mapPanel, sheets: sheetsPanel, notes: notesPanel, journal: journalPanel, rules: rulesPanel, table: tablePanel, sound: soundPanel, comp: compPanel, system: systemPanel });
 /** Is this tab on screen (docked or floating)? */
 const shown = (id) => (S.tab === id && !floats.has(id)) || floats.has(id);
 /** Is this element inside the docked panel or a floating window? */
@@ -776,15 +871,47 @@ function mountSide(key) {
   const strip = key === 'chat'
     ? h('div', { class: 'strip', title: t('chat') }, h('span', { class: 'strip-icon' }, '💬'), h('span', { class: 'unread hidden' }))
     : h('div', { class: 'strip', title: t('panels') }, tabList().map(([id]) => TAB_ICON[id] && icon(TAB_ICON[id], 'ico tab-ico')));
-  const wrap = key === 'chat' ? h('div', { class: 'chat-wrap side-wrap' }, h('div', { class: 'chat-head' }, h('b', {}, t('chat')), sideToggle('chat')), chatEl) : dockEl;
+  const wrap = key === 'chat' ? h('div', { class: 'chat-wrap side-wrap' }, h('div', { class: 'chat-head' }, h('b', {}, t('chat')), chatTools(), sideToggle('chat')), chatEl) : dockEl;
   pane.className = `side ${key === 'chat' ? 'right' : 'left'} ${dynamic ? 'dynamic' : 'pinned'}`;
   fill(pane, strip, wrap);
+  wrap.querySelector(':scope > .resize-edge')?.remove(); wrap.append(resizeEdge(key));
   if (key === 'dock' && audio) renderFoot(); // its toggle lives in the footer (the first mount happens before audio exists)
   pane.onmouseenter = () => { if (sideModes[key] === 'dynamic') openSide(key, true); };
   pane.onmouseleave = () => { if (sideModes[key] === 'dynamic' && !pane.contains(document.activeElement) && !sideBusy()) openSide(key, false); };
   pane.onfocusin = () => { if (sideModes[key] === 'dynamic') openSide(key, true); };
   pane.onfocusout = () => setTimeout(() => { if (sideModes[key] === 'dynamic' && !pane.contains(document.activeElement) && !pane.matches(':hover') && !sideBusy()) openSide(key, false); }, 50);
   if (!dynamic) bubbles.clear();
+}
+// Side widths (ROADMAP 4 §3.1): drag the inner edge, remembered in this browser; a double click on the edge puts the default back.
+const sideVar = (key) => (key === 'chat' ? '--chat-w' : '--dock-w');
+function applySideWidths() {
+  for (const key of ['dock', 'chat']) {
+    const w = readJSON(globalThis.localStorage, key + 'Width', null);
+    if (w) document.documentElement.style.setProperty(sideVar(key), w + 'px'); else document.documentElement.style.removeProperty(sideVar(key));
+  }
+}
+applySideWidths();
+function resizeEdge(key) {
+  const edge = h('div', { class: 'resize-edge', title: t('resizeSide'), ondblclick: () => {
+    try { localStorage.removeItem(key + 'Width'); } catch { /* not kept */ }
+    applySideWidths(); map?.redraw();
+  } });
+  edge.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); edge.setPointerCapture(e.pointerId);
+    const start = edge.parentElement.getBoundingClientRect().width, x0 = e.clientX;
+    let w = start;
+    edge.classList.add('on'); document.body.classList.add('resizing');
+    const move = (ev) => { w = sideWidth(key, start, ev.clientX - x0, innerWidth); document.documentElement.style.setProperty(sideVar(key), w + 'px'); };
+    const up = () => {
+      edge.removeEventListener('pointermove', move); edge.removeEventListener('pointerup', up); edge.removeEventListener('pointercancel', up);
+      edge.classList.remove('on'); document.body.classList.remove('resizing');
+      if (Math.abs(w - start) >= 1) writeJSON(globalThis.localStorage, key + 'Width', w);
+      clampFx();
+    };
+    edge.addEventListener('pointermove', move); edge.addEventListener('pointerup', up); edge.addEventListener('pointercancel', up);
+  });
+  return edge;
 }
 // Folded chat: each new message shows alone as a bubble for 5 s (each bubble its own timer). Hovering a bubble opens the whole chat.
 const bubbles = createBubbles({ life: 5000, onExpire: (id) => bubblesEl?.querySelector(`[data-msg="${id}"]`)?.remove() });
@@ -829,7 +956,7 @@ function buildChat() {
     chatInput.value = chatInput.value.slice(0, mq.start) + '@' + o.name + ' ' + chatInput.value.slice(mq.end);
     const caret = mq.start + o.name.length + 2; chatInput.setSelectionRange(caret, caret); opts = []; showSugg(); grow();
   };
-  chatInput.addEventListener('input', () => { grow(); active = 0; showSugg(); });
+  chatInput.addEventListener('input', () => { grow(); active = 0; showSugg(); typingNow(!!chatInput.value.trim()); });
   chatInput.addEventListener('blur', () => setTimeout(() => sugg.classList.add('hidden'), 100));
   chatInput.addEventListener('keydown', async (e) => {
     if (opts.length && !sugg.classList.contains('hidden')) {
@@ -842,46 +969,141 @@ function buildChat() {
     e.preventDefault();
     const text = chatInput.value.trim(); if (!text) return;
     hist.push(text); hi = hist.length; chatInput.value = ''; grow();
+    typingNow(false, true); // the server ends it when the message arrives
     await doRoll(text);
   });
-  chatEl = h('div', { class: 'chat' }, chatList, h('div', { class: 'chat-bar' }, sugg, chatWho, chatInput));
+  typingEl = h('div', { class: 'typing', 'aria-live': 'polite' });
+  chatEl = h('div', { class: 'chat' }, chatList, typingEl, h('div', { class: 'chat-bar' }, sugg, chatWho, chatInput));
+  new ResizeObserver(() => clampFx()).observe(chatList); // the width and the text size decide what overflows
+  applyChatScale();
+}
+
+// ---- chat settings, remembered in this browser (ROADMAP 4 §2.2, §2.3): text size and the new-message sound
+const CHAT_SCALES = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
+const chatPrefs = { scale: readJSON(globalThis.localStorage, 'chatScale', 1), sound: readJSON(globalThis.localStorage, 'chatSound', true) };
+const applyChatScale = () => document.documentElement.style.setProperty('--chat-scale', String(chatPrefs.scale));
+function chatTools() {
+  const step = (dir) => () => {
+    const i = CHAT_SCALES.findIndex((s) => s >= chatPrefs.scale - 0.001), next = CHAT_SCALES[Math.min(CHAT_SCALES.length - 1, Math.max(0, (i < 0 ? 1 : i) + dir))];
+    chatPrefs.scale = next; writeJSON(globalThis.localStorage, 'chatScale', next); applyChatScale(); clampFx();
+  };
+  const bell = h('button', { class: 'quiet', title: t('chatSoundHint'), 'aria-pressed': String(chatPrefs.sound), onclick: () => {
+    chatPrefs.sound = !chatPrefs.sound; writeJSON(globalThis.localStorage, 'chatSound', chatPrefs.sound);
+    bell.textContent = chatPrefs.sound ? '🔔' : '🔕'; bell.setAttribute('aria-pressed', String(chatPrefs.sound));
+  } }, chatPrefs.sound ? '🔔' : '🔕');
+  return h('span', { class: 'chat-tools' },
+    h('button', { class: 'quiet', title: t('chatSmaller'), 'aria-label': t('chatSmaller'), onclick: step(-1) }, 'A−'),
+    h('button', { class: 'quiet', title: t('chatBigger'), 'aria-label': t('chatBigger'), onclick: step(1) }, 'A+'), bell);
+}
+/** A short soft "ding", made on the spot (no sound file). Browsers only play it once the page has been clicked. */
+let dingCtx = null;
+function ding() {
+  if (!chatPrefs.sound) return;
+  try {
+    dingCtx ??= new AudioContext();
+    if (dingCtx.state === 'suspended') dingCtx.resume().catch(() => {});
+    const o = dingCtx.createOscillator(), g = dingCtx.createGain(), t0 = dingCtx.currentTime;
+    o.type = 'sine'; o.frequency.setValueAtTime(880, t0); o.frequency.exponentialRampToValueAtTime(1320, t0 + 0.08);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.12, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+    o.connect(g).connect(dingCtx.destination); o.start(t0); o.stop(t0 + 0.4);
+  } catch { /* no sound here */ }
+}
+
+// ---- "X is typing…" (ROADMAP 4 §2.4): one event when this page starts typing, one when it stops (4 s without a key, or the text is sent)
+let typingEl, typingOn = false, typingIdle = 0;
+const typers = new Map(); // other pages: key -> { name, color, timer }
+function typingNow(on, silent = false) {
+  clearTimeout(typingIdle);
+  if (on) typingIdle = setTimeout(() => typingNow(false), 4000);
+  if (on === typingOn) return;
+  typingOn = on;
+  if (!silent) api('POST', '/typing', { on }).catch(() => {});
+}
+function onTyping(ev) {
+  if (ev.key === CLIENT_ID) return;
+  clearTimeout(typers.get(ev.key)?.timer);
+  if (ev.on) typers.set(ev.key, { name: ev.name, color: ev.color, timer: setTimeout(() => { typers.delete(ev.key); renderTyping(); }, 60_000) }); // in case the stop is lost
+  else typers.delete(ev.key);
+  renderTyping();
+}
+function renderTyping() {
+  if (!typingEl) return;
+  const names = [...new Set([...typers.values()].map((x) => x.name))];
+  fill(typingEl, names.length ? t(names.length > 1 ? 'typingMany' : 'typingOne').replace('{names}', names.join(', ')) : '');
 }
 function renderChatWho() {
   chatWho.replaceChildren(h('option', { value: '' }, t('noChar')), ...S.actors.filter((a) => a.perm === 'edit').map((a) => h('option', { value: a.id }, a.name)));
   chatWho.value = S.actorId ?? '';
 }
-const doRoll = guard(async (text, actorId = S.actorId) => {
-  const m = await api('POST', '/chat', { text, actorId });
+const doRoll = guard(async (text, actorId = S.actorId, extra = {}) => {
+  const m = await api('POST', '/chat', { text, actorId, ...extra });
   upsert(S.chat, m); renderChat();
 });
+/** Two messages in a row from the same person speaking as the same character (within 5 minutes): the second one does not repeat the token. */
+const sameSpeaker = (a, b) => !!a && !!b && a.userId === b.userId && (a.actorId ?? null) === (b.actorId ?? null) && a.whisper === b.whisper
+  && ['text', 'roll'].includes(a.body.t) && ['text', 'roll'].includes(b.body.t) && Math.abs((b.ts ?? 0) - (a.ts ?? 0)) < 300_000;
 function renderChat() {
   const stick = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 80;
-  chatList.replaceChildren(...S.chat.map(msgNode));
+  chatList.replaceChildren(...S.chat.map((m, i) => msgNode(m, sameSpeaker(S.chat[i - 1], m))));
   if (stick) chatList.scrollTop = chatList.scrollHeight;
+  clampFx();
 }
-const avatarEl = (src) => (src ? h('img', { class: 'chat-avatar', src, alt: '' }) : h('span', { class: 'chat-avatar none' }));
+const GM_COLOR = '#ff9a4d';
+/** The colour of whoever sent a message: the player's colour, the GM's orange. */
+const senderColor = (m) => (m.byGm ? GM_COLOR : userById(m.userId)?.color ?? '#eba5ff');
+// the speaker's token (about 48 px, follows the chat text size), ringed with the player's colour; "gap" keeps the column of a grouped message
+const avatarEl = (src, color, gap = false) => (src ? h('img', { class: 'chat-avatar' + (gap ? ' gap' : ''), src, alt: '', style: color ? `--ring:${color}` : null })
+  : h('span', { class: 'chat-avatar none' }));
 const pictureOf = (actorId) => { const a = actorId && actorById(actorId); return a ? a.data.token || a.data.portrait || null : null; };
-function msgNode(m) {
-  const b = m.body, u = userById(m.userId), del = isGM() && h('button', { class: 'x', title: t('del'), onclick: guard(() => api('DELETE', '/chat/' + m.id)) }, '×');
+/** "Gwen (Sam)": the player's name next to the character; nothing for the GM. */
+const playerTag = (m) => (!m.byGm && m.actorId && m.userName ? h('span', { class: 'dim' }, ` (${m.userName})`) : null);
+function msgNode(m, cont = false) {
+  const b = m.body, color = senderColor(m), del = isGM() && h('button', { class: 'x', title: t('del'), onclick: guard(() => api('DELETE', '/chat/' + m.id)) }, '×');
   const whisper = m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'));
   if (b.t === 'info') return h('div', { class: 'msg info' }, b.text, del);
   if (b.t === 'narration') return h('div', { class: 'msg narration' }, whisper,
-    b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, p.text)
-      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId)), h('b', {}, p.name), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
+    b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, inline(p.text, (c) => doRoll(c)))
+      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), color), h('b', {}, p.name), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
   if (b.t === 'text') {
     const who = b.name ?? (m.actorId && actorById(m.actorId)?.name);
-    return h('div', { class: 'msg said' }, avatarEl(b.avatar ?? pictureOf(m.actorId)),
-      h('div', { class: 'msg-head' }, h('b', { style: `color:${u?.color ?? '#eba5ff'}` }, who || m.userName), who && h('span', { class: 'dim' }, ` (${m.userName})`), whisper),
+    return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), color, cont),
+      !cont && h('div', { class: 'msg-head' }, h('b', { style: `color:${color}` }, who || m.userName), who && playerTag(m), whisper),
       h('div', { class: 'body' }, inline(b.text, (c) => doRoll(c))), del);
   }
-  return rollCard(m, b, del);
+  return rollCard(m, b, del, cont);
 }
-function rollCard(m, b, del) {
+// ---- a spell's effect on its roll card (ROADMAP 4 §2.1): at most 5 lines shown, "See more" opens it for good
+const openFx = new Set(); // message ids whose effect is open
+function spellFx(m, b) {
+  const a = m.actorId && actorById(m.actorId), as = isGM() || a?.perm === 'edit' ? m.actorId : undefined; // its buttons roll as that sheet when allowed
+  const open = openFx.has(m.id);
+  const text = h('div', { class: 'spell-fx' + (open ? ' open' : ''), 'data-msg': m.id }, inline(b.spell.effect || '', (c) => doRoll(c, as)));
+  const more = !open && h('button', { type: 'button', class: 'quiet see-more hidden', onclick: () => {
+    const stick = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 80; // at the bottom: stay there
+    openFx.add(m.id); text.classList.add('open'); text.classList.remove('clamped'); more.remove();
+    if (stick) chatList.scrollTop = chatList.scrollHeight;
+  } }, t('seeMore'));
+  return h('div', { class: 'spell-box' }, h('div', { class: 'spell-name' }, '✦ ', b.spell.name), text, more);
+}
+/** Show "See more" only where the effect really runs past its 5 lines (they depend on the chat's width and text size). */
+let clampFrame = 0;
+function clampFx() {
+  if (clampFrame) return;
+  clampFrame = requestAnimationFrame(() => {
+    clampFrame = 0;
+    for (const el of document.querySelectorAll('.spell-fx:not(.open)')) {
+      const over = el.scrollHeight > el.clientHeight + 1;
+      el.classList.toggle('clamped', over);
+      el.parentElement?.querySelector('.see-more')?.classList.toggle('hidden', !over);
+    }
+  });
+}
+function rollCard(m, b, del, cont = false) {
   const mine = m.userId === S.me.id, ownsActor = m.actorId && actorById(m.actorId)?.perm === 'edit';
   const check = b.kind === 'stat';
-  return h('div', { class: 'msg roll' },
+  return h('div', { class: 'msg roll' + (cont ? ' cont' : '') },
     h('div', { class: 'roll-head' },
-      h('span', { class: 'msg-head' }, avatarEl(b.avatar ?? pictureOf(m.actorId)), h('b', {}, b.actorName), ' · ', b.label || b.title, m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'))),
+      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), h('b', {}, b.actorName), playerTag(m), ' · ', b.label || b.title, m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'))),
       del),
     h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
     b.results.map((r) => h('div', { class: 'res ' + (r.outcome ?? '') },
@@ -891,6 +1113,7 @@ function rollCard(m, b, del) {
       r.outcome && h('span', { class: 'badge ' + r.outcome }, t(r.outcome)))),
     b.talents && h('div', { class: 'formula' }, `${t('talents')} : ${b.talents.names.join(', ')} (${signed(b.talents.total)})`),
     b.count > 1 && h('div', { class: 'sum' }, 'Σ ', b.sum),
+    b.spell && spellFx(m, b), // success or failure, the spell's effect and its roll buttons
     h('div', { class: 'roll-actions' },
       (mine || isGM()) && h('button', { onclick: guard(() => api('POST', `/chat/${m.id}/reroll`)) }, '↻ ' + t('reroll')),
       isGM() && h('button', { title: t('freeRerollHint'), onclick: guard(() => api('POST', `/chat/${m.id}/reroll`, { free: true })) }, '↻ ' + t('freeReroll')),
@@ -966,15 +1189,25 @@ function sheetsPanel() {
   return h('div', { class: 'pad' },
     isGM() && h('button', { class: 'primary wide', onclick: guard(async () => { const r = await api('POST', '/actors', { name: t('newChar') }); upsert(S.actors, r); S.actorId = r.id; S.sheetId = r.id; renderAll(); }) }, '+ ' + t('newChar')),
     !S.actors.length && h('p', { class: 'hint' }, t('empty')),
-    isGM() ? (() => { // the GM: two automatic sections, player characters (a player can edit the sheet) and NPCs (the others)
-      const { pcs, npcs } = splitSheets(S.actors);
-      return [[t('pcs'), pcs], [t('npcs'), npcs]].map(([title, list]) => list.length > 0 && h('section', { class: 'sec' }, h('h3', {}, `${title} (${list.length})`), sheetRows(list)));
-    })() : sheetRows(S.actors));
+    isGM() && S.actors.length > 0 && h('input', { type: 'search', class: 'sheet-search wide', placeholder: t('searchSheets'), value: S.sheetQuery ?? '',
+      oninput: (e) => { S.sheetQuery = e.target.value; refreshSheetList(); } }),
+    sheetListBox = h('div', { class: 'sheet-lists' }, sheetLists()));
 }
-/** One line per sheet: open it; the GM can also put down a token of it (it follows the pointer until a click). */
+let sheetListBox = null;
+/** The GM: two automatic sections, player characters (a player can edit the sheet) and NPCs (the others), filtered by the search. */
+function sheetLists() {
+  if (!isGM()) return sheetRows(S.actors);
+  const q = S.sheetQuery ?? '', { pcs, npcs } = splitSheets(S.actors.filter((a) => sheetMatches(a, q)));
+  if (q.trim() && !pcs.length && !npcs.length) return h('p', { class: 'hint' }, t('noMatch'));
+  return [[t('pcs'), pcs], [t('npcs'), npcs]].map(([title, list]) => list.length > 0 && h('section', { class: 'sec' }, h('h3', {}, `${title} (${list.length})`), sheetRows(list)));
+}
+/** Redraw only the lines (live HP, search): the search box keeps its focus. */
+function refreshSheetList() { if (sheetListBox?.isConnected) fill(sheetListBox, sheetLists()); else renderPanel('sheets'); }
+/** One line per sheet: its token, open it; the GM can also put down a token of it (it follows the pointer until a click). */
 function sheetRows(list) {
   return h('ul', { class: 'list' }, list.map((x) => h('li', { class: 'line sheet-row' },
     h('button', { class: 'row grow', onclick: () => { S.sheetId = x.id; renderPanel(); } },
+      (x.data.token || x.data.portrait) ? h('img', { class: 'sheet-thumb', src: x.data.token || x.data.portrait, alt: '' }) : h('span', { class: 'sheet-thumb none' }, (x.name[0] || '?').toUpperCase()),
       h('b', {}, x.name), h('span', { class: 'dim' }, ` ${t('level')} ${x.data.bio.level}${isGM() ? ' · ' + permSummary(x) : x.perm === 'view' ? ' · ' + t('permView') : ''}`),
       h('span', { class: 'dim right' }, `${x.data.hp.cur}/${x.computed.derived.maxhp} ${t('hp')}`)),
     h('button', { class: 'quiet', title: t('popOutSheet'), 'aria-label': t('popOutSheet'), onclick: () => popOut(sheetFloatId(x.id)) }, '⧉'),
@@ -1034,7 +1267,10 @@ function sheetView(a, { floating = false } = {}) {
       h('label', { class: 'check', title: t('darkvisionHint') }, field(a, d, 'darkvision', 'bool'), t('darkvision')), // where "elemental" was
       h('label', {}, bioLabel('race'), field(a, d.bio, 'race')),
       isGM() && h('label', { title: t('aliasHint') }, t('alias'), h('input', { type: 'text', class: 'code', value: a.alias ?? '', maxlength: 40, placeholder: t('aliasAuto'),
-        onchange: guard(async (e) => { if (pending.has(a.id)) await saveNow(a); const r = await api('PATCH', '/actors/' + a.id, { alias: e.target.value }); a.alias = r.alias; e.target.value = r.alias; }) }))));
+        onchange: guard(async (e) => { if (pending.has(a.id)) await saveNow(a); const r = await api('PATCH', '/actors/' + a.id, { alias: e.target.value }); a.alias = r.alias; e.target.value = r.alias; }) })),
+      // the GM hides an NPC's name / picture from players (ROADMAP 4 §4.5-4.6): the server masks them in everything it sends to players
+      isGM() && h('label', { class: 'check', title: t('hideNameHint') }, field(a, d, 'hideName', 'bool'), t('hideName')),
+      isGM() && h('label', { class: 'check', title: t('hideImageHint') }, field(a, d, 'hideImage', 'bool'), t('hideImage'))));
 
   // the GM's manual mode (ROADMAP 3 §2.3): typed maxima, actions and defenses win over the formulas, for this sheet only (empty = formula)
   const man = d.manual ??= { on: false };
@@ -1056,7 +1292,10 @@ function sheetView(a, { floating = false } = {}) {
     h('td', {}, num(d.stats[s.id], 'base')), h('td', { class: 'dim' }, C(a, `stats.${s.id}.item`)),
     h('td', {}, num(d.stats[s.id], 'passive', -999)), h('td', { class: 'tot' }, C(a, `stats.${s.id}.total`))));
   const stats = section(t('modifier'), h('div', {},
-    h('div', { class: 'mod-row' }, modInput, h('span', { class: 'dim' }, `${t('points')}: `, C(a, 'points.spent'), ' / ', C(a, 'points.budget'))),
+    h('div', { class: 'mod-row' }, modInput,
+      h('span', { class: 'mod-steps' }, MOD_STEPS.map((n) => h('button', { type: 'button', class: 'quiet', title: t('modStepHint'),
+        onclick: () => { S.rollMod = bumpMod(S.rollMod, n); for (const el of $$('input.mod')) el.value = S.rollMod; } }, n > 0 ? `+${n}` : `−${-n}`))),
+      h('span', { class: 'dim' }, `${t('points')}: `, C(a, 'points.spent'), ' / ', C(a, 'points.budget'))),
     h('table', { class: 'stats' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, t('base')), h('th', {}, t('item')), h('th', {}, t('passive')), h('th', {}, t('total')))), h('tbody', {}, rows)),
     h('div', { class: 'quick' }, sys.quickRolls.map((q) => rollBtn(q.id, q.label, 'roll wide')),
       h('label', {}, t('actions') + ' +', num(d, 'bonact', -99)), h('label', {}, '+', num(d, 'bonspe', -999)))));
@@ -1086,8 +1325,8 @@ function sheetView(a, { floating = false } = {}) {
     h('div', { class: 'line' }, h('label', { class: 'check' }, field(a, sp, 'armed', 'bool'), t('armed')), h('label', { class: 'check' }, field(a, sp, 'continuous', 'bool'), t('continuous')),
       h('button', { class: 'primary', onclick: guard(async () => {
         const stat = sp.armed ? sys.spells.armedStat : sys.spells.unarmedStat;
-        await doRoll(`/${stat} ${S.rollMod}|${sp.name}`, a.id);
-        if (pending.has(a.id)) await saveNow(a);
+        if (pending.has(a.id)) await saveNow(a); // the card shows the effect as saved, so save first
+        await doRoll(`/${stat} ${S.rollMod}|${sp.name}`, a.id, { spellId: sp.id });
         const r = await api('POST', `/actors/${a.id}/cast`, { spellId: sp.id }); upsert(S.actors, r); renderPanel();
       }) }, t('cast')), compBtn('spell', sp), h('button', { class: 'x', onclick: () => { d.spells.splice(i, 1); saveActor(a); renderPanel(); } }, '×')),
     h('div', { class: 'spell-effect' + (sp.locked || a.perm === 'view' ? ' locked' : '') },
@@ -1101,7 +1340,9 @@ function sheetView(a, { floating = false } = {}) {
 
   const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
   const money = section(t('currency'), h('div', { class: 'line' }, ['pc', 'pa', 'po'].map((k) => h('label', {}, k.toUpperCase(), field(a, d.currency, k, 'int', { min: 0, class: 'n wide' })))));
-  const notes = section(t('notes'), field(a, d, 'notes', 'area', { rows: 6 }));
+  // the Background (data key "notes"): the shared text editor, read-only on a view-only sheet
+  const notes = section(t('notes'), createEditor({ key: `bg:${a.id}`, value: d.notes, readOnly: a.perm === 'view', rows: 8,
+    onSave: (text) => { d.notes = text; saveActor(a); }, onRoll: (c) => doRoll(c, a.perm === 'edit' ? a.id : undefined), rollTypes }));
   const gm = isGM() && section('GM', h('div', { class: 'line' },
     viewScene() && h('button', { title: t('placeTokenHint'), onclick: () => placeToken(a) }, t('placeToken')),
     eyeBtn('npc', a),
@@ -1148,6 +1389,7 @@ function pictureDialog(a) {
         })),
         d.portrait && h('button', { onclick: crop }, t('cropToken')),
         h('label', { class: 'filebtn' }, t('readyToken'), pick(async (f) => { d.token = await upload(f); done(); })),
+        linkBtn(async (url) => { d.portrait = url; const tok = await openTokenCropper(url); if (tok) d.token = await upload(tok); done(); }, '🔗 ' + t('fromLink')), // a portrait from a link, framed like an upload
         (d.portrait || d.token) && h('button', { class: 'danger', onclick: () => { d.portrait = ''; d.token = ''; done(); } }, t('del'))))));
 }
 /** Names of the players who can edit a sheet ("—" for none). */
@@ -1172,6 +1414,14 @@ function rulesPanel() {
 }
 
 // ------------------------------------------------------------------ table (GM)
+/** "🔗": an image from a link (ROADMAP 4 §6.8). The server downloads it and keeps it like an uploaded file; done(url) then. */
+const linkBtn = (done, label = '🔗') => h('button', { type: 'button', class: 'quiet', title: t('fromLink'), onclick: guard(async () => {
+  const url = await ask(t('pasteLink'), { input: '' }); if (!url?.trim()) return;
+  toast(t('downloading'), false);
+  const r = await api('POST', '/upload-url', { url: url.trim() }); await done(r.url);
+}) }, label);
+/** The size of an image already on the server. */
+const urlImageSize = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = rej; i.src = url; });
 function imageSize(file) {
   return new Promise((res, rej) => { const u = URL.createObjectURL(file), i = new Image(); i.onload = () => { res({ w: i.naturalWidth, h: i.naturalHeight }); URL.revokeObjectURL(u); }; i.onerror = rej; i.src = u; });
 }
@@ -1191,14 +1441,35 @@ function exploreSettings(sc) {
 /** Grid, offset, image and clean-up of the scene being viewed (a table scene or a library map). */
 function sceneSettings(sc) {
   return [
-    h('div', { class: 'line' }, sceneField(sc, 'grid', t('grid')), sceneField(sc, 'ox', 'X'), sceneField(sc, 'oy', 'Y')),
+    h('div', { class: 'line' }, sceneField(sc, 'grid', t('grid')), sceneField(sc, 'ox', 'X'), sceneField(sc, 'oy', 'Y'),
+      h('label', { class: 'check', title: t('noGridHint') }, h('input', { type: 'checkbox', checked: !!sc.nogrid, onchange: (e) => sceneEdit({ nogrid: e.target.checked }, { undoable: false }) }), t('noGrid'))),
     !S.mapMode && exploreSettings(sc),
     h('div', { class: 'line' },
       h('button', { onclick: guard(async () => (await ask(t('confirmDel'))) && sceneEdit({ walls: [] })) }, t('clearWalls')),
       h('button', { onclick: guard(async () => (await ask(t('confirmDel'))) && sceneEdit({ lights: [] })) }, t('clearLights')),
       h('button', { onclick: () => sceneEdit({ reveal: [] }) }, t('clearReveal'))),
     h('label', {}, t('mapImage'), h('input', { type: 'file', accept: 'image/*', onchange: guard(async (e) => { const f = e.target.files[0]; if (!f) return; const [url, dim] = await Promise.all([upload(f), imageSize(f)]); sceneEdit({ image: url, width: dim.w, height: dim.h }); }) })),
+    h('div', { class: 'line' }, linkBtn(async (url) => { const dim = await urlImageSize(url); sceneEdit({ image: url, width: dim.w, height: dim.h }); }, '🔗 ' + t('fromLink'))),
+    !S.mapMode && sceneImagesEditor(sc),
   ];
+}
+/**
+ * Several background images for one scene (ROADMAP 4 §6.7): day / night, before / after... Walls, lights and tokens stay. The GM adds
+ * images here and switches with the selector at the top of the map (for everybody). The one shown is in the list too.
+ */
+function sceneImagesEditor(sc) {
+  const list = sc.images?.length ? sc.images : sc.image ? [{ url: sc.image, name: '' }] : [];
+  const save = (images) => sceneEdit({ images }, { undoable: false });
+  const addImage = (url) => save([...list, { url, name: '' }]);
+  return h('section', { class: 'scene-images' }, h('div', { class: 'k' }, t('sceneImages')), h('p', { class: 'hint' }, t('sceneImagesHint')),
+    list.map((x, i) => h('div', { class: 'line' + (x.url === sc.image ? ' on' : '') },
+      h('img', { class: 'scene-thumb', src: x.url, alt: '' }),
+      h('input', { type: 'text', class: 'grow', value: x.name, placeholder: `${t('image')} ${i + 1}`, onchange: (e) => save(list.map((y, k) => (k === i ? { ...y, name: e.target.value } : y))) }),
+      x.url === sc.image ? h('span', { class: 'dim' }, t('shown')) : h('button', { onclick: () => sceneEdit({ image: x.url }, { undoable: false }) }, t('show')),
+      x.url !== sc.image && h('button', { class: 'x', title: t('del'), onclick: () => save(list.filter((_, k) => k !== i)) }, '×'))),
+    h('div', { class: 'line' },
+      h('label', { class: 'filebtn' }, '+ ' + t('addImage'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) addImage(await upload(f)); }) })),
+      linkBtn(addImage)));
 }
 async function newSceneBody(name, file) {
   if (!file) return { name };
@@ -1354,7 +1625,9 @@ function renderInspector() {
       row(t('life'), select(tok.life ?? 'auto', [['auto', t('lifeAuto')], ['dead', t('lifeDead')], ['alive', t('lifeAlive')]], (e) => patch({ life: e.target.value })), t('lifeHint')),
       row(t('hidden'), flag('hidden')), row(t('sight'), flag('sight'), t('sightHint')),
       row(t('color'), h('input', { type: 'color', value: tok.color, onchange: (e) => patch({ color: e.target.value }) })),
-      row(t('tokenImage'), h('label', { class: 'filebtn' }, t('choose'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) patch({ image: await upload(f) }); }) })))),
+      row(t('tokenImage'), h('span', { class: 'line' }, h('label', { class: 'filebtn' }, t('choose'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) patch({ image: await upload(f) }); }) })),
+        linkBtn((url) => patch({ image: url })))),
+      row(t('order'), h('span', { class: 'line' }, h('button', { title: t('toFrontHint'), onclick: () => patch({ order: 'front' }) }, '⤒ ' + t('toFront')), h('button', { title: t('toBackHint'), onclick: () => patch({ order: 'back' }) }, '⤓ ' + t('toBack'))))),
     h('button', { class: 'danger', onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await api('DELETE', '/tokens/' + tok.id); remove(S.tokens, tok.id); S.selected = new Set(); renderInspector(); map.redraw(); }) }, t('del')));
 }
 
@@ -1369,18 +1642,76 @@ function journalPanel() {
     !S.journals.length && h('p', { class: 'hint' }, t('empty')),
     h('ul', { class: 'list' }, S.journals.map((x) => h('li', {}, h('button', { class: 'row', onclick: () => { S.journalId = x.id; S.journalEdit = false; renderPanel(); } }, h('b', {}, x.title), isGM() && h('span', { class: 'dim right' }, visLabel(x) + (x.campaignId ? ' · ' + (S.campaigns.find((c) => c.id === x.campaignId)?.name ?? '') : '')))))));
 }
+/** Roll types for the editor's roll button form: stats, roll types, quick rolls of this table's system. */
+const rollTypes = () => !S.system ? [] : [
+  ...S.system.stats.map((x) => [x.id, x.label?.[getLang()] ?? x.label ?? x.id]),
+  ...S.system.rollTypes.map((x) => [x.id, x.label?.[getLang()] ?? x.label ?? x.id]),
+  ...S.system.quickRolls.map((x) => [x.id, x.label?.[getLang()] ?? x.label ?? x.id])].map(([id, l]) => [id, typeof l === 'string' ? l : id]);
+
+// ------------------------------------------------------------------ notes (ROADMAP 4 §5.2)
+// "Mine": this player's private notes (kept by the server for the player slot, so they follow the player), or the GM's own.
+// "Shared": one text for the whole table. Saving it checks nobody saved meanwhile; if somebody did, merge or reload, never overwrite.
+const loadNotes = guard(async () => { S.notes = await api('GET', '/notes'); if (shown('notes')) renderPanel('notes'); });
+function notesPanel() {
+  if (!S.notes) { loadNotes(); return h('div', { class: 'pad' }, h('p', { class: 'hint' }, '…')); }
+  const shared = S.notes.shared, editing = editorState('note:shared')?.editing;
+  const changedMeanwhile = editing && (editorState('note:shared').meta.rev ?? shared.rev) !== shared.rev;
+  return h('div', { class: 'pad notes-panel' },
+    h('section', { class: 'sec' }, h('h3', {}, t(isGM() ? 'notesGm' : 'notesMine')), h('p', { class: 'hint' }, t(isGM() ? 'notesGmHint' : 'notesMineHint')),
+      createEditor({ key: 'note:mine', value: S.notes.mine.body, rows: 10, rollTypes, onRoll: (c) => doRoll(c),
+        onSave: async (text) => { try { S.notes.mine = await api('PUT', '/notes/mine', { body: text }); return true; } catch (e) { toast(e.message); return false; } } })),
+    h('section', { class: 'sec' }, h('h3', {}, t('notesShared')),
+      h('p', { class: 'hint' }, t('notesSharedHint'), shared.by && shared.updated ? ` · ${t('lastEditBy').replace('{name}', shared.by)} ${new Date(shared.updated).toLocaleString(getLang())}` : ''),
+      createEditor({ key: 'note:shared', value: shared.body, rows: 12, rollTypes, onRoll: (c) => doRoll(c),
+        notice: changedMeanwhile ? t('notesChangedMeanwhile').replace('{name}', shared.by ?? '?') : null,
+        onEdit: (meta) => { meta.rev = S.notes.shared.rev; },
+        onSave: saveShared })));
+}
+/** Save the shared notes over the version this page started from; on a conflict, offer to merge (then read it again) or to reload. */
+async function saveShared(text, base, meta) {
+  try {
+    S.notes.shared = await api('PUT', '/notes/shared', { body: text, rev: meta.rev ?? S.notes.shared.rev });
+    return true;
+  } catch (e) {
+    if (e.status !== 409 || !e.data?.note) { toast(e.message); return false; }
+    const theirs = e.data.note; S.notes.shared = theirs;
+    const pick = await choose(t('notesConflict').replace('{name}', theirs.by ?? '?'), [['merge', t('merge')], ['reload', t('reloadTheirs')], [null, t('cancel')]]);
+    if (pick === 'merge') {
+      const m = mergeText(base, text, theirs.body);
+      meta.rev = theirs.rev; // the merge is based on their version now
+      if (m.conflicts) toast(t('mergeConflicts').replace('{n}', m.conflicts), false);
+      renderPanel('notes');
+      document.querySelector('.tx[data-key="note:shared"]')?.setDraft?.(m.text, theirs.body);
+      return false; // stays in edit mode: read the merge, then save
+    }
+    if (pick === 'reload') { dropEditor('note:shared'); renderPanel('notes'); return false; }
+    renderPanel('notes'); return false; // keep editing, nothing lost
+  }
+}
+function onNote(ev) {
+  if (!S.notes || ev.by === CLIENT_ID) return;
+  S.notes[ev.scope] = ev.data;
+  if (!shown('notes')) return;
+  // somebody saved while this page is editing that text: keep typing undisturbed; saving will offer to merge (nothing is overwritten)
+  if (editorState(`note:${ev.scope}`)?.editing) { if (ev.scope === 'shared') toast(t('notesChangedMeanwhile').replace('{name}', ev.data.by ?? '?'), false); return; }
+  renderPanel('notes');
+}
 function journalBody(j) {
   return h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
-    markdown(j.body, (c) => { S.modal = null; renderModal(); doRoll(c); }));
+    markdown(j.body, (c) => doRoll(c)));
 }
 function journalView(j) {
   return h('div', { class: 'pad' },
     h('div', { class: 'line' }, h('button', { class: 'quiet', onclick: () => { S.journalId = null; renderPanel(); } }, '← ' + t('back')), h('h3', { class: 'grow' }, j.title)),
     isGM() && h('div', { class: 'line' },
-      h('button', { onclick: () => { S.journalEdit = true; renderPanel(); } }, t('edit')),
+      h('button', { onclick: () => { S.journalEdit = true; renderPanel(); } }, t('entrySettings')),
       eyeBtn('journal', j),
       h('button', { class: 'danger', onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await api('DELETE', '/journals/' + j.id); S.journalId = null; }) }, t('del'))),
-    journalBody(j));
+    isGM() ? h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
+      // the GM writes the entry in place with the shared editor (ROADMAP 4 §5.1)
+      createEditor({ key: `journal:${j.id}`, value: j.body, rows: 14, rollTypes, onRoll: (c) => doRoll(c),
+        onSave: async (text) => { try { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { body: text })); return true; } catch (e) { toast(e.message); return false; } } }))
+      : journalBody(j));
 }
 function journalForm(j) {
   const d = { title: j.title, body: j.body, image: j.image, campaignId: j.campaignId ?? null, mode: j.visibility === 'all' ? 'all' : Array.isArray(j.visibility) ? 'custom' : 'gm', users: Array.isArray(j.visibility) ? [...j.visibility] : [] };
@@ -1392,10 +1723,11 @@ function journalForm(j) {
   picks.classList.toggle('hidden', d.mode !== 'custom');
   const renderPanel2 = () => picks.classList.toggle('hidden', d.mode !== 'custom');
   const img = h('div', { class: 'line' }, h('label', { class: 'filebtn' }, t('image'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) { d.image = await upload(f); toast(t('saved'), false); } }) })),
+    linkBtn((url) => { d.image = url; toast(t('saved'), false); }),
     h('button', { class: 'quiet', onclick: () => { d.image = null; toast(t('saved'), false); } }, t('del') + ' ' + t('image').toLowerCase()));
   return h('div', { class: 'pad' },
     h('input', { type: 'text', class: 'title', value: d.title, oninput: (e) => { d.title = e.target.value; } }),
-    img, h('textarea', { rows: 14, placeholder: t('body') + ' — **gras**, # titre, - liste, [str +2|label]', oninput: (e) => { d.body = e.target.value; } }, d.body),
+    img, createEditor({ key: `journalform:${j.id}`, form: true, value: d.body, rows: 14, rollTypes, onInput: (v) => { d.body = v; } }),
     h('div', { class: 'line' }, t('visibility'), modeSel), picks,
     h('div', { class: 'line' }, t('campaign'), (() => { const sel = h('select', { onchange: (e) => { d.campaignId = e.target.value ? Number(e.target.value) : null; } }, h('option', { value: '' }, t('noCampaign')), S.campaigns.map((c) => h('option', { value: c.id }, c.name))); sel.value = d.campaignId ?? ''; return sel; })()),
     h('div', { class: 'line' },
@@ -1403,15 +1735,48 @@ function journalForm(j) {
       h('button', { onclick: () => { S.journalEdit = false; renderPanel(); } }, t('back'))));
 }
 /** What the GM shows with the eye: a whole journal entry, or an NPC's portrait and name (click the picture to see it big). */
-function renderModal() {
-  $('.modal.shown')?.remove();
-  const m = S.modal; if (!m?.data) return;
-  const close = () => { S.modal = null; renderModal(); };
-  const body = m.kind === 'npc'
-    ? h('div', { class: 'npc-show' }, m.data.portrait ? h('img', { class: 'npc-portrait', src: m.data.portrait, alt: m.data.name, title: t('zoomImage'), onclick: (e) => e.currentTarget.classList.toggle('big') }) : h('div', { class: 'portrait empty' }, '?'))
-    : journalBody(m.data);
-  document.body.append(h('div', { class: 'modal shown', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
-    h('div', { class: 'modal-card' }, h('button', { class: 'x close', onclick: close }, '×'), h('h3', {}, m.kind === 'npc' ? m.data.name : m.data.title), body)));
+/**
+ * A pop-up window (ROADMAP 4 §7.5): an NPC's portrait and name, or a journal entry. Like the other windows: it does not block the page,
+ * moves by its title, folds with a double click on the title (to the title's width), and closes with ×. One per entry; nothing is kept.
+ */
+const popups = new Map(); // "kind:id" -> window
+function openPopup(kind, data) {
+  if (!data) return;
+  const key = `${kind}:${data.id}`;
+  popups.get(key)?.remove();
+  const title = kind === 'npc' ? data.name : data.title;
+  const body = kind === 'npc'
+    ? h('div', { class: 'npc-show' }, data.portrait ? h('img', { class: 'npc-portrait', src: data.portrait, alt: data.name, title: t('zoomImage'), onclick: (e) => e.currentTarget.classList.toggle('big') }) : h('div', { class: 'portrait empty' }, '?'))
+    : journalBody(data);
+  const close = () => { win.remove(); popups.delete(key); };
+  const head = h('div', { class: 'float-head', title: t('foldHint') }, h('b', { class: 'grow float-title' }, title),
+    kind === 'journal' && isGM() && h('button', { class: 'quiet', title: t('openJournal'), onclick: () => { S.journalId = data.id; S.journalEdit = false; openTab('journal'); } }, '✎'),
+    h('button', { class: 'quiet', title: t('close'), 'aria-label': t('close'), onclick: close }, '×'));
+  const win = h('div', { class: 'float-win popup-win', role: 'dialog', 'aria-label': title }, head, h('div', { class: 'float-body pad' }, body));
+  head.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) win.classList.toggle('folded'); });
+  const n = popups.size, w = Math.min(440, innerWidth - 40);
+  placeFloat(win, clampRect({ x: Math.round(innerWidth / 2 - w / 2) + n * 26, y: 70 + n * 26, w, h: Math.min(560, innerHeight - 100) }, innerWidth, innerHeight));
+  win.style.height = 'auto'; win.style.maxHeight = Math.min(620, innerHeight - 60) + 'px';
+  document.body.append(win);
+  win.style.zIndex = String(++floatZ);
+  win.addEventListener('pointerdown', () => { win.style.zIndex = String(++floatZ); });
+  dragByHead(head, win);
+  popups.set(key, win);
+}
+function closeTopPopup() {
+  const [key, win] = [...popups].sort((a, b) => Number(b[1].style.zIndex) - Number(a[1].style.zIndex))[0] ?? [];
+  if (win) { win.remove(); popups.delete(key); }
+}
+/** Move a window by its title bar (kept inside the page). onEnd() when let go. */
+function dragByHead(head, win, onEnd) {
+  head.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    e.preventDefault(); head.setPointerCapture(e.pointerId);
+    const sx = e.clientX, sy = e.clientY, ox = win.offsetLeft, oy = win.offsetTop;
+    const move = (ev) => { const r = clampRect({ x: ox + ev.clientX - sx, y: oy + ev.clientY - sy, w: win.offsetWidth, h: win.offsetHeight }, innerWidth, innerHeight); win.style.left = r.x + 'px'; win.style.top = r.y + 'px'; };
+    const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); onEnd?.(); };
+    head.addEventListener('pointermove', move); head.addEventListener('pointerup', up);
+  });
 }
 /** The GM's eye button (journal entries, NPCs). */
 const eyeBtn = (kind, x) => h('button', { class: 'quiet eye-btn', title: t('showTo'), 'aria-label': t('showTo'), onclick: (e) => { e.stopPropagation(); eyeDialog(kind, x); } }, h('img', { class: 'tool-ico small', src: iconUrl('eye'), alt: '' }));
@@ -1419,16 +1784,18 @@ const eyeBtn = (kind, x) => h('button', { class: 'quiet eye-btn', title: t('show
 function eyeDialog(kind, x) {
   const players = S.users.filter((u) => u.role === 'player');
   const chosen = new Set(players.map((u) => u.id)), visible = kind === 'npc' ? !!x.shown : x.visibility === 'all';
-  let reveal = false;
+  let reveal = false, gmToo = false;
+  const gmBox = h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: (e) => { gmToo = e.target.checked; } }), h('span', {}, t('gmLong'))); // ROADMAP 4 §7.4
   const boxes = players.map((u) => h('input', { type: 'checkbox', checked: true, onchange: (e) => { if (e.target.checked) chosen.add(u.id); else chosen.delete(u.id); all.checked = chosen.size === players.length; } }));
   const all = h('input', { type: 'checkbox', checked: true, onchange: (e) => { boxes.forEach((b, i) => { b.checked = e.target.checked; if (b.checked) chosen.add(players[i].id); else chosen.delete(players[i].id); }); } });
   dialog(`${t('showTo')} : ${kind === 'npc' ? x.name : x.title}`, h('div', { class: 'eye-dialog' },
     !players.length ? h('p', { class: 'hint' }, t('noSlots')) : [h('label', { class: 'check' }, all, h('b', {}, t('everyone'))),
       players.map((u, i) => h('label', { class: 'check' }, boxes[i], h('span', { style: `color:${u.color}` }, u.name)))],
+    gmBox,
     !visible && h('label', { class: 'check reveal-box' }, h('input', { type: 'checkbox', onchange: (e) => { reveal = e.target.checked; } }), t('alsoInCompendium')),
     h('p', { class: 'hint' }, kind === 'npc' ? t('eyeNpcHint') : t('eyeJournalHint'))),
   [[t('showPlayers'), async () => {
-    const r = await api('POST', `/${kind === 'npc' ? 'actors' : 'journals'}/${x.id}/show`, { slots: chosen.size === players.length ? 'all' : [...chosen], reveal });
+    const r = await api('POST', `/${kind === 'npc' ? 'actors' : 'journals'}/${x.id}/show`, { slots: chosen.size === players.length ? 'all' : [...chosen], reveal, gm: gmToo });
     if (kind === 'npc') x.shown = r.shown; else upsert(S.journals, r);
     toast(t('shownTo').replace('{n}', r.shownTo.length), false); renderPanel();
   }, true], [t('cancel'), () => {}]]);
@@ -1440,16 +1807,19 @@ function soundPanel() {
     for (const f of e.target.files) { const url = await upload(f); upsert(S.sounds, await api('POST', '/sounds', { name: f.name.replace(/\.[^.]+$/, ''), url, loop: false, volume: 1 })); }
     renderPanel();
   }) });
-  // a YouTube video, played by YouTube's own player in each browser (never downloaded)
+  // a YouTube link (ROADMAP 4 §8): the server downloads a video's audio (an ordinary sound then), or relays a live stream as a radio
   const ytUrl = h('input', { type: 'url', class: 'grow', placeholder: t('youtubeUrl') });
   const addYt = guard(async () => {
     if (!ytUrl.value.trim()) return;
-    upsert(S.sounds, await api('POST', '/sounds', { name: t('youtubeSound'), youtube: ytUrl.value.trim(), loop: true, volume: 1 })); ytUrl.value = ''; renderPanel();
+    const j = await api('POST', '/sounds/youtube', { url: ytUrl.value.trim() });
+    ytJobs.set(j.id, j); ytUrl.value = ''; renderPanel('sound');
   });
   ytUrl.addEventListener('keydown', (e) => { if (e.key === 'Enter') addYt(); });
   return h('div', { class: 'pad' }, h('p', { class: 'hint' }, t('soundHint')),
     h('div', { class: 'line' }, h('label', { class: 'filebtn' }, '+ ' + t('uploadAudio'), file), h('button', { onclick: guard(() => api('POST', '/audio/stop')) }, t('stopAll'))),
     h('div', { class: 'line', title: t('youtubeHint') }, ytUrl, h('button', { onclick: addYt }, '+ YouTube')),
+    [...ytJobs.values()].map(jobLine),
+    ytdlpLine(),
     !S.sounds.length && h('p', { class: 'hint' }, t('empty')),
     S.sounds.length > 0 && h('div', { class: 'line' }, soundSearchBox(), (() => {
       const sel = h('select', { title: t('sortBy'), onchange: (e) => { soundSort = e.target.value; writeJSON(storage(), 'soundSort', soundSort); renderPanel('sound'); } },
@@ -1471,11 +1841,36 @@ function soundSearchBox() {
     const box = $('[data-soundsearch]'); if (box) { box.focus(); box.setSelectionRange(pos, pos); }
   } });
 }
+// ---- YouTube downloads in progress, and yt-dlp's version (ROADMAP 4 §8)
+const ytJobs = new Map(); // job id -> { state, progress, error, title }
+let ytdlpInfo = null;
+const loadYtdlp = guard(async () => { ytdlpInfo = await api('GET', '/ytdlp'); if (shown('sound')) renderPanel('sound'); });
+function jobLine(j) {
+  const label = j.title || j.url;
+  return h('div', { class: 'yt-job ' + j.state },
+    h('span', { class: 'grow' }, j.state === 'error' ? `✕ ${label} : ${j.error}` : j.state === 'done' ? `✓ ${label}` : `⤓ ${label} — ${t('yt_' + j.state)}${j.state === 'downloading' ? ` ${j.progress} %` : ''}`),
+    j.state === 'downloading' && h('progress', { max: 100, value: j.progress }),
+    ['done', 'error'].includes(j.state) && h('button', { class: 'x', title: t('close'), onclick: () => { ytJobs.delete(j.id); renderPanel('sound'); } }, '×'));
+}
+function onYtJob(j) {
+  ytJobs.set(j.id, j);
+  if (j.state === 'error') toast(`YouTube : ${j.error}`);
+  if (shown('sound')) renderPanel('sound');
+}
+function ytdlpLine() {
+  if (!ytdlpInfo) { loadYtdlp(); return null; }
+  const i = ytdlpInfo;
+  return h('div', { class: 'line ytdlp', title: t('ytdlpHint') },
+    h('span', { class: 'dim grow' }, i.busy ? t('ytdlpBusy') : i.version ? `yt-dlp ${i.version}` : `yt-dlp : ${i.error && !/not installed/.test(i.error) ? i.error : t('ytdlpMissing')}`),
+    h('button', { class: 'quiet', disabled: !!i.busy, onclick: guard(async () => { ytdlpInfo = { ...i, busy: 'updating' }; renderPanel('sound'); ytdlpInfo = await api('POST', '/ytdlp/update'); renderPanel('sound'); toast(ytdlpInfo.version ? `yt-dlp ${ytdlpInfo.version}` : ytdlpInfo.error, !ytdlpInfo.version); }) }, '↻ ' + t('ytdlpUpdate')));
+}
 function soundRow(s) {
   const isOn = S.playing.some((p) => p.id === s.id), editing = soundEdit.has(s.id);
   const patch = (body) => guard(() => api('PATCH', '/sounds/' + s.id, body));
   return h('div', { class: 'sound' + (isOn ? ' on' : '') },
-      h('div', { class: 'line' }, s.kind === 'youtube' && h('span', { class: 'badge yt', title: s.url }, 'YouTube'), h('input', { type: 'text', class: 'grow', value: s.name, onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { name: e.target.value })) }),
+      h('div', { class: 'line' }, s.kind === 'radio' && h('span', { class: 'badge live', title: s.url }, '● ' + t('live')), s.origin && h('span', { class: 'badge yt', title: s.origin }, 'YT'),
+        s.kind === 'youtube' && h('button', { class: 'primary', title: t('ytOldHint'), onclick: guard(async () => { const j = await api('POST', '/sounds/youtube', { url: s.url, replace: s.id }); ytJobs.set(j.id, j); renderPanel('sound'); }) }, '⤓ YouTube'),
+        h('input', { type: 'text', class: 'grow', value: s.name, onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { name: e.target.value })) }),
         h('button', { class: 'x', title: t('soundOrganize'), onclick: () => { if (editing) soundEdit.delete(s.id); else soundEdit.add(s.id); renderPanel('sound'); } }, editing ? '▴' : '▾'),
         h('button', { class: 'x', title: t('del'), onclick: guard(async () => { if ((await ask(t('confirmDel')))) await api('DELETE', '/sounds/' + s.id); }) }, '×')),
       s.tags?.length > 0 && h('div', { class: 'tags' }, s.tags.map((tg) => h('span', { class: 'chip', onclick: () => { soundSearch = tg; renderPanel('sound'); } }, '#' + tg))),
@@ -1484,9 +1879,9 @@ function soundRow(s) {
         h('label', {}, t('soundSubgroup'), h('input', { type: 'text', maxlength: 40, value: s.subgroup, disabled: !s.group, onchange: (e) => patch({ subgroup: e.target.value })() })),
         h('label', {}, t('soundTags'), h('input', { type: 'text', value: (s.tags ?? []).join(', '), placeholder: t('soundTagsHint'), onchange: (e) => patch({ tags: e.target.value })() }))),
       h('div', { class: 'line' },
-        h('button', { class: 'primary', onclick: guard(() => api('POST', `/sounds/${s.id}/play`)) }, '▶ ' + t('play')),
+        h('button', { class: 'primary', disabled: s.kind === 'youtube', onclick: guard(() => api('POST', `/sounds/${s.id}/play`)) }, '▶ ' + t('play')),
         h('button', { onclick: guard(() => api('POST', `/sounds/${s.id}/stop`)) }, t('stop')),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.loop, onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { loop: e.target.checked })) }), t('loop')),
+        s.kind !== 'radio' && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.loop, onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { loop: e.target.checked })) }), t('loop')),
         h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: s.volume, title: t('volume'), onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { volume: Number(e.target.value) })) })));
 }
 
@@ -1532,7 +1927,14 @@ function entryEditor(e, save) {
 }
 /** Live name filter shared by every compendium view; keeps the caret where it was across re-renders. */
 let compSearch = '';
-const found = (list) => list.filter((x) => matchesSearch(x.name, compSearch));
+let compSort = readJSON((() => { try { return window.localStorage; } catch { return null; } })(), 'compSort', 'az');
+/** The entries that match the search, in the chosen order (ROADMAP 4 §7.1). Journal entries match by title. */
+const found = (list) => sortEntries(list.filter((x) => matchesSearch(x.name ?? x.title, compSearch)), compSort);
+function compSortBox() {
+  const sel = h('select', { class: 'comp-sort', title: t('sortBy'), onchange: (e) => { compSort = e.target.value; writeJSON(storage(), 'compSort', compSort); renderPanel('comp', { force: true }); } },
+    COMP_SORTS.map((k) => h('option', { value: k }, t('sort_' + k))));
+  sel.value = compSort; return sel;
+}
 function searchBox() {
   return h('input', { type: 'search', class: 'search', placeholder: '🔍 ' + t('search'), value: compSearch, 'data-search': '1', oninput: (e) => {
     compSearch = e.target.value; const pos = e.target.selectionStart;
@@ -1557,21 +1959,23 @@ function compPanel() {
   if (!isGM()) return playerCompendium();
   const sw = h('div', { class: 'line seg' },
     ['table', 'global'].map((v) => h('button', { class: S.compView === v ? 'on' : '', onclick: () => { S.compView = v; compOpen = new Set(); refreshComp(); renderPanel(); } }, v === 'table' ? t('compThis') : t('compGlobal'))));
-  return h('div', { class: 'pad' }, sw, searchBox(), S.compView === 'global' ? globalCompendium() : tableCompendium());
+  return h('div', { class: 'pad' }, sw, h('div', { class: 'line comp-tools' }, searchBox(), compSortBox()), S.compView === 'global' ? globalCompendium() : tableCompendium());
 }
 /** Players: items by category, spells, NPCs (name and picture only). Read-only. */
 function playerCompendium() {
   const entry = (e) => h('details', { class: 'entry' }, h('summary', {}, h('b', {}, e.name), h('span', { class: 'dim' }, ' ' + entrySummary(e))),
     e.data.notes && h('p', {}, e.data.notes), e.data.effect && h('p', { class: 'effect-text' }, inline(e.data.effect, (c) => doRoll(c))));
-  const all = found(S.compendium), npcs = found(S.npcs), journals = S.journals.filter((j) => matchesSearch(j.title, compSearch));
+  const all = found(S.compendium), npcs = found(S.npcs), journals = found(S.journals);
   const items = byCategory(all), spells = all.filter((e) => e.kind === 'spell');
   return h('div', { class: 'pad' },
-    (S.compendium.length > 0 || S.npcs.length > 0 || S.journals.length > 0) && searchBox(),
+    (S.compendium.length > 0 || S.npcs.length > 0 || S.journals.length > 0) && h('div', { class: 'line comp-tools' }, searchBox(), compSortBox()),
     !S.compendium.length && !S.npcs.length && !S.journals.length && h('p', { class: 'hint' }, t('compPlayerHint')),
     items.length > 0 && h('section', { class: 'sec' }, h('h3', {}, t('items')), items.map(([label, list, k]) => fold('cat:' + k, h('h4', {}, label), list.map(entry)))),
     spells.length > 0 && fold('spells', h('h3', {}, t('spells')), spells.map(entry)),
-    journals.length > 0 && fold('journal', h('h3', {}, t('journal')), journals.map((j) => h('details', { class: 'entry' }, h('summary', {}, h('b', {}, j.title)), journalBody(j)))),
-    npcs.length > 0 && fold('npcs', h('h3', {}, t('npcs')), h('div', { class: 'npcs' }, npcs.map((n) => h('div', { class: 'npc' }, n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name))))));
+    // a journal entry opens in its own window (ROADMAP 4 §7.2); an NPC shows the same pop-up as the GM's eye (§7.3)
+    journals.length > 0 && fold('journal', h('h3', {}, t('journal')), journals.map((j) => h('div', { class: 'entry' }, h('button', { class: 'row grow', title: t('openWindow'), onclick: () => openPopup('journal', j) }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ⧉'))))),
+    npcs.length > 0 && fold('npcs', h('h3', {}, t('npcs')), h('div', { class: 'npcs' }, npcs.map((n) => h('button', { type: 'button', class: 'npc', title: t('openWindow'), onclick: () => openPopup('npc', n) },
+      n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name))))));
 }
 /** GM, this table: edit in place, show to players, update copies whose original changed, NPC list. */
 function tableCompendium() {
@@ -1600,8 +2004,8 @@ function tableCompendium() {
       !spells.length && h('p', { class: 'hint' }, t('empty')), spells.map(row)),
     fold('journal', h('h3', {}, t('journal')),
       !S.journals.length && h('p', { class: 'hint' }, t('empty')),
-      S.journals.filter((j) => matchesSearch(j.title, compSearch)).map((j) => h('div', { class: 'entry' }, h('div', { class: 'line' },
-        h('button', { class: 'row grow', title: t('openJournal'), onclick: () => { S.journalId = j.id; S.journalEdit = false; openTab('journal'); } }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ' + visLabel(j))),
+      found(S.journals).map((j) => h('div', { class: 'entry' }, h('div', { class: 'line' },
+        h('button', { class: 'row grow', title: t('openWindow'), onclick: () => openPopup('journal', j) }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ' + visLabel(j) + ' ⧉')),
         eyeBtn('journal', j),
         h('label', { class: 'check', title: t('journalVisibleHint') }, h('input', { type: 'checkbox', checked: j.visibility === 'all', onchange: guard(async (ev) => { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { visibility: ev.target.checked ? 'all' : 'gm' })); renderPanel(); }) }), '👁'))))),
     fold('npcs', h('h3', {}, t('npcs')), h('p', { class: 'hint' }, t('npcHint')),

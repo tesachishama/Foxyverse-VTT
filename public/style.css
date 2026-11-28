@@ -218,12 +218,12 @@ button.avatar { padding: 0; }
 
 /* the two sides: tabs + panels on the left, chat on the right. Pinned, or "dynamic": a strip that opens over the map on hover / focus */
 .side { position: relative; background: var(--plum); display: flex; flex-direction: column; min-height: 0; z-index: 5; }
-#dockpane { width: 400px; border-right: 2px solid var(--line); } #chatpane { width: 340px; border-left: 2px solid var(--line); }
-.side-wrap { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--plum); }
+#dockpane { width: var(--dock-w, 400px); border-right: 2px solid var(--line); } #chatpane { width: var(--chat-w, 340px); border-left: 2px solid var(--line); }
+.side-wrap { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--plum); }
 .side.dynamic { width: 44px !important; }
 .side.dynamic .side-wrap { position: absolute; top: 0; bottom: 0; transition: transform .18s ease; box-shadow: 0 0 18px rgba(0, 0, 0, .45); }
-.side.left.dynamic .side-wrap { left: 0; width: 400px; border-right: 2px solid var(--lilac); transform: translateX(-105%); }
-.side.right.dynamic .side-wrap { right: 0; width: 340px; border-left: 2px solid var(--lilac); transform: translateX(105%); }
+.side.left.dynamic .side-wrap { left: 0; width: var(--dock-w, 400px); border-right: 2px solid var(--lilac); transform: translateX(-105%); }
+.side.right.dynamic .side-wrap { right: 0; width: var(--chat-w, 340px); border-left: 2px solid var(--lilac); transform: translateX(105%); }
 .side.dynamic.open .side-wrap { transform: none; }
 .side .strip { display: none; } .side.dynamic .strip { display: flex; flex-direction: column; align-items: center; padding-top: 12px; gap: 10px; height: 100%; cursor: pointer; color: var(--lilac); }
 .chat-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--line); }
@@ -333,7 +333,8 @@ input.search { width: 100%; margin: 0 0 8px; }
 .wall-flag { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; }
 .wall-flag.off { opacity: .45; }
 .sel-filter summary { cursor: pointer; }
-.float-win.folded { height: auto !important; min-height: 0 !important; resize: none; }
+.float-win.folded { height: auto !important; min-height: 0 !important; width: max-content !important; min-width: 0 !important; max-width: 90vw; resize: none; } /* folded: just its title (ROADMAP 4 §7.6) */
+.float-win.folded .float-title { flex: 0 1 auto; }
 .float-win.folded > .float-body { display: none; }
 .float-head { user-select: none; }
 /* ROADMAP 3 §2.2: darkvision sits where "elemental" was, on the line of the sheet's other options (next to the level) */
@@ -359,13 +360,71 @@ h4.fold-head { display: flex; }
 .npc-show { display: flex; justify-content: center; }
 .npc-portrait { max-width: 100%; max-height: 50vh; border-radius: 10px; cursor: zoom-in; }
 .npc-portrait.big { position: fixed; inset: 2vh 2vw; width: 96vw; height: 96vh; max-height: none; object-fit: contain; background: rgba(31, 0, 19, .95); z-index: 60; cursor: zoom-out; }
-/* ROADMAP 3 §4.1: YouTube's player, small and visible while it plays */
-.yt-dock { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 14; pointer-events: none; }
-.yt-box { pointer-events: auto; background: rgba(75, 0, 44, .95); border: 1px solid var(--line); border-radius: 8px; padding: 4px; display: grid; gap: 2px; }
-.yt-title { font-size: 11px; color: var(--lilac); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a downloaded sound that came from YouTube */
 .badge.yt { color: #ff8a8a; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; font-size: 11px; }
 /* ROADMAP 3 §4.2: sound groups and tags */
 .sound-group > h3 { font-size: 15px; } .sound-sub { margin: 8px 0 4px; color: var(--lilac); font-size: 13px; }
 .sound .tags { display: flex; gap: 4px; flex-wrap: wrap; margin: 2px 0; } .sound .tags .chip { cursor: pointer; font-size: 11px; }
 .sound-edit { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin: 4px 0; } .sound-edit label:last-child { grid-column: 1 / -1; }
 .pack-dialog { display: grid; gap: 6px; max-height: 60vh; overflow-y: auto; } .pack-dialog details label { display: flex; gap: 6px; }
+
+/* ROADMAP 4 §2: chat. Text size (per browser): everything in the list and the bubbles scales together */
+.chat-list, .bubbles { zoom: var(--chat-scale, 1); }
+.chat-tools { display: inline-flex; gap: 2px; margin-left: auto; margin-right: 4px; } .chat-tools button { padding: 0 6px; font-size: 13px; }
+/* the speaker's token: about 48 px, ringed with the player's colour; a grouped message keeps the column, not the picture */
+.msg .chat-avatar, .bubble .chat-avatar { width: 48px; height: 48px; box-shadow: 0 0 0 2px var(--ring, var(--lilac)); }
+.msg .chat-avatar.none { width: 0; height: 0; box-shadow: none; }
+.msg .chat-avatar.gap { height: 0; visibility: hidden; }
+.msg.said.cont { padding-top: 3px; padding-bottom: 3px; }
+.suggest .chat-avatar { width: 28px; height: 28px; box-shadow: none; }
+.roll-head .msg-head .chat-avatar { margin-right: 2px; }
+/* a spell's effect on its card: 5 lines at most, a soft fade at the bottom, "See more" opens it */
+.spell-box { border-top: 1px dashed var(--line); padding-top: 4px; display: grid; gap: 2px; }
+.spell-name { font-family: var(--serif); color: var(--lilac); }
+.spell-fx { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
+.spell-fx.clamped { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); }
+.spell-fx.open { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+.see-more { justify-self: start; font-size: 12px; padding: 0 6px; } .see-more.hidden { display: none; }
+/* "X is typing…" */
+.typing { min-height: 18px; padding: 0 10px; font-size: 12px; font-style: italic; color: var(--lilac); }
+/* ROADMAP 4 §3.1: drag the inner edge of a side to resize it (remembered per browser); a double click puts the default width back */
+.resize-edge { position: absolute; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 4; touch-action: none; }
+.side.left .resize-edge { right: -4px; } .side.right .resize-edge { left: -4px; }
+.resize-edge:hover, .resize-edge.on { background: linear-gradient(90deg, transparent 2px, var(--lilac) 2px, var(--lilac) 5px, transparent 5px); }
+body.resizing { cursor: col-resize; user-select: none; }
+@media (max-width: 760px) { .resize-edge { display: none; } }
+/* ROADMAP 4 §4: sheet list search and thumbnails, quick modifier buttons */
+.sheet-search { display: block; width: 100%; margin: 8px 0 2px; }
+.sheet-thumb { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; margin-right: 6px; vertical-align: middle; border: 1px solid var(--lilac); }
+.sheet-thumb.none { display: inline-grid; place-items: center; background: var(--raised); color: var(--lilac); font: 600 13px var(--serif); }
+.sheet-row .row { display: flex; align-items: center; gap: 4px; }
+.mod-steps { display: inline-flex; flex-wrap: wrap; gap: 2px; } .mod-steps button { padding: 0 5px; font-size: 12px; min-width: 30px; }
+/* ROADMAP 4 §5: the shared text editor (read mode: rendered; edit mode: raw Markdown with a toolbar) */
+.tx { display: grid; gap: 6px; }
+.tx-read { position: relative; display: grid; gap: 4px; } .tx-read .md { overflow-wrap: anywhere; }
+.tx-toggle { justify-self: start; font-size: 12px; padding: 1px 8px; }
+.tx-edit { display: grid; gap: 4px; }
+.tx-bar { display: flex; flex-wrap: wrap; gap: 2px; } .tx-bar button { min-width: 30px; padding: 1px 6px; }
+.tx-area { width: 100%; resize: vertical; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+.tx-actions { display: flex; gap: 6px; }
+.tx-notice { margin: 0; color: var(--gold); font-size: 12px; }
+.tx-rollform { display: grid; gap: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--void); }
+.tx-rollform.hidden { display: none; } .tx-rollform label { display: grid; gap: 2px; font-size: 12px; }
+.md h5, .md h6 { font-family: var(--serif); margin: 6px 0 2px; } .md h5 { font-size: 15px; } .md h6 { font-size: 14px; color: var(--lilac); }
+.md ol, .md ul { margin: 2px 0; padding-left: 22px; }
+/* ROADMAP 4 §6: freeze banner, scene images */
+.frozen-banner { background: rgba(122, 215, 255, .18); border: 2px solid #7ad7ff; color: #d8f3ff; border-radius: 999px; padding: 4px 14px; font-weight: 600; }
+.freeze-btn.primary { background: #7ad7ff; color: #102030; border-color: #7ad7ff; }
+.scene-images { display: grid; gap: 4px; margin-top: 6px; } .scene-images .line.on { outline: 1px solid var(--lilac); border-radius: 8px; }
+.scene-thumb { width: 44px; height: 30px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); }
+/* a folded side slides out of the window: never let it make the page scroll */
+#layout { overflow: hidden; }
+/* ROADMAP 4 §7: pop-up windows (the eye, the compendium) and the compendium's order */
+.popup-win { width: 440px; overflow: auto; } .popup-win .float-body { overflow: auto; }
+.comp-tools { flex-wrap: nowrap; } .comp-tools .search { flex: 1; min-width: 0; } .comp-sort { max-width: 46%; }
+button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; font: inherit; display: grid; justify-items: center; gap: 2px; }
+/* ROADMAP 4 §8: YouTube downloads in progress, radios, yt-dlp */
+.yt-job { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; } .yt-job progress { width: 90px; }
+.yt-job.error { color: var(--bad); } .yt-job.done { color: var(--ok); }
+.badge.live { color: var(--ok); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; font-size: 11px; }
+.ytdlp { font-size: 12px; }

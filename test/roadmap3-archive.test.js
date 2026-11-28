@@ -45,7 +45,11 @@ before(async () => {
   await gm('POST', '/journals', { title: 'For Pip', body: 'hello', image: portrait, visibility: [pipSlot.id] });
   await gm('POST', '/compendium', { kind: 'item', name: 'Potion', data: { type: 'consumable' }, visible: true });
   await gm('POST', '/sounds', { name: 'Rain', url: sound, group: 'Ambiance', subgroup: 'Weather', tags: 'calm' });
-  await gm('POST', '/sounds', { name: 'Tavern', youtube: 'https://youtu.be/dQw4w9WgXcQ', loop: true });
+  // a radio (ROADMAP 4 §8: a YouTube live stream; made here without yt-dlp): its link and its "live" mark travel in backups and packs
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(srv.dataDir, 'foxy.db'));
+  db.prepare("INSERT INTO sounds (table_id, name, url, loop, volume, created, live) VALUES ((SELECT id FROM game_tables WHERE slug = 'src'), 'Tavern radio', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 1, 1, 1, 1)").run();
+  db.close();
 });
 after(() => srv.stop());
 

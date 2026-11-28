@@ -18,3 +18,24 @@ export const damageText = (a, tookWord) => { const d = damageDetail(a.rolls); re
 /** Compendium search: entries whose name contains the query (case and accents ignored). */
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 export const matchesSearch = (name, query) => !query?.trim() || fold(name).includes(fold(query.trim()));
+
+/** The quick modifier buttons of a sheet (ROADMAP 4 §4.4): add n to the roll modifier. A plain number is summed ("+2" + 3 = "+5", 0 = empty);
+ *  anything else (a formula) gets "+n" / "-n" put after it. */
+export function bumpMod(cur, n) {
+  const s = String(cur ?? '').trim(), k = Number(n) || 0;
+  if (!s || /^[+-]?\d+$/.test(s)) { const v = (Number(s) || 0) + k; return v === 0 ? '' : (v > 0 ? '+' : '') + v; }
+  return `${s}${k >= 0 ? '+' : '-'}${Math.abs(k)}`;
+}
+export const MOD_STEPS = [-10, -5, -3, -1, 1, 3, 5, 10];
+/** The sheet list search (ROADMAP 4 §4.2): by name or "@" alias. */
+export const sheetMatches = (a, q) => matchesSearch(a.name, q) || (!!a.alias && matchesSearch(a.alias, String(q ?? '').replace(/^@/, '')));
+
+/** The compendium's order (ROADMAP 4 §7.1): 'az', 'za' (by name or title, accents and case ignored), 'new' / 'old' (by creation date). */
+export const COMP_SORTS = ['az', 'za', 'new', 'old'];
+export function sortEntries(list, mode = 'az') {
+  const key = (x) => fold(x.name ?? x.title ?? ''), by = (x) => Number(x.created) || 0;
+  const out = [...(list ?? [])];
+  if (mode === 'new' || mode === 'old') out.sort((a, b) => (mode === 'new' ? by(b) - by(a) : by(a) - by(b)) || key(a).localeCompare(key(b)));
+  else out.sort((a, b) => (mode === 'za' ? -1 : 1) * key(a).localeCompare(key(b)));
+  return out;
+}

@@ -1,4 +1,4 @@
-// Sounds from YouTube (ROADMAP 3 §4.1): played by YouTube's own embedded player in each browser, never downloaded or converted.
+// YouTube links (ROADMAP 4 §8). The server downloads videos with yt-dlp and relays live streams with ffmpeg; this only reads the links.
 // Pure (no DOM): shared by the page, the server and the tests.
 
 const HOSTS = /^(?:www\.|m\.|music\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/i;
@@ -13,5 +13,5 @@ export function youtubeId(url) {
       : ['embed', 'shorts', 'live', 'v'].includes(parts[0]) ? parts[1] : null;
   return id && ID.test(id) ? id : null;
 }
-/** The one form we store. */
+/** The one form we store, and the only one ever given to yt-dlp. */
 export const youtubeUrl = (id) => `https://www.youtube.com/watch?v=${id}`;

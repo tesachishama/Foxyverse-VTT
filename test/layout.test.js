@@ -52,3 +52,13 @@ test('keyboard: arrows and WASD by key position (ZQSD on AZERTY) move one cell; 
   assert.equal(typingTarget({ tagName: 'TEXTAREA' }), true); assert.equal(typingTarget({ tagName: 'DIV', isContentEditable: true }), true);
   assert.equal(typingTarget({ tagName: 'BODY' }), false); assert.equal(typingTarget(null), false);
 });
+
+test('ROADMAP 4 §3.1 side widths: the dock grows to the right, the chat to the left, between 240 px and 60 % of the window', async () => {
+  const { sideWidth, SIDE_DEFAULT } = await import('../public/layout.js');
+  assert.equal(sideWidth('dock', 400, 50, 1600), 450);
+  assert.equal(sideWidth('chat', 340, 50, 1600), 290);   // dragging its left edge to the right makes it narrower
+  assert.equal(sideWidth('chat', 340, -2000, 1600), 900); // never past 60 % of the window, and 900 px at most
+  assert.equal(sideWidth('dock', 400, -500, 1600), 240);
+  assert.equal(sideWidth('dock', 400, 400, 1000), 600);
+  assert.deepEqual(SIDE_DEFAULT, { dock: 400, chat: 340 });
+});

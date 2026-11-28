@@ -73,3 +73,13 @@ export function mapShortcut(e) {
 }
 /** Keys go to the map only when nobody is typing (fields, the chat) and no dialog is open. */
 export const typingTarget = (el) => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable === true);
+
+/**
+ * Width of a side (ROADMAP 4 §3.1) while its inner edge is dragged: "side" is 'dock' (left, grows to the right) or 'chat' (right, grows
+ * to the left); start = its width when the drag began, dx = how far the pointer went. Kept between 240 px and 60 % of the window (900 px at most).
+ */
+export const SIDE_DEFAULT = { dock: 400, chat: 340 };
+export function sideWidth(side, start, dx, viewport) {
+  const w = side === 'chat' ? start - dx : start + dx;
+  return Math.round(Math.min(Math.max(240, Math.min(900, (viewport || 1200) * 0.6)), Math.max(240, w)));
+}
