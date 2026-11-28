@@ -218,12 +218,12 @@ button.avatar { padding: 0; }
 
 /* the two sides: tabs + panels on the left, chat on the right. Pinned, or "dynamic": a strip that opens over the map on hover / focus */
 .side { position: relative; background: var(--plum); display: flex; flex-direction: column; min-height: 0; z-index: 5; }
-#dockpane { width: 400px; border-right: 2px solid var(--line); } #chatpane { width: 340px; border-left: 2px solid var(--line); }
-.side-wrap { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--plum); }
+#dockpane { width: var(--dock-w, 400px); border-right: 2px solid var(--line); } #chatpane { width: var(--chat-w, 340px); border-left: 2px solid var(--line); }
+.side-wrap { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--plum); }
 .side.dynamic { width: 44px !important; }
 .side.dynamic .side-wrap { position: absolute; top: 0; bottom: 0; transition: transform .18s ease; box-shadow: 0 0 18px rgba(0, 0, 0, .45); }
-.side.left.dynamic .side-wrap { left: 0; width: 400px; border-right: 2px solid var(--lilac); transform: translateX(-105%); }
-.side.right.dynamic .side-wrap { right: 0; width: 340px; border-left: 2px solid var(--lilac); transform: translateX(105%); }
+.side.left.dynamic .side-wrap { left: 0; width: var(--dock-w, 400px); border-right: 2px solid var(--lilac); transform: translateX(-105%); }
+.side.right.dynamic .side-wrap { right: 0; width: var(--chat-w, 340px); border-left: 2px solid var(--lilac); transform: translateX(105%); }
 .side.dynamic.open .side-wrap { transform: none; }
 .side .strip { display: none; } .side.dynamic .strip { display: flex; flex-direction: column; align-items: center; padding-top: 12px; gap: 10px; height: 100%; cursor: pointer; color: var(--lilac); }
 .chat-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--line); }
@@ -389,3 +389,9 @@ h4.fold-head { display: flex; }
 .see-more { justify-self: start; font-size: 12px; padding: 0 6px; } .see-more.hidden { display: none; }
 /* "X is typing…" */
 .typing { min-height: 18px; padding: 0 10px; font-size: 12px; font-style: italic; color: var(--lilac); }
+/* ROADMAP 4 §3.1: drag the inner edge of a side to resize it (remembered per browser); a double click puts the default width back */
+.resize-edge { position: absolute; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 4; touch-action: none; }
+.side.left .resize-edge { right: -4px; } .side.right .resize-edge { left: -4px; }
+.resize-edge:hover, .resize-edge.on { background: linear-gradient(90deg, transparent 2px, var(--lilac) 2px, var(--lilac) 5px, transparent 5px); }
+body.resizing { cursor: col-resize; user-select: none; }
+@media (max-width: 760px) { .resize-edge { display: none; } }

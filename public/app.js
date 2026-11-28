@@ -7,7 +7,7 @@ import { signed, tierLabel, damageText, matchesSearch } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
-import { tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
+import { tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
 import { defaultFilter, SELECT_KINDS, deleteItems, liveItems } from './select.js';
 import { splitSheets } from './sheets.js';
@@ -830,12 +830,44 @@ function mountSide(key) {
   const wrap = key === 'chat' ? h('div', { class: 'chat-wrap side-wrap' }, h('div', { class: 'chat-head' }, h('b', {}, t('chat')), chatTools(), sideToggle('chat')), chatEl) : dockEl;
   pane.className = `side ${key === 'chat' ? 'right' : 'left'} ${dynamic ? 'dynamic' : 'pinned'}`;
   fill(pane, strip, wrap);
+  wrap.querySelector(':scope > .resize-edge')?.remove(); wrap.append(resizeEdge(key));
   if (key === 'dock' && audio) renderFoot(); // its toggle lives in the footer (the first mount happens before audio exists)
   pane.onmouseenter = () => { if (sideModes[key] === 'dynamic') openSide(key, true); };
   pane.onmouseleave = () => { if (sideModes[key] === 'dynamic' && !pane.contains(document.activeElement) && !sideBusy()) openSide(key, false); };
   pane.onfocusin = () => { if (sideModes[key] === 'dynamic') openSide(key, true); };
   pane.onfocusout = () => setTimeout(() => { if (sideModes[key] === 'dynamic' && !pane.contains(document.activeElement) && !pane.matches(':hover') && !sideBusy()) openSide(key, false); }, 50);
   if (!dynamic) bubbles.clear();
+}
+// Side widths (ROADMAP 4 §3.1): drag the inner edge, remembered in this browser; a double click on the edge puts the default back.
+const sideVar = (key) => (key === 'chat' ? '--chat-w' : '--dock-w');
+function applySideWidths() {
+  for (const key of ['dock', 'chat']) {
+    const w = readJSON(globalThis.localStorage, key + 'Width', null);
+    if (w) document.documentElement.style.setProperty(sideVar(key), w + 'px'); else document.documentElement.style.removeProperty(sideVar(key));
+  }
+}
+applySideWidths();
+function resizeEdge(key) {
+  const edge = h('div', { class: 'resize-edge', title: t('resizeSide'), ondblclick: () => {
+    try { localStorage.removeItem(key + 'Width'); } catch { /* not kept */ }
+    applySideWidths(); map?.redraw();
+  } });
+  edge.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); edge.setPointerCapture(e.pointerId);
+    const start = edge.parentElement.getBoundingClientRect().width, x0 = e.clientX;
+    let w = start;
+    edge.classList.add('on'); document.body.classList.add('resizing');
+    const move = (ev) => { w = sideWidth(key, start, ev.clientX - x0, innerWidth); document.documentElement.style.setProperty(sideVar(key), w + 'px'); };
+    const up = () => {
+      edge.removeEventListener('pointermove', move); edge.removeEventListener('pointerup', up); edge.removeEventListener('pointercancel', up);
+      edge.classList.remove('on'); document.body.classList.remove('resizing');
+      if (Math.abs(w - start) >= 1) writeJSON(globalThis.localStorage, key + 'Width', w);
+      clampFx();
+    };
+    edge.addEventListener('pointermove', move); edge.addEventListener('pointerup', up); edge.addEventListener('pointercancel', up);
+  });
+  return edge;
 }
 // Folded chat: each new message shows alone as a bubble for 5 s (each bubble its own timer). Hovering a bubble opens the whole chat.
 const bubbles = createBubbles({ life: 5000, onExpire: (id) => bubblesEl?.querySelector(`[data-msg="${id}"]`)?.remove() });

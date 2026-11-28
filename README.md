@@ -185,7 +185,8 @@ The bio has class, element, level and **race**; their labels can be renamed per 
 
 ### 4. Layout and rolling
 Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or be **dynamic**:
-a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat). While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat.
+a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat).
+**Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat.
 The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar and back. Windows come back where they were after a reload (remembered in this browser).
 
 Shift+Enter makes a new line in the chat. Each message shows the speaker's token (about 48 px, ringed with the player's colour) next to the name, and the player's name after the
