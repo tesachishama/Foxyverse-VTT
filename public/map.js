@@ -30,7 +30,7 @@ function image(url, redraw) {
  *  canMove(token), hpRatio(token) -> 0..1|null, isDead(token) -> boolean, onFog(totalDarkness:boolean)
  *  onSelect(Set), onMove(token, x, y, { via, path, steps }): a move, sent once on release (path: the waypoints between the start and
  *  the end; steps: laid out point by point, the token still stands at its start), onOpen(token), onSceneEdit(patch), onBlocked()
- *  onDoor(wall): a door icon was clicked; onPick({kind:'wall', index} | {kind:'light', id} | null): the GM picked a map item
+ *  onPing({ x, y }): Alt+click or a long press on the map (ROADMAP 4 §6.3); onDoor(wall): a door icon was clicked; onPick({kind:'wall', index} | {kind:'light', id} | null): the GM picked a map item
  *  (state.picked is the picked item, drawn highlighted; a picked light shows a handle to resize its radius)
  */
 export function createMap(canvas, hooks) {
@@ -39,7 +39,7 @@ export function createMap(canvas, hooks) {
   const [fogC, fogX] = layer(), [visC, visX] = layer(), [litC, litX] = layer(), [pcC, pcX] = layer(), [greyC, greyX] = layer();
   const cam = { x: 0, y: 0, z: 1 };
   let W = 0, H = 0, dpr = 1, drag = null, steps = null, sceneId = null, fitted = false, draft = null, cursor = null;
-  let placing = null, hover = null; // a token following the pointer until a click puts it down (ROADMAP 3 §2.5)
+  let placing = null, hover = null, pings = [], pingFrame = 0, press = null; // pings: { x, y, color, t0 } shown for a moment (ROADMAP 4 §6.3) // a token following the pointer until a click puts it down (ROADMAP 3 §2.5)
   const pointers = new Map();
   // step-by-step move (Ctrl, or ⌘ on a Mac where Ctrl+click is a right click): each click lays a waypoint (ROADMAP 4 §1.1)
   const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '');
@@ -175,10 +175,12 @@ export function createMap(canvas, hooks) {
     const { w, h } = size(scene);
     const img = image(scene.image, redraw);
     if (img) ctx.drawImage(img, 0, 0, w, h); else { ctx.fillStyle = '#3a0023'; ctx.fillRect(0, 0, w, h); }
-    ctx.strokeStyle = 'rgba(255,219,255,0.2)'; ctx.lineWidth = 1 / cam.z; ctx.beginPath();
-    for (let x = scene.ox % scene.grid; x <= w; x += scene.grid) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
-    for (let y = scene.oy % scene.grid; y <= h; y += scene.grid) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
-    ctx.stroke();
+    if (!scene.nogrid) { // a scene "without grid" (ROADMAP 4 §6.6) only hides the lines: snapping and moves work the same
+      ctx.strokeStyle = 'rgba(255,219,255,0.2)'; ctx.lineWidth = 1 / cam.z; ctx.beginPath();
+      for (let x = scene.ox % scene.grid; x <= w; x += scene.grid) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+      for (let y = scene.oy % scene.grid; y <= h; y += scene.grid) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+      ctx.stroke();
+    }
 
     const fogged = fogOn && !godView, own = (t) => fogged && st.viewerIds.has(t.id);
     for (const t of tokens) {
@@ -197,7 +199,23 @@ export function createMap(canvas, hooks) {
     if (steps) drawSteps(scene);
     if (placing && hover) { const at = placeAt(scene, placing.token.size || 1, hover.x, hover.y, st.tool.snap); drawToken(scene, { ...placing.token, ...at }, true, true); }
     if (st.gm) drawGuides(scene, st);
+    drawPings(scene);
     ctx.restore();
+  }
+  /** Pings: rings that grow and fade in about 1.6 s, in the colour of whoever pinged, above everything (even the fog). */
+  function drawPings(scene) {
+    const now = performance.now(), g = scene.grid;
+    pings = pings.filter((p) => now - p.t0 < 1600);
+    for (const p of pings) {
+      const k = (now - p.t0) / 1600;
+      for (const lag of [0, 0.25]) {
+        const q = Math.max(0, k - lag); if (q <= 0 || q >= 1) continue;
+        ctx.save(); ctx.globalAlpha = 1 - q; ctx.strokeStyle = p.color; ctx.lineWidth = (4 - 2 * q) / cam.z;
+        ctx.beginPath(); ctx.arc(p.x, p.y, g * (0.2 + 1.3 * q), 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+      }
+      ctx.save(); ctx.globalAlpha = 1 - k; ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, g * 0.12, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    if (pings.length && !pingFrame) pingFrame = requestAnimationFrame(() => { pingFrame = 0; draw(); });
   }
 
   /** Door icons (half a cell) on their segment, for everyone; under the fog only where the viewer sees one side of the door. */
@@ -472,6 +490,12 @@ export function createMap(canvas, hooks) {
       return;
     }
     const st = hooks.state(), tool = st.tool.name;
+    // a ping (ROADMAP 4 §6.3): Alt+click without moving, or a finger held still for 0.6 s (select tool; Alt+drag still places freely)
+    clearTimeout(press?.timer); press = null;
+    if (e.button === 0 && tool === 'select' && !placing && !steps && st.scene) {
+      const w0 = toWorld(p.x, p.y);
+      press = { x: p.x, y: p.y, w: w0, alt: e.altKey, timer: e.pointerType === 'touch' ? setTimeout(() => { if (press) { press.fired = true; hooks.onPing?.(press.w); } }, 600) : 0 };
+    }
     if (placing) { // a click puts the token down (calibrated to the grid by the snapping mode); right click cancels
       const w = toWorld(p.x, p.y), pl = placing; placing = null; canvas.style.cursor = '';
       if (e.button === 0 && st.scene) pl.done(placeAt(st.scene, pl.token.size || 1, w.x, w.y, st.tool.snap)); else pl.cancel?.();
@@ -558,6 +582,7 @@ export function createMap(canvas, hooks) {
   canvas.addEventListener('pointermove', (e) => {
     const p = pos(e);
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
+    if (press && Math.hypot(p.x - press.x, p.y - press.y) > 6) { clearTimeout(press.timer); press = null; } // it moved: not a ping
     const st = hooks.state();
     hover = toWorld(p.x, p.y);
     if (placing) { canvas.style.cursor = 'copy'; return redraw(); }
@@ -618,6 +643,7 @@ export function createMap(canvas, hooks) {
   });
   const end = (e) => {
     pointers.delete(e.pointerId);
+    if (press) { clearTimeout(press.timer); if (press.alt && !press.fired && e.type === 'pointerup') hooks.onPing?.(press.w); press = null; }
     if (drag?.kind === 'pinch') { if (pointers.size < 2) drag = null; return; }
     // a click on a ghost (ROADMAP 3 §1.6) makes it the real one: the token jumps there; it still stands on a linked cell, so a ghost stays
     // on the cell it left (nothing is lost, nothing to undo)
@@ -705,5 +731,9 @@ export function createMap(canvas, hooks) {
     if (steps) m.set(steps.t.id, steps.home);
     return m;
   };
-  return { redraw, fit, viewCenter, place, placing: () => !!placing, dragging, stepping: () => !!steps, cancel: () => { draft = null; steps = null; redraw(); } };
+  /** Show a ping (from any page, the server relays them). */
+  const ping = (x, y, color) => { pings.push({ x, y, color: color || '#ffdbff', t0: performance.now() }); redraw(); };
+  /** Where the pointer is on the map (world point), for pasting tokens there. */
+  const pointer = () => hover;
+  return { redraw, fit, viewCenter, place, ping, pointer, placing: () => !!placing, dragging, stepping: () => !!steps, cancel: () => { draft = null; steps = null; redraw(); } };
 }

@@ -18,6 +18,7 @@ import { parseNarration, uniqueAlias, aliasFrom, NARRATOR } from './narration.js
 import { normWall, moveBlocked, pathBlocked, cleanPath, radiusStep, W } from '../public/walls.js';
 import { exploreDims } from '../public/vision.js';
 import { ghostStart } from '../public/tp.js';
+import { fetchGuarded } from './netguard.js';
 import { youtubeId, youtubeUrl } from '../public/media.js';
 import { cleanGroup, cleanTags } from '../public/sounds.js';
 import { zipWriter, openZip, ZipError } from './zip.js';
@@ -44,8 +45,9 @@ const getRow = (table, id) => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).
 const inTable = (table, id, tableId) => { const r = getRow(table, id); return r && r.table_id === tableId ? r : null; };
 const tokenInTable = (id, tableId) => db.prepare('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE t.id = ? AND s.table_id = ?').get(idOf(id), tableId);
 const tableBySlug = (slug) => db.prepare('SELECT * FROM game_tables WHERE slug = ?').get(String(slug ?? ''));
-const tableView = (t) => ({ slug: t.slug, name: t.name, listed: !!t.listed });
+const tableView = (t) => ({ slug: t.slug, name: t.name, listed: !!t.listed, frozen: !!t.frozen });
 const sceneView = (s) => ({ id: s.id, name: s.name, image: s.image, width: s.width, height: s.height, grid: s.grid, ox: s.ox, oy: s.oy, active: !!s.active,
+  nogrid: !!s.nogrid, images: jparse(s.images, []),
   fog: !!s.fog, dark: !!s.dark, sharedVision: !!s.shared, explore: !!s.explore, tps: jparse(s.tps, []), walls: jparse(s.walls, []).map(normWall), lights: jparse(s.lights, []).map((l) => ({ kind: 'light', playersWin: false, ...l })), reveal: jparse(s.reveal, []) });
 /** Shown dead (black and white, 50 %, no vision) for everyone: forced by the GM, or automatically when the linked sheet is at 0 HP or less. */
 function tokenDead(t) {
@@ -59,7 +61,7 @@ const tokenDarkvision = (t) => !!t.actor_id && jparse(getRow('actors', t.actor_i
 /** A token as u may see it: a hidden NPC name shows "???", a hidden picture the app's default one (ROADMAP 4 §4.5-4.6). */
 function tokenView(t, u = GM) {
   const k = t.actor_id && u?.role !== 'gm' ? maskOf(u, getRow('actors', t.actor_id)) : NO_MASK;
-  return { id: t.id, sceneId: t.scene_id, name: k.name ? UNKNOWN_NAME : t.name, x: t.x, y: t.y, size: t.size, image: k.image ? UNKNOWN_IMAGE : t.image, color: t.color, actorId: t.actor_id, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight,
+  return { id: t.id, sceneId: t.scene_id, name: k.name ? UNKNOWN_NAME : t.name, x: t.x, y: t.y, z: t.z ?? 0, size: t.size, image: k.image ? UNKNOWN_IMAGE : t.image, color: t.color, actorId: t.actor_id, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight,
     life: t.life ?? 'auto', dead: tokenDead(t), pc: isPlayerCharacter(t), darkvision: tokenDarkvision(t) };
 }
 /** A player's token: some player has the edit right on its sheet (its light can beat an anti-light, see public/walls.js). */
@@ -368,6 +370,25 @@ async function handleUpload({ req, user }) {
 }
 tbl('POST', '/upload', 'player', handleUpload);
 admin('POST', '/upload', handleUpload);
+/**
+ * An image from a link (ROADMAP 4 §6.8): the server downloads it and keeps it as an uploaded file (so it never breaks when the link goes,
+ * and it is in the backups). Same checks as an upload (type by its content, size limit by role), and no request into the local or
+ * private network (server/netguard.js). ALLOW_PRIVATE_FETCH=1 lifts that last rule: for the tests only.
+ */
+const ALLOW_PRIVATE_FETCH = process.env.ALLOW_PRIVATE_FETCH === '1';
+async function handleUploadUrl({ user, body }) {
+  let got;
+  try { got = await fetchGuarded(body.url, { maxBytes: user.role !== 'gm' ? MAX_PLAYER_IMG : MAX_UPLOAD, allowPrivate: ALLOW_PRIVATE_FETCH }); }
+  catch (e) { throw bad(e.message); }
+  const images = ['png', 'jpg', 'webp', 'gif'];
+  const ext = images.includes(MEDIA[got.type]) && SNIFF[MEDIA[got.type]](got.buf) ? MEDIA[got.type] : images.find((x) => SNIFF[x](got.buf)); // many sites say "octet-stream"
+  if (!ext) throw bad('That link is not a PNG, JPEG, WebP or GIF image');
+  const name = `${createHash('sha256').update(got.buf).digest('hex')}.${ext}`;
+  if (!existsSync(join(UPLOAD_DIR, name))) writeFileSync(join(UPLOAD_DIR, name), got.buf);
+  return { url: `/uploads/${name}`, kind: 'image' };
+}
+tbl('POST', '/upload-url', 'player', handleUploadUrl);
+admin('POST', '/upload-url', handleUploadUrl);
 
 // ---- table state & realtime
 tbl('GET', '/state', 'player', ({ user, table }) => {
@@ -380,8 +401,8 @@ tbl('GET', '/state', 'player', ({ user, table }) => {
     system: getSystem(table.id),
     scene: scene ? sceneView(scene) : null,
     scenes: gm ? db.prepare('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').all(table.id).map(sceneView) : [],
-    tokens: gm ? db.prepare('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ?').all(table.id).map(tokenView)
-      : scene ? db.prepare('SELECT * FROM tokens WHERE scene_id = ?').all(scene.id).filter((t) => !t.hidden).map((t) => tokenView(t, user)) : [],
+    tokens: gm ? db.prepare('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? ORDER BY t.z, t.id').all(table.id).map((t) => tokenView(t))
+      : scene ? db.prepare('SELECT * FROM tokens WHERE scene_id = ? ORDER BY z, id').all(scene.id).filter((t) => !t.hidden).map((t) => tokenView(t, user)) : [],
     sounds: db.prepare('SELECT * FROM sounds WHERE table_id = ? ORDER BY name').all(table.id).map(soundView),
     playing: [...playingOf(table.id)].map(([id, v]) => ({ id, startedAt: v.startedAt })),
     serverTime: now(),
@@ -473,17 +494,30 @@ const sceneFields = (b, cur = {}) => ({
   width: Math.max(0, Math.trunc(num(b.width, cur.width ?? 0))), height: Math.max(0, Math.trunc(num(b.height, cur.height ?? 0))),
   grid: Math.min(500, Math.max(10, Math.trunc(num(b.grid, cur.grid ?? 70)))),
   ox: Math.trunc(num(b.ox, cur.ox ?? 0)), oy: Math.trunc(num(b.oy, cur.oy ?? 0)),
+  nogrid: b.nogrid !== undefined ? (b.nogrid ? 1 : 0) : cur.nogrid ?? 0, // the grid is not drawn; it still works the same
+  images: sceneImages(b, cur),
 });
+/**
+ * The background images of a scene (ROADMAP 4 §6.7): [{ url, name }], at most 20 uploaded images; the one shown is "image", always in the list.
+ * Walls, lights and tokens stay the same whichever image is shown.
+ */
+function sceneImages(b, cur) {
+  const list = b.images !== undefined ? (Array.isArray(b.images) ? b.images : []).slice(0, 20).map((x) => ({ url: imgUrl(x?.url), name: String(x?.name ?? '').trim().slice(0, 40) })).filter((x) => x.url) : jparse(cur.images, []);
+  const image = b.image !== undefined ? imgUrl(b.image) : cur.image ?? null, seen = new Set(), out = [];
+  for (const x of [...(image && !list.some((y) => y.url === image) ? [{ url: image, name: '' }] : []), ...list]) if (!seen.has(x.url)) { seen.add(x.url); out.push(x); }
+  return JSON.stringify(out.length > 1 ? out : []); // one image (or none): no list to choose from
+}
 function insertScene(tableId, f) {
   const first = tableId != null && !db.prepare('SELECT 1 FROM scenes WHERE table_id = ?').get(tableId);
   const r = db.prepare('INSERT INTO scenes (table_id, name, image, width, height, grid, ox, oy, active, created, fog, dark, walls, lights, reveal, shared, explore, tps) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(tableId, f.name, f.image, f.width, f.height, f.grid, f.ox, f.oy, first ? 1 : 0, now(), f.fog, f.dark, f.walls, f.lights, f.reveal, f.shared, f.explore, f.tps);
+  db.prepare('UPDATE scenes SET nogrid = ?, images = ? WHERE id = ?').run(f.nogrid, f.images, r.lastInsertRowid);
   if (first) broadcast(tableId, { type: 'refresh' });
   return getRow('scenes', r.lastInsertRowid);
 }
 function updateScene(cur, body) {
   const f = sceneFields(body, cur);
-  db.prepare('UPDATE scenes SET name=?, image=?, width=?, height=?, grid=?, ox=?, oy=?, fog=?, dark=?, walls=?, lights=?, reveal=?, shared=?, explore=?, tps=? WHERE id=?').run(f.name, f.image, f.width, f.height, f.grid, f.ox, f.oy, f.fog, f.dark, f.walls, f.lights, f.reveal, f.shared, f.explore, f.tps, cur.id);
+  db.prepare('UPDATE scenes SET name=?, image=?, width=?, height=?, grid=?, ox=?, oy=?, fog=?, dark=?, walls=?, lights=?, reveal=?, shared=?, explore=?, tps=?, nogrid=?, images=? WHERE id=?').run(f.name, f.image, f.width, f.height, f.grid, f.ox, f.oy, f.fog, f.dark, f.walls, f.lights, f.reveal, f.shared, f.explore, f.tps, f.nogrid, f.images, cur.id);
   const row = getRow('scenes', cur.id);
   if (row.table_id != null) broadcast(row.table_id, { type: 'scene', op: 'upsert', data: sceneView(row) }, (u) => u.role === 'gm' || !!row.active);
   return sceneView(row);
@@ -580,15 +614,39 @@ tbl('POST', '/tokens', 'gm', ({ table, by, body }) => {
     scene.id, String(body.name ?? actor?.name ?? 'Token').slice(0, 60), num(body.x, scene.width / 2), num(body.y, scene.height / 2),
     Math.min(10, Math.max(0.25, num(body.size, 1))), imgUrl(body.image) ?? portrait, color(body.color), actor?.id ?? null, body.hidden ? 1 : 0,
     Math.min(100, Math.max(0, num(body.vision, 100))), Math.min(100, Math.max(0, num(body.light, 0))), body.sight ? 1 : 0, ['dead', 'alive'].includes(body.life) ? body.life : 'auto'); // vision in cells: 0 = none, 100 by default
+  db.prepare('UPDATE tokens SET z = (SELECT coalesce(max(z), 0) FROM tokens WHERE scene_id = ?) WHERE id = ?').run(scene.id, r.lastInsertRowid); // a new token goes on top
   const row = getRow('tokens', r.lastInsertRowid);
   pushToken(row, by);
   return tokenView(row);
+});
+// The GM's freeze (ROADMAP 4 §6.2): while it is on, the server refuses every move of a player's token (the GM still moves everything).
+tbl('POST', '/freeze', 'gm', ({ table, body }) => {
+  db.prepare('UPDATE game_tables SET frozen = ? WHERE id = ?').run(body.on ? 1 : 0, table.id);
+  const view = tableView(getRow('game_tables', table.id));
+  broadcast(table.id, { type: 'table', data: view });
+  return view;
+});
+// A ping (ROADMAP 4 §6.3): a short animation at a spot, for everybody, in the colour of whoever made it. Nothing is stored.
+const pingTimes = new Map(); // page id -> times of its last pings
+tbl('POST', '/ping', 'player', ({ user, table, by, body }) => {
+  const t = now(), recent = (pingTimes.get(by ?? user.id) ?? []).filter((x) => t - x < 3000);
+  if (recent.length >= 5) return { ok: false }; // not a flood
+  recent.push(t); pingTimes.set(by ?? user.id, recent);
+  const sc = user.role === 'gm' && body.sceneId ? inTable('scenes', body.sceneId, table.id) : db.prepare('SELECT * FROM scenes WHERE active = 1 AND table_id = ?').get(table.id);
+  if (!sc) throw bad('No scene');
+  broadcast(table.id, { type: 'ping', sceneId: sc.id, x: fin(body.x), y: fin(body.y), color: user.role === 'gm' ? GM.color : user.color, name: whoName(user) },
+    (u) => u.role === 'gm' || !!sc.active);
+  return { ok: true };
 });
 tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   const cur = tokenInTable(params.id, table.id); if (!cur) throw notFound();
   const actor = cur.actor_id ? getRow('actors', cur.actor_id) : null;
   const gm = user.role === 'gm';
   if (!gm && !(actor && canEditActor(user, actor) && !cur.hidden)) throw forbidden(); // players move the tokens of sheets they can edit
+  // the GM's freeze (ROADMAP 4 §6.2): players' tokens stay put; the GM moves anything
+  if (!gm && table.frozen && ((body.x !== undefined && num(body.x, cur.x) !== cur.x) || (body.y !== undefined && num(body.y, cur.y) !== cur.y) || (body.via != null))) {
+    throw Object.assign(new HttpError(423, 'The GM has frozen the tokens'), { data: { token: tokenView(cur, user), frozen: true } });
+  }
   const n = { x: num(body.x, cur.x), y: num(body.y, cur.y), image: body.image !== undefined ? imgUrl(body.image) : cur.image };
   // A move may start from a ghost ("via" a TP cell linked to the one the token stands on): the token teleports there first.
   const sc = sceneOf(cur.scene_id), from = { x: cur.x, y: cur.y };
@@ -615,9 +673,14 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
     n.hidden = body.hidden !== undefined ? (body.hidden ? 1 : 0) : cur.hidden;
     n.life = body.life !== undefined ? (['auto', 'dead', 'alive'].includes(body.life) ? body.life : 'auto') : cur.life;
     n.actor_id = body.actorId !== undefined ? (body.actorId ? inTable('actors', body.actorId, table.id)?.id ?? null : null) : cur.actor_id;
+    // the order of the tokens (ROADMAP 4 §6.4): to the front (above every other token of the scene) or to the back
+    if (body.order === 'front' || body.order === 'back') {
+      const r = db.prepare('SELECT max(z) AS hi, min(z) AS lo FROM tokens WHERE scene_id = ? AND id != ?').get(cur.scene_id, cur.id);
+      n.z = body.order === 'front' ? (r.hi ?? 0) + 1 : (r.lo ?? 0) - 1;
+    }
   }
   const m = { ...cur, ...n };
-  db.prepare('UPDATE tokens SET name=?, x=?, y=?, size=?, image=?, color=?, actor_id=?, hidden=?, vision=?, light=?, sight=?, life=? WHERE id=?').run(m.name, m.x, m.y, m.size, m.image, m.color, m.actor_id, m.hidden, m.vision, m.light, m.sight, m.life ?? 'auto', cur.id);
+  db.prepare('UPDATE tokens SET name=?, x=?, y=?, size=?, image=?, color=?, actor_id=?, hidden=?, vision=?, light=?, sight=?, life=?, z=? WHERE id=?').run(m.name, m.x, m.y, m.size, m.image, m.color, m.actor_id, m.hidden, m.vision, m.light, m.sight, m.life ?? 'auto', m.z ?? 0, cur.id);
   const row = getRow('tokens', cur.id), path = way?.map((p) => [p.x, p.y]) ?? null;
   pushToken(row, by, path);
   return { ...tokenView(row, user), ...(path ? { path } : {}) };
@@ -1324,7 +1387,7 @@ function tableData(table) {
     slots: slotsOf(table.id).map((s) => ({ id: s.id, name: s.name, color: s.color })),
     scenes: all('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').map(sceneView),
     tokens: all('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? ORDER BY t.id').map((t) => ({ id: t.id, sceneId: t.scene_id, actorId: t.actor_id, name: t.name, x: t.x, y: t.y, size: t.size,
-      image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto' })),
+      image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0 })),
     actors: actors.map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto, shown: !!a.shown, campaignId: a.campaign_id ?? null, perms: permsOf(a.id) })),
     chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
     journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
@@ -1375,6 +1438,7 @@ function importTable(d, { name, slug }) {
       const f = sceneFields({ ...s, image: safe(() => imgUrl(s?.image)) });
       const r = db.prepare('INSERT INTO scenes (table_id, name, image, width, height, grid, ox, oy, active, created, fog, dark, walls, lights, reveal, shared, explore, tps) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(tableId, f.name, f.image, f.width, f.height, f.grid, f.ox, f.oy, s?.active ? 1 : 0, now(), f.fog, f.dark, f.walls, f.lights, f.reveal, f.shared, f.explore, f.tps);
+      db.prepare('UPDATE scenes SET nogrid = ?, images = ? WHERE id = ?').run(f.nogrid, f.images, r.lastInsertRowid);
       sceneMap.set(s?.id, Number(r.lastInsertRowid));
     }
     if (sceneMap.size && !db.prepare('SELECT 1 FROM scenes WHERE table_id = ? AND active = 1').get(tableId)) db.prepare('UPDATE scenes SET active = 1 WHERE id = ?').run([...sceneMap.values()][0]);
@@ -1388,6 +1452,7 @@ function importTable(d, { name, slug }) {
       db.prepare('INSERT INTO tokens (scene_id, name, x, y, size, image, color, actor_id, hidden, vision, light, sight, life) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(scene, String(t?.name ?? 'Token').slice(0, 60), num(t?.x), num(t?.y),
         Math.min(10, Math.max(0.25, num(t?.size, 1))), safe(() => imgUrl(t?.image)), color(t?.color), actorMap.get(t?.actorId) ?? null, t?.hidden ? 1 : 0,
         Math.min(100, Math.max(0, num(t?.vision, 100))), Math.min(100, Math.max(0, num(t?.light, 0))), t?.sight ? 1 : 0, ['dead', 'alive'].includes(t?.life) ? t.life : 'auto');
+      db.prepare('UPDATE tokens SET z = ? WHERE id = (SELECT max(id) FROM tokens)').run(num(t?.z, 0));
     }
     const remapActor = (id) => (id == null ? null : actorMap.get(id) ?? null);
     for (const m of list(d.chat).slice(-5000)) {

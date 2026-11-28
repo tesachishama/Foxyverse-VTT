@@ -414,3 +414,10 @@ body.resizing { cursor: col-resize; user-select: none; }
 .tx-rollform.hidden { display: none; } .tx-rollform label { display: grid; gap: 2px; font-size: 12px; }
 .md h5, .md h6 { font-family: var(--serif); margin: 6px 0 2px; } .md h5 { font-size: 15px; } .md h6 { font-size: 14px; color: var(--lilac); }
 .md ol, .md ul { margin: 2px 0; padding-left: 22px; }
+/* ROADMAP 4 §6: freeze banner, scene images */
+.frozen-banner { background: rgba(122, 215, 255, .18); border: 2px solid #7ad7ff; color: #d8f3ff; border-radius: 999px; padding: 4px 14px; font-weight: 600; }
+.freeze-btn.primary { background: #7ad7ff; color: #102030; border-color: #7ad7ff; }
+.scene-images { display: grid; gap: 4px; margin-top: 6px; } .scene-images .line.on { outline: 1px solid var(--lilac); border-radius: 8px; }
+.scene-thumb { width: 44px; height: 30px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); }
+/* a folded side slides out of the window: never let it make the page scroll */
+#layout { overflow: hidden; }

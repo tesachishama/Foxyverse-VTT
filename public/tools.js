@@ -31,7 +31,7 @@ export const WALL_FLAGS = [
 /** The boxes of the wall tool as a new wall's properties: a door blocks everything while closed; only a line can be a door. */
 export function wallToolFlags(shape, flags) {
   const door = shape === 'line' && !!flags?.door;
-  return { door, move: door || !!flags?.move, sight: door || flags?.sight !== false };
+  return { door, move: door || flags?.move !== false, sight: door || flags?.sight !== false }; // tangible and opaque unless unticked (ROADMAP 4 §6.1)
 }
 /** The reveal tool's three ways of drawing an area. */
 export const REVEAL_MODES = [

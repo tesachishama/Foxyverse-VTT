@@ -120,7 +120,7 @@ Coming from v1 (one global game with accounts): everything moves into a first ta
 | `DATA_DIR` | `/data` (Docker) | database and uploads |
 | `ADMIN_SECRET` | empty | the reverse proxy must send it as `X-Admin-Secret` for every `/admin` request. Empty: development mode, `/admin` open to all |
 | `SLOT_GRACE_MS` | `60000` | how long a player slot stays taken after its page closed (reload, network blip) |
-| `UPLOAD_MAX_MB` | `25` | map and image upload limit for the GM (players: 5 MB images) |
+| `UPLOAD_MAX_MB` | `25` | map and image upload limit for the GM (players: 5 MB images); the same limits for images from a link |
 | `AUDIO_MAX_MB` | `60` | audio upload limit (GM only) |
 | `IMPORT_MAX_MB` | `4096` | largest backup or pack file accepted on import |
 
@@ -163,7 +163,9 @@ A slot is held by one browser at a time; closing the page frees it after **60 se
 The GM home also holds the **map library**: maps prepared outside any table (walls, lights, grid), copied into a table with *Copy to…*. A table scene can be copied back into the library with `⇪`.
 
 ### 2. Build a scene (GM, Table tab)
-Create a scene with a map image (PNG, JPEG, WebP or GIF). Set the **grid size** in pixels so it matches your map, and the offset if the grid does not start at the corner.
+Create a scene with a map image (PNG, JPEG, WebP or GIF), uploaded or **from a link** (🔗: the server downloads the image and keeps it like an upload, see [Images from a link](#images-from-a-link)).
+A scene can have **several background images** (day / night, before / after...): add them under *Background images* in the scene settings, and switch with the selector at the top of the map; it changes for everybody, walls, lights and tokens stay. **No grid** hides the grid lines of a scene; snapping and moves work the same.
+**Freeze** (❄, top of the map): while it is on, players cannot move their tokens (the server refuses, and they see a banner); the GM still moves everything. Set the **grid size** in pixels so it matches your map, and the offset if the grid does not start at the corner.
 The dropdown at the top right of the map lets you **prepare any scene** while players keep seeing the active one; *Show to players* switches everybody over.
 Mouse wheel zooms, right/middle-drag pans, two-finger pinch works on touch screens, the arrows button fits the map.
 
@@ -258,7 +260,9 @@ See [Backups and packs](#backups-and-packs) for the file format.
 | Create / delete characters | yes | no |
 | See a character | all | the ones they have *Edit* or *View only* on |
 | Edit a character, roll and speak as it | all | *Edit* only |
-| Move tokens | all, through any wall | tokens of characters they can edit; not through tangible walls or closed doors |
+| Move tokens | all, through any wall, even frozen | tokens of characters they can edit; not through tangible walls or closed doors; not while the GM froze them |
+| Freeze, token order, copy / paste tokens, scene images | yes | no |
+| Ping, images from a link | yes | yes (images up to 5 MB) |
 | Open / close doors | all | unlocked doors of the active scene |
 | Upload | images, maps, audio | images up to 5 MB |
 | Reroll a roll | costs a favor of the rolling character (free without one), or **Reroll (free)** | own rolls, costs a favor |
@@ -304,8 +308,8 @@ On the silhouette: hover a slot for its name and item, click an equipped slot to
 ### Map tools
 | Tool | How it works |
 |---|---|
-| Select | **drag on the empty map**: selection rectangle; **Shift+click**: add / remove; **Shift+drag**: free-hand lasso (adds). Boxes in *Select…* choose what is picked (tokens, walls, doors, lights, TP cells, revealed areas; all ticked). Drag any part of a selection to **move it all** (on the grid; Alt: free); **Delete** removes it, **Ctrl+Z** undoes. Single items: double-click a token for its sheet, the inspector (right of the map) sets up a wall, door, light or TP cell. Arrow keys / WASD (ZQSD on a French keyboard) move the selected tokens one cell. Pan with right/middle drag |
-| Wall | one tool with a sub-menu: the **shape** (line: click points, right-click or Esc finishes; curve: start, end, bend; rectangle and circle: drag) and three boxes: **tangible** (blocks players' movement, not the GM's), **opaque** (blocks sight and light), **door** (a line only: each door is one segment, its icon sits in its middle; anyone clicks it to open or close; closed: blocks everything, open: nothing; *Locked* in the inspector: only the GM). With *door* ticked, clicking an existing door opens or closes it |
+| Select | **drag on the empty map**: selection rectangle; **Shift+click**: add / remove; **Shift+drag**: free-hand lasso (adds). Boxes in *Select…* choose what is picked (tokens, walls, doors, lights, TP cells, revealed areas; all ticked). Drag any part of a selection to **move it all** (on the grid; Alt: free); **Delete** removes it, **Ctrl+Z** undoes. Single items: double-click a token for its sheet, the inspector (right of the map) sets up a wall, door, light or TP cell. Arrow keys / WASD (ZQSD on a French keyboard) move the selected tokens one cell. **Ctrl+C / Ctrl+V** (⌘ on a Mac) copy the selected tokens and paste them under the pointer, with all their settings and the link to their sheet (not while typing in a field). In the token's inspector, **Front / Back** puts it above or under the other tokens (kept). **Alt+click** (or a finger held still on a touch screen) **pings**: rings in your colour, for everybody, for a moment (players can ping too). Pan with right/middle drag |
+| Wall | one tool with a sub-menu: the **shape** (line: click points, right-click or Esc finishes; curve: start, end, bend; rectangle and circle: drag) and three boxes (tangible and opaque are ticked by default): **tangible** (blocks players' movement, not the GM's), **opaque** (blocks sight and light), **door** (a line only: each door is one segment, its icon sits in its middle; anyone clicks it to open or close; closed: blocks everything, open: nothing; *Locked* in the inspector: only the GM). With *door* ticked, clicking an existing door opens or closes it |
 | Edit | drag a node: every wall attached to it follows; click a segment to add a node there; two nodes merge only when you let go on top of another |
 | Light | click to place a light (a small GM-only icon); with Select, drag it, and resize it with the handle on its circle (steps of half a cell); tokens can also carry light |
 | Anti-light | like a light, but removes light under its area. It beats every light, unless *Players' light wins* is ticked: then the lights carried by players' tokens still shine |
@@ -333,6 +337,12 @@ Wall ends are magnetic by default so corners close cleanly. **Undo** with the bu
 * **Player view** (GM, next to the Fog switch): shows exactly what players see, with a selector: *All players*, one player (with that player's exploration memory), or the *Selected token* (handy to test with a GM-owned character).
   If no token gives sight, a red notice explains why the map is black.
 * Fog is enforced in the browser: the full map image is delivered to every player (as in other virtual tabletops), so do not rely on it to hide secrets from a determined player who reads the network traffic.
+
+### Images from a link
+Next to an upload, **🔗** takes the link of an image (a map, a portrait, a token, a journal picture): the **server** downloads it and keeps it as an uploaded file, so it never breaks when the link
+goes away and it is part of the backups. The same checks as an upload apply: PNG, JPEG, WebP or GIF (checked by the content, not the name), the same size limits. To protect your network, the server
+refuses links to **local and private addresses** (localhost, 127.x, 10.x, 192.168.x, 172.16-31.x, link-local, IPv6 local...), checks every address a name points to (and every redirect, 3 at
+most) and only uses the usual web ports (80, 443, 8080, 8443). `ALLOW_PRIVATE_FETCH=1` lifts the address rule: only for the automated tests.
 
 ### Text formatting
 One small Markdown renderer is shared by the chat, the journal, notes and sheet texts (it never lets raw HTML through):

@@ -243,3 +243,8 @@ test('4.2 group names and tags are cleaned', () => {
 });
 test('5 the backup and pack buttons have their FR/EN texts', () => bothLangs(['exportTable', 'exportTableHint', 'importTable', 'importTableHint', 'importing', 'imported', 'makePack', 'makePackHint', 'packSystem', 'download',
   'packs', 'importPack', 'importPackHint', 'applyPackSystem', 'applyPackSystemHint', ...['items', 'spells', 'actors', 'scenes', 'journals', 'sounds'].map((k) => 'pack_' + k)]));
+test('ROADMAP 4 §6.1 the wall tool makes tangible and opaque walls by default', () => {
+  assert.deepEqual(wallToolFlags('line', {}), { door: false, move: true, sight: true });
+  assert.deepEqual(wallToolFlags('rect', undefined), { door: false, move: true, sight: true });
+  assert.deepEqual(wallToolFlags('line', { move: false }), { door: false, move: false, sight: true });
+});

@@ -11,14 +11,14 @@ import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDurat
 import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
 import { tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
-import { defaultFilter, SELECT_KINDS, deleteItems, liveItems } from './select.js';
+import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt } from './select.js';
 import { splitSheets } from './sheets.js';
 import { searchSounds, sortSounds, groupSounds } from './sounds.js';
 
 const S = {
   me: null, users: [], system: null, scene: null, scenes: [], tokens: [], actors: [], chat: [], table: null, allTables: [], mapMode: false,
   tab: 'sheets', sheetId: null, selected: new Set(), rollMod: '', draft: null,
-  sounds: [], playing: [], journals: [], compendium: [], npcs: [], compView: 'table', compGlobal: null, compFilter: { tables: null, campaigns: null }, campaigns: [], savedSystems: [], timeOffset: 0, viewId: null, tool: { name: 'select', radius: 6, snap: 'grid', filter: defaultFilter(), shape: 'line', wall: { move: false, sight: true, door: false } }, items: [], playerView: false, viewAs: 'players', undo: [],
+  sounds: [], playing: [], journals: [], compendium: [], npcs: [], compView: 'table', compGlobal: null, compFilter: { tables: null, campaigns: null }, campaigns: [], savedSystems: [], timeOffset: 0, viewId: null, tool: { name: 'select', radius: 6, snap: 'grid', filter: defaultFilter(), shape: 'line', wall: { move: true, sight: true, door: false } }, items: [], playerView: false, viewAs: 'players', undo: [],
   picked: null, // the GM's picked map item: { kind: 'wall', index } or { kind: 'light', id }
   journalId: null, journalEdit: false, modal: null, audioBlocked: false, openItems: new Set(),
   actorId: Number(localStorage.getItem('speakAs')) || null,
@@ -248,7 +248,7 @@ function onEvent(ev) {
   if (type === 'left') { es?.close(); return location.reload(); } // "switch player" in another tab of this browser
   if (type === 'table') { // renamed, or moved to a new address
     if (data.slug !== S.table.slug) return location.assign((isGM() ? '/admin/' : '/') + data.slug);
-    S.table = data; document.title = `${S.table.name} · Foxyverse VTT`; if (shown('table')) renderPanel('table'); return;
+    S.table = data; document.title = `${S.table.name} · Foxyverse VTT`; if (shown('table')) renderPanel('table'); renderHud(); return;
   }
   if (type === 'refresh') return loadState().then(renderAll);
   if (type === 'user') { upsert(S.users, data); if (shown('table')) renderPanel('table'); return; }
@@ -316,12 +316,14 @@ function onEvent(ev) {
   }
   if (type === 'typing') return onTyping(ev);
   if (type === 'note') return onNote(ev);
+  if (type === 'ping') { if (ev.sceneId === viewScene()?.id) map.ping(ev.x, ev.y, ev.color); return; }
 }
 
 // ------------------------------------------------------------------ shell
 // The GM can look at (and prepare) any scene; players only ever see the active one.
 const viewScene = () => (isGM() ? S.scenes.find((s) => s.id === S.viewId) ?? S.scene : S.scene);
-const viewTokens = () => { const sc = viewScene(); return sc ? S.tokens.filter((t) => t.sceneId === sc.id) : []; };
+/** The tokens of the scene on screen, in their order (ROADMAP 4 §6.4: the GM's front / back), the top one last. */
+const viewTokens = () => { const sc = viewScene(); return sc ? S.tokens.filter((t) => t.sceneId === sc.id).sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id) : []; };
 /** Forced by the GM, else the sheet's HP when this page has it, else what the server says. */
 const tokenDead = (tok) => { const a = tok.actorId && actorById(tok.actorId); return isTokenDead(tok, a ? a.data.hp.cur : null); };
 /** Darkvision: the sheet's toggle when this page has the sheet, else what the server says. */
@@ -380,7 +382,7 @@ const sendMove = (tok, x, y, { via = null, path = [], steps = false } = {}) => {
   const home = { x: tok.x, y: tok.y };
   api('PATCH', '/tokens/' + tok.id, { x, y, ...(via ? { via } : {}), ...(path.length ? { path: path.map((p) => [p.x, p.y]) } : {}) })
     .then((r) => { const cur = S.tokens.find((t) => t.id === tok.id); if (cur && r.path) { if (steps) Object.assign(cur, home); animateMove(cur, r.path, steps); } })
-    .catch((e) => { if (e.data?.token) { Object.assign(tok, e.data.token); map.redraw(); } if (e.status !== 409) toast(e.message); else toast(t('wallInWay'), false); }); // a wall: back to where the server has it
+    .catch((e) => { if (e.data?.token) { Object.assign(tok, e.data.token); map.redraw(); } if (e.status === 423) toast('❄ ' + t('frozenBanner'), false); else if (e.status !== 409) toast(e.message); else toast(t('wallInWay'), false); }); // a wall: back to where the server has it
 };
 
 // ---- exploration memory ("dynamic fog"): what this player has seen of the scene, kept by the server per player and scene
@@ -462,7 +464,7 @@ const toggleDoor = guard(async (w) => {
 function moveByKey(e) {
   const step = keyStep(e), sc = viewScene();
   if (!step || !sc || !S.selected.size || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
-  const toks = S.tokens.filter((x) => S.selected.has(x.id) && x.sceneId === sc.id && (isGM() || (!!x.actorId && actorById(x.actorId)?.perm === 'edit')));
+  const toks = S.tokens.filter((x) => S.selected.has(x.id) && x.sceneId === sc.id && (isGM() || (!S.table?.frozen && !!x.actorId && actorById(x.actorId)?.perm === 'edit')));
   if (!toks.length) return;
   e.preventDefault(); // arrows would scroll the page
   for (const tok of toks) {
@@ -475,6 +477,34 @@ function moveByKey(e) {
   map.redraw();
 }
 
+/**
+ * The GM copies the selected tokens (Ctrl/⌘+C) and pastes them where the pointer is on the map (Ctrl/⌘+V), with all their settings and
+ * the link to their sheet (ROADMAP 4 §6.5). Never while typing in a field, nor when some text is selected (a normal copy then).
+ */
+let tokenClip = null;
+function copyPasteTokens(e) {
+  if (!isGM() || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'c') {
+    if (String(globalThis.getSelection?.() ?? '').trim()) return;
+    const toks = viewTokens().filter((x) => S.selected.has(x.id)); if (!toks.length) return;
+    tokenClip = toks.map((x) => structuredClone(x));
+    toast(t('tokensCopied').replace('{n}', toks.length), false);
+  } else if (k === 'v' && tokenClip?.length && viewScene()) {
+    e.preventDefault();
+    pasteTokens(viewScene(), map.pointer() ?? map.viewCenter());
+  }
+}
+const pasteTokens = guard(async (sc, at) => {
+  const cx = tokenClip.reduce((s, x) => s + x.x, 0) / tokenClip.length, cy = tokenClip.reduce((s, x) => s + x.y, 0) / tokenClip.length, made = new Set();
+  for (const tk of tokenClip) {
+    const { id, sceneId, dead, pc, darkvision, z, path, actorId, ...rest } = tk;
+    const pos = placeAt(sc, tk.size || 1, tk.x - cx + at.x, tk.y - cy + at.y, S.tool.snap); // same layout, around the pointer, on the grid
+    const r = await api('POST', '/tokens', { ...rest, ...pos, sceneId: sc.id, actorId: S.actors.some((a) => a.id === actorId) ? actorId : null });
+    upsert(S.tokens, r); made.add(r.id);
+  }
+  setSelection(made, []); map.redraw();
+});
 /**
  * Undo the last map edit. An entry holds the scene lists as they were (prev), and possibly token positions to put back
  * (tokens: [{ id, x, y }]) and deleted tokens to create again (recreate: [token]).
@@ -546,6 +576,7 @@ function buildShell() {
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.modal) { S.modal = null; renderModal(); } });
   document.addEventListener('keydown', moveByKey);
+  document.addEventListener('keydown', copyPasteTokens);
   document.addEventListener('click', () => { if (S.audioBlocked) { S.audioBlocked = false; audio.unlock(); renderFoot(); } });
   map = createMap(canvas, {
     state: () => {
@@ -567,7 +598,8 @@ function buildShell() {
           ...ghostLights(ghosts)],
       };
     },
-    canMove: (tok) => isGM() || (!!tok.actorId && actorById(tok.actorId)?.perm === 'edit'),
+    canMove: (tok) => isGM() || (!S.table?.frozen && !!tok.actorId && actorById(tok.actorId)?.perm === 'edit'), // frozen by the GM: nothing moves
+    onPing: (w) => api('POST', '/ping', { x: Math.round(w.x), y: Math.round(w.y), sceneId: viewScene()?.id }).catch(() => {}),
     onFog: (total) => fogNote.classList.toggle('hidden', !total),
     isDead: tokenDead,
     hpRatio: (tok) => { const a = tok.actorId && actorById(tok.actorId); const max = a?.computed.derived.maxhp; return max ? a.data.hp.cur / max : null; },
@@ -616,7 +648,7 @@ const toolButton = (tl, { on = false, disabled = false, onclick, hint } = {}) =>
 function renderHud() {
   hudEl.replaceChildren(toolButton(TOOL_BUTTONS.find((b) => b.id === 'fit'), { onclick: () => map.fit() }));
   topEl.replaceChildren();
-  if (!isGM()) return;
+  if (!isGM()) { if (S.table?.frozen) add(topEl, h('div', { class: 'frozen-banner', role: 'status' }, '❄ ' + t('frozenBanner'))); return; }
   const sc = viewScene();
   const sel = h('select', { title: t('scenes'), onchange: (e) => { S.viewId = Number(e.target.value); S.selected = new Set(); S.items = []; S.picked = null; renderAll(); } },
     S.scenes.map((s) => h('option', { value: s.id }, s.name + (s.active ? ' ●' : ''))));
@@ -632,7 +664,13 @@ function renderHud() {
     sc && flag(t('dark'), sc.dark, (v) => sceneEdit({ dark: v }, { undoable: false })),
     sc && h('span', { title: t('sharedVisionHint') }, flag(t('sharedVision'), sc.sharedVision, (v) => sceneEdit({ sharedVision: v }, { undoable: false }))),
     sc?.fog && !S.mapMode && flag(t('playerView'), S.playerView, (v) => { S.playerView = v; renderHud(); map.redraw(); syncExplored(); }),
-    sc?.fog && S.playerView && viewAs);
+    sc?.fog && S.playerView && viewAs,
+    // several background images (ROADMAP 4 §6.7): the GM switches, for everybody
+    sc?.images?.length > 1 && (() => { const s = h('select', { title: t('sceneImage'), onchange: (e) => sceneEdit({ image: e.target.value }, { undoable: false }) },
+      sc.images.map((x, i) => h('option', { value: x.url }, x.name || `${t('image')} ${i + 1}`))); s.value = sc.image ?? ''; return s; })(),
+    // the freeze (ROADMAP 4 §6.2): players cannot move their tokens while it is on
+    !S.mapMode && h('button', { class: 'freeze-btn' + (S.table?.frozen ? ' primary' : ''), title: t('freezeHint'), 'aria-pressed': String(!!S.table?.frozen),
+      onclick: guard(async () => { S.table = await api('POST', '/freeze', { on: !S.table?.frozen }); renderHud(); }) }, '❄ ' + t(S.table?.frozen ? 'unfreeze' : 'freeze')));
   if (!sc) return;
   const snapSel = h('select', { title: t('snap'), onchange: (e) => { S.tool.snap = e.target.value; } },
     h('option', { value: 'grid' }, t('snapGrid')), h('option', { value: 'half' }, t('snapHalf')), h('option', { value: 'off' }, t('snapOff')));
@@ -1349,6 +1387,7 @@ function pictureDialog(a) {
         })),
         d.portrait && h('button', { onclick: crop }, t('cropToken')),
         h('label', { class: 'filebtn' }, t('readyToken'), pick(async (f) => { d.token = await upload(f); done(); })),
+        linkBtn(async (url) => { d.portrait = url; const tok = await openTokenCropper(url); if (tok) d.token = await upload(tok); done(); }, '🔗 ' + t('fromLink')), // a portrait from a link, framed like an upload
         (d.portrait || d.token) && h('button', { class: 'danger', onclick: () => { d.portrait = ''; d.token = ''; done(); } }, t('del'))))));
 }
 /** Names of the players who can edit a sheet ("—" for none). */
@@ -1373,6 +1412,14 @@ function rulesPanel() {
 }
 
 // ------------------------------------------------------------------ table (GM)
+/** "🔗": an image from a link (ROADMAP 4 §6.8). The server downloads it and keeps it like an uploaded file; done(url) then. */
+const linkBtn = (done, label = '🔗') => h('button', { type: 'button', class: 'quiet', title: t('fromLink'), onclick: guard(async () => {
+  const url = await ask(t('pasteLink'), { input: '' }); if (!url?.trim()) return;
+  toast(t('downloading'), false);
+  const r = await api('POST', '/upload-url', { url: url.trim() }); await done(r.url);
+}) }, label);
+/** The size of an image already on the server. */
+const urlImageSize = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = rej; i.src = url; });
 function imageSize(file) {
   return new Promise((res, rej) => { const u = URL.createObjectURL(file), i = new Image(); i.onload = () => { res({ w: i.naturalWidth, h: i.naturalHeight }); URL.revokeObjectURL(u); }; i.onerror = rej; i.src = u; });
 }
@@ -1392,14 +1439,35 @@ function exploreSettings(sc) {
 /** Grid, offset, image and clean-up of the scene being viewed (a table scene or a library map). */
 function sceneSettings(sc) {
   return [
-    h('div', { class: 'line' }, sceneField(sc, 'grid', t('grid')), sceneField(sc, 'ox', 'X'), sceneField(sc, 'oy', 'Y')),
+    h('div', { class: 'line' }, sceneField(sc, 'grid', t('grid')), sceneField(sc, 'ox', 'X'), sceneField(sc, 'oy', 'Y'),
+      h('label', { class: 'check', title: t('noGridHint') }, h('input', { type: 'checkbox', checked: !!sc.nogrid, onchange: (e) => sceneEdit({ nogrid: e.target.checked }, { undoable: false }) }), t('noGrid'))),
     !S.mapMode && exploreSettings(sc),
     h('div', { class: 'line' },
       h('button', { onclick: guard(async () => (await ask(t('confirmDel'))) && sceneEdit({ walls: [] })) }, t('clearWalls')),
       h('button', { onclick: guard(async () => (await ask(t('confirmDel'))) && sceneEdit({ lights: [] })) }, t('clearLights')),
       h('button', { onclick: () => sceneEdit({ reveal: [] }) }, t('clearReveal'))),
     h('label', {}, t('mapImage'), h('input', { type: 'file', accept: 'image/*', onchange: guard(async (e) => { const f = e.target.files[0]; if (!f) return; const [url, dim] = await Promise.all([upload(f), imageSize(f)]); sceneEdit({ image: url, width: dim.w, height: dim.h }); }) })),
+    h('div', { class: 'line' }, linkBtn(async (url) => { const dim = await urlImageSize(url); sceneEdit({ image: url, width: dim.w, height: dim.h }); }, '🔗 ' + t('fromLink'))),
+    !S.mapMode && sceneImagesEditor(sc),
   ];
+}
+/**
+ * Several background images for one scene (ROADMAP 4 §6.7): day / night, before / after... Walls, lights and tokens stay. The GM adds
+ * images here and switches with the selector at the top of the map (for everybody). The one shown is in the list too.
+ */
+function sceneImagesEditor(sc) {
+  const list = sc.images?.length ? sc.images : sc.image ? [{ url: sc.image, name: '' }] : [];
+  const save = (images) => sceneEdit({ images }, { undoable: false });
+  const addImage = (url) => save([...list, { url, name: '' }]);
+  return h('section', { class: 'scene-images' }, h('div', { class: 'k' }, t('sceneImages')), h('p', { class: 'hint' }, t('sceneImagesHint')),
+    list.map((x, i) => h('div', { class: 'line' + (x.url === sc.image ? ' on' : '') },
+      h('img', { class: 'scene-thumb', src: x.url, alt: '' }),
+      h('input', { type: 'text', class: 'grow', value: x.name, placeholder: `${t('image')} ${i + 1}`, onchange: (e) => save(list.map((y, k) => (k === i ? { ...y, name: e.target.value } : y))) }),
+      x.url === sc.image ? h('span', { class: 'dim' }, t('shown')) : h('button', { onclick: () => sceneEdit({ image: x.url }, { undoable: false }) }, t('show')),
+      x.url !== sc.image && h('button', { class: 'x', title: t('del'), onclick: () => save(list.filter((_, k) => k !== i)) }, '×'))),
+    h('div', { class: 'line' },
+      h('label', { class: 'filebtn' }, '+ ' + t('addImage'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) addImage(await upload(f)); }) })),
+      linkBtn(addImage)));
 }
 async function newSceneBody(name, file) {
   if (!file) return { name };
@@ -1555,7 +1623,9 @@ function renderInspector() {
       row(t('life'), select(tok.life ?? 'auto', [['auto', t('lifeAuto')], ['dead', t('lifeDead')], ['alive', t('lifeAlive')]], (e) => patch({ life: e.target.value })), t('lifeHint')),
       row(t('hidden'), flag('hidden')), row(t('sight'), flag('sight'), t('sightHint')),
       row(t('color'), h('input', { type: 'color', value: tok.color, onchange: (e) => patch({ color: e.target.value }) })),
-      row(t('tokenImage'), h('label', { class: 'filebtn' }, t('choose'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) patch({ image: await upload(f) }); }) })))),
+      row(t('tokenImage'), h('span', { class: 'line' }, h('label', { class: 'filebtn' }, t('choose'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) patch({ image: await upload(f) }); }) })),
+        linkBtn((url) => patch({ image: url })))),
+      row(t('order'), h('span', { class: 'line' }, h('button', { title: t('toFrontHint'), onclick: () => patch({ order: 'front' }) }, '⤒ ' + t('toFront')), h('button', { title: t('toBackHint'), onclick: () => patch({ order: 'back' }) }, '⤓ ' + t('toBack'))))),
     h('button', { class: 'danger', onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await api('DELETE', '/tokens/' + tok.id); remove(S.tokens, tok.id); S.selected = new Set(); renderInspector(); map.redraw(); }) }, t('del')));
 }
 
@@ -1651,6 +1721,7 @@ function journalForm(j) {
   picks.classList.toggle('hidden', d.mode !== 'custom');
   const renderPanel2 = () => picks.classList.toggle('hidden', d.mode !== 'custom');
   const img = h('div', { class: 'line' }, h('label', { class: 'filebtn' }, t('image'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) { d.image = await upload(f); toast(t('saved'), false); } }) })),
+    linkBtn((url) => { d.image = url; toast(t('saved'), false); }),
     h('button', { class: 'quiet', onclick: () => { d.image = null; toast(t('saved'), false); } }, t('del') + ' ' + t('image').toLowerCase()));
   return h('div', { class: 'pad' },
     h('input', { type: 'text', class: 'title', value: d.title, oninput: (e) => { d.title = e.target.value; } }),
