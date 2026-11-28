@@ -172,6 +172,11 @@ Mouse wheel zooms, right/middle-drag pans, two-finger pinch works on touch scree
 The GM's sheet list has two automatic sections: **PCs** (a player can edit the sheet) and **NPCs** (the others), each line with `⧉` (open in a window) and `⊕ Token`.
 Any sheet you can at least see opens in its **own window** with `⧉` (several at once, read-only when you can only view it); double-click a window's title to fold it.
 Double-click a token to open its sheet. Players move the tokens of the sheets they can edit. Tokens snap to the grid.
+**Moving a token:** while you drag it, nothing is sent; on release the move goes to the server **once**, with the way the token went (going round a wall corner is fine:
+the server checks every segment of the way against tangible walls and closed doors, and one blocked segment refuses the whole move). Once accepted, every page shows
+the token running quickly **along that way** (never more than about a second). Arrow keys send one move per key press.
+**Step by step:** start the move with **Ctrl** held (**⌘** on a Mac) and click each waypoint (Alt: off the grid): the way shows as a dashed line with its length in cells
+(a diagonal step counts as one cell), red where a wall blocks it. **Double-click** or **Enter** sends it, **Backspace** removes the last point, **Esc** cancels.
 Select a token (GM) to edit its name, size, linked character, **vision** (cells, 100 by default, 0 = no vision), **light**, its **state**, whether it **shares its sight with all players**, colour, image, or hide it.
 A token whose sheet is at 0 HP or less turns **black and white** (50 % opacity) for everyone and **sees nothing**; the state can force *dead* or *alive*.
 The sheet's **Darkvision** box lets its tokens see without light (see [Fog, vision and darkness](#fog-vision-and-darkness)). The GM also sets each sheet's **`@` alias** there (see below).
@@ -291,7 +296,7 @@ On the silhouette: hover a slot for its name and item, click an equipped slot to
 | Erase | click a wall, light, TP cell or revealed area to delete it |
 
 Every wall has two independent properties, **blocks movement** and **blocks sight and light**; the tool's boxes set them for new walls, the inspector changes them afterwards. The tools are icons (square SVGs in `public/icons/tool_*.svg`, replaceable under the same name); hover one for its name.
-**Teleport cells:** a token standing on a TP cell shows as a see-through **ghost** on every linked cell. The ghost gives the vision seen from there, and the player can **click the ghost** (the token jumps there; a ghost stays on the cell it left) or **drag it**: the token teleports to that cell and keeps moving (the server checks that it starts from a linked cell, and checks walls from there). Ghosts are never saved, they follow the token.
+**Teleport cells:** a token standing on a TP cell shows as a see-through **ghost** on every linked cell. The ghost gives the vision seen from there, and the player can **click the ghost** (the token jumps there; a ghost stays on the cell it left) or **drag it** (or Ctrl/⌘ for a step-by-step move): the token teleports to that cell and keeps moving (the server checks that it starts from a linked cell, and checks the way's walls from there). Ghosts are never saved, they follow the token.
 
 **Snapping** (selector appears with the drawing tools): *Grid* (cell corners), *Half cell*, *Free*. Hold **Shift or Alt** to place freely for one click, ignoring both the grid and magnetism to existing corners.
 Wall ends are magnetic by default so corners close cleanly. **Undo** with the button or Ctrl+Z (60 steps, per scene).
@@ -302,6 +307,9 @@ Wall ends are magnetic by default so corners close cleanly. **Undo** with the bu
 * **What a player sees:** in a dark scene, **V ∩ L**; in a lit scene, V. A token with **darkvision** (sheet toggle) sees its whole V without light, but what lies outside L is shown in **black and white**.
 * **Whose eyes:** the player's tokens in *Edit* (alive). Tokens they can only *View* count too when the scene has **Shared vision** (box next to *Darkness*), or automatically while the player has no living token in *Edit* on the scene.
   A token with **Shares its sight** gives its vision to everyone (the GM's override). Dead tokens see nothing. A player always sees their own tokens, even in the dark (not the map around them).
+* **Moving reveals nothing until the server accepts it:** during a drag (free or step by step) a player's vision stays where the token started, and the token being moved
+  gives no vision. Once the move is accepted, the vision follows the token **along its way**, cell by cell, and everything seen on the way goes into the exploration memory.
+  A refused move reveals nothing. The GM is not concerned. Ghosts standing on TP cells still give their vision; a ghost being dragged gives none.
 * **Exploration memory** (*Table* tab, scene section, on by default): places a player has seen stay **dimmed** instead of going black again, without the tokens; places seen only through darkvision stay black and white.
   It is kept on the server per player and per scene (it survives a reload and follows the player to another device). *Reset exploration…* clears it for one player or everyone.
 * **Player view** (GM, next to the Fog switch): shows exactly what players see, with a selector: *All players*, one player (with that player's exploration memory), or the *Selected token* (handy to test with a GM-owned character).

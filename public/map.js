@@ -1,7 +1,7 @@
 // Canvas battle map. World units are map pixels; the camera is {x, y} (world point at the top-left) plus zoom.
 import { computeVision, inReveal, distToSeg } from './vision.js';
 import { cellCenter } from './tp.js';
-import { W as WALL, makeWall, blocksSight, blocksMove, moveBlocked, doorCenter, splitWall, nodesAt, moveNodes, mergeOnRelease, radiusStep } from './walls.js';
+import { W as WALL, makeWall, blocksSight, blocksMove, moveBlocked, extendPath, pathCells, doorCenter, splitWall, nodesAt, moveNodes, mergeOnRelease, radiusStep } from './walls.js';
 import { pickInArea, rectPoly, revealPts, pointInPoly, allowed, toggleItem, hasItem, mergeSelection, snapDelta, moveItems, placeAt } from './select.js';
 import { wallToolFlags } from './tools.js';
 const ICON = 0.5; // door, light and TP icons: half a cell
@@ -28,7 +28,8 @@ function image(url, redraw) {
  *  onVision(scene, vis): the vision was recomputed
  *  (state also carries viewerIds:Set of token ids whose eyes are used)
  *  canMove(token), hpRatio(token) -> 0..1|null, isDead(token) -> boolean, onFog(totalDarkness:boolean)
- *  onSelect(Set), onMove(token, x, y, final), onOpen(token), onSceneEdit(patch)
+ *  onSelect(Set), onMove(token, x, y, { via, path, steps }): a move, sent once on release (path: the waypoints between the start and
+ *  the end; steps: laid out point by point, the token still stands at its start), onOpen(token), onSceneEdit(patch), onBlocked()
  *  onDoor(wall): a door icon was clicked; onPick({kind:'wall', index} | {kind:'light', id} | null): the GM picked a map item
  *  (state.picked is the picked item, drawn highlighted; a picked light shows a handle to resize its radius)
  */
@@ -37,9 +38,12 @@ export function createMap(canvas, hooks) {
   const layer = () => { const c = document.createElement('canvas'); return [c, c.getContext('2d')]; };
   const [fogC, fogX] = layer(), [visC, visX] = layer(), [litC, litX] = layer(), [pcC, pcX] = layer(), [greyC, greyX] = layer();
   const cam = { x: 0, y: 0, z: 1 };
-  let W = 0, H = 0, dpr = 1, drag = null, lastSend = 0, sceneId = null, fitted = false, draft = null, cursor = null;
+  let W = 0, H = 0, dpr = 1, drag = null, steps = null, sceneId = null, fitted = false, draft = null, cursor = null;
   let placing = null, hover = null; // a token following the pointer until a click puts it down (ROADMAP 3 §2.5)
   const pointers = new Map();
+  // step-by-step move (Ctrl, or ⌘ on a Mac where Ctrl+click is a right click): each click lays a waypoint (ROADMAP 4 §1.1)
+  const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '');
+  const stepKey = (e) => (MAC ? e.metaKey : e.ctrlKey);
   let visCache = { scene: null, key: '', vis: null }, shownDoors = new Set();
 
   const size = (s) => ({ w: s.width || 2000, h: s.height || 1400 });
@@ -190,6 +194,7 @@ export function createMap(canvas, hooks) {
     // ghosts of tokens standing on TP cells, on every linked cell (seen like tokens: own ones always)
     for (const g of st.ghosts || []) if (!fogged || own(g.token) || vis.canSee(g.x, g.y)) drawToken(scene, { ...g.token, x: g.x, y: g.y }, false, true);
     drawDoors(scene, st, fogOn && !godView ? vis : null);
+    if (steps) drawSteps(scene);
     if (placing && hover) { const at = placeAt(scene, placing.token.size || 1, hover.x, hover.y, st.tool.snap); drawToken(scene, { ...placing.token, ...at }, true, true); }
     if (st.gm) drawGuides(scene, st);
     ctx.restore();
@@ -243,6 +248,34 @@ export function createMap(canvas, hooks) {
       ctx.fillStyle = '#ffdbff'; ctx.fillText(t.name, t.x, ly + 1 / cam.z);
     }
     ctx.restore();
+  }
+
+  /** The move being laid out step by step: dashed line, red where a wall blocks it (players), the distance in cells, the token at the end. */
+  function drawSteps(scene) {
+    const z = 1 / cam.z, pts = [...steps.pts, ...(steps.cursor ? [steps.cursor] : [])], last = pts[pts.length - 1];
+    if (pts.length > 1) drawToken(scene, { ...steps.t, ...last }, true, true);
+    ctx.lineWidth = 3 * z; ctx.setLineDash([8 * z, 6 * z]); ctx.lineCap = 'round';
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], bad = !steps.free && moveBlocked(scene.walls, a.x, a.y, b.x, b.y);
+      ctx.strokeStyle = bad ? '#ff5a5a' : '#ffdbff'; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    ctx.setLineDash([]); ctx.fillStyle = '#ffdbff';
+    for (const q of steps.pts) { ctx.beginPath(); ctx.arc(q.x, q.y, 4 * z, 0, Math.PI * 2); ctx.fill(); }
+    const label = `${Math.round(pathCells(pts, scene.grid) * 10) / 10}`;
+    ctx.font = `600 ${13 * z}px system-ui, sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(42,0,25,0.85)'; ctx.fillRect(last.x + 14 * z, last.y - 10 * z, tw + 10 * z, 20 * z);
+    ctx.fillStyle = '#ffdbff'; ctx.fillText(label, last.x + 19 * z, last.y);
+  }
+  /** Send the step-by-step move (Enter or a double click). A player's path cut by a wall is not sent. */
+  function finishSteps() {
+    const s = steps; if (!s) return;
+    const { scene } = hooks.state();
+    if (s.pts.length < 2 || !scene) { steps = null; return redraw(); }
+    if (!s.free && s.pts.some((q, i) => i && moveBlocked(scene.walls, s.pts[i - 1].x, s.pts[i - 1].y, q.x, q.y))) { hooks.onBlocked?.(); return; }
+    steps = null; const end = s.pts[s.pts.length - 1];
+    hooks.onMove(s.t, end.x, end.y, { via: s.via, path: s.pts.slice(1, -1), steps: true });
+    redraw();
   }
 
   function drawGuides(scene, st) {
@@ -445,6 +478,12 @@ export function createMap(canvas, hooks) {
       return redraw();
     }
     if (e.button === 1 || e.button === 2) { drag = { kind: 'pan', sx: p.x, sy: p.y, cx: cam.x, cy: cam.y, moved: false, right: e.button === 2 }; return; }
+    if (steps) { // each click lays a waypoint on the grid (Alt: free)
+      const w = toWorld(p.x, p.y), sc = st.scene, last = steps.pts[steps.pts.length - 1];
+      const at = !sc ? null : e.altKey ? { x: Math.round(w.x), y: Math.round(w.y) } : snapToken(sc, steps.t, w.x, w.y);
+      if (at && (at.x !== last.x || at.y !== last.y) && steps.pts.length < 100) steps.pts.push(at);
+      return redraw();
+    }
     if (tool !== 'select' && st.gm && st.scene) {
       if (tool === 'reveal') { // three ways (ROADMAP 3 §1.3): rectangle, lasso (free hand), polygon (click the corners)
         const w = toWorld(p.x, p.y), mode = st.tool.reveal || 'rect';
@@ -488,8 +527,9 @@ export function createMap(canvas, hooks) {
     const ghost = !hitToken(p.x, p.y) && [...(st.ghosts || [])].reverse().find((g) => Math.hypot(w.x - g.x, w.y - g.y) <= (g.token.size * st.scene.grid * 0.92) / 2);
     if (ghost && hooks.canMove(ghost.token)) {
       const t = ghost.token, home = { x: t.x, y: t.y }; hooks.onSelect(new Set([t.id]), []);
+      if (stepKey(e)) { steps = { t, pts: [{ x: ghost.x, y: ghost.y }], via: ghost.to.id, home, free: st.gm, cursor: null }; return redraw(); }
       t.x = ghost.x; t.y = ghost.y;
-      drag = { kind: 'token', t, dx: 0, dy: 0, ok: { x: t.x, y: t.y }, sent: { x: t.x, y: t.y }, free: st.gm, via: ghost.to.id, home, moved: false };
+      drag = { kind: 'token', t, dx: 0, dy: 0, ok: { x: t.x, y: t.y }, path: [{ x: t.x, y: t.y }], free: st.gm, via: ghost.to.id, home, moved: false };
       drag.dx = t.x - w.x; drag.dy = t.y - w.y;
       return redraw();
     }
@@ -503,7 +543,8 @@ export function createMap(canvas, hooks) {
       const next = new Set(e.shiftKey ? selected : []);
       if (e.shiftKey && selected.has(t.id)) next.delete(t.id); else next.add(t.id);
       hooks.onSelect(next, []);
-      if (hooks.canMove(t) && !e.shiftKey) drag = { kind: 'token', t, dx: t.x - w.x, dy: t.y - w.y, ok: { x: t.x, y: t.y }, sent: { x: t.x, y: t.y }, free: st.gm };
+      if (hooks.canMove(t) && !e.shiftKey && stepKey(e)) steps = { t, pts: [{ x: t.x, y: t.y }], via: null, home: { x: t.x, y: t.y }, free: st.gm, cursor: null };
+      else if (hooks.canMove(t) && !e.shiftKey) drag = { kind: 'token', t, dx: t.x - w.x, dy: t.y - w.y, ok: { x: t.x, y: t.y }, path: [{ x: t.x, y: t.y }], home: null, start: { x: t.x, y: t.y }, free: st.gm };
     } else if (st.gm && okItem && mapItem.kind === 'wall') {
       hooks.onPick?.(mapItem);
     } else if (st.gm && st.scene) { // the empty map: a selection rectangle (a click without dragging clears the selection)
@@ -520,6 +561,10 @@ export function createMap(canvas, hooks) {
     const st = hooks.state();
     hover = toWorld(p.x, p.y);
     if (placing) { canvas.style.cursor = 'copy'; return redraw(); }
+    if (steps && !drag && st.scene) {
+      const w = toWorld(p.x, p.y); steps.cursor = e.altKey ? { x: Math.round(w.x), y: Math.round(w.y) } : snapToken(st.scene, steps.t, w.x, w.y);
+      canvas.style.cursor = 'crosshair'; return redraw();
+    }
     if (st.scene && st.tool.name !== 'select') { const w = toWorld(p.x, p.y); cursor = snapPoint(st.scene, w.x, w.y, e.shiftKey || e.altKey, st.tool.snap, drag?.kind !== 'vertex'); if (draft) redraw(); }
     if (!drag) { canvas.style.cursor = st.tool.name !== 'select' && st.gm ? 'crosshair' : hitToken(p.x, p.y) || (st.scene && hitItem(st.scene, toWorld(p.x, p.y), st.gm, st.picked)?.kind?.match(/door|light|radius/)) ? 'pointer' : 'grab'; return; }
     if (drag.kind === 'pinch' && pointers.size >= 2) {
@@ -565,11 +610,9 @@ export function createMap(canvas, hooks) {
       // players' tokens stop at tangible walls and closed doors (the server checks it too); the GM goes anywhere
       const w = toWorld(p.x, p.y), to = { x: w.x + drag.dx, y: w.y + drag.dy };
       if (Math.hypot(to.x - drag.ok.x, to.y - drag.ok.y) > 2) drag.moved = true;
-      if (drag.free || !moveBlocked(st.scene?.walls, drag.ok.x, drag.ok.y, to.x, to.y)) drag.ok = to;
+      // nothing goes to the server while dragging (ROADMAP 4 §1.1): the way is recorded as waypoints, sent with the end on release
+      if (drag.free || !moveBlocked(st.scene?.walls, drag.ok.x, drag.ok.y, to.x, to.y)) { extendPath(st.scene?.walls, drag.path, drag.ok, to); drag.ok = to; }
       drag.t.x = drag.ok.x; drag.t.y = drag.ok.y;
-      if (performance.now() - lastSend > 90 && (drag.free || !moveBlocked(st.scene?.walls, drag.sent.x, drag.sent.y, drag.ok.x, drag.ok.y))) {
-        lastSend = performance.now(); drag.sent = { ...drag.ok }; hooks.onMove(drag.t, drag.t.x, drag.t.y, false, drag.via); drag.via = null; // the jump is sent with the first move
-      }
     }
     redraw();
   });
@@ -578,12 +621,15 @@ export function createMap(canvas, hooks) {
     if (drag?.kind === 'pinch') { if (pointers.size < 2) drag = null; return; }
     // a click on a ghost (ROADMAP 3 §1.6) makes it the real one: the token jumps there; it still stands on a linked cell, so a ghost stays
     // on the cell it left (nothing is lost, nothing to undo)
-    if (drag?.kind === 'token' && drag.home && !drag.moved) { hooks.onMove(drag.t, drag.t.x, drag.t.y, true, drag.via); drag = null; return redraw(); }
+    if (drag?.kind === 'token' && drag.home && !drag.moved) { hooks.onMove(drag.t, drag.t.x, drag.t.y, { via: drag.via, path: [] }); drag = null; return redraw(); }
     if (drag?.kind === 'token') {
       const { scene } = hooks.state(), t = drag.t;
-      let s = scene ? snapToken(scene, t, t.x, t.y) : t;
-      if (!drag.free && scene && moveBlocked(scene.walls, drag.sent.x, drag.sent.y, s.x, s.y)) s = moveBlocked(scene.walls, drag.sent.x, drag.sent.y, drag.ok.x, drag.ok.y) ? drag.sent : drag.ok;
-      t.x = s.x; t.y = s.y; hooks.onMove(t, s.x, s.y, true, drag.via);
+      let s = scene ? snapToken(scene, t, t.x, t.y) : { x: t.x, y: t.y };
+      if (!drag.free && scene && moveBlocked(scene.walls, drag.ok.x, drag.ok.y, s.x, s.y)) s = { ...drag.ok }; // that cell is behind a wall: stay where the drag went
+      if (scene) extendPath(scene.walls, drag.path, drag.ok, s);
+      t.x = s.x; t.y = s.y;
+      const start = drag.home ? drag.path[0] : drag.start;
+      if (drag.via || s.x !== start.x || s.y !== start.y) hooks.onMove(t, s.x, s.y, { via: drag.via, path: drag.path.slice(1) });
     }
     if (drag?.kind === 'marquee' || drag?.kind === 'lasso') {
       const st = hooks.state(), p = pos(e), area = drag.kind === 'lasso' ? drag.pts : draft?.marquee;
@@ -635,8 +681,14 @@ export function createMap(canvas, hooks) {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && placing) { const pl = placing; placing = null; canvas.style.cursor = ''; pl.cancel?.(); redraw(); }
     if (e.key === 'Escape' && draft) { draft = null; redraw(); }
+    const el = document.activeElement;
+    if (steps && !/INPUT|TEXTAREA|SELECT/.test(el?.tagName || '') && !el?.isContentEditable) {
+      if (e.key === 'Escape') { e.preventDefault(); steps = null; redraw(); }
+      else if (e.key === 'Enter') { e.preventDefault(); finishSteps(); }
+      else if (e.key === 'Backspace') { e.preventDefault(); if (steps.pts.length > 1) steps.pts.pop(); redraw(); }
+    }
   });
-  canvas.addEventListener('dblclick', (e) => { if (draft?.revpoly) return closePoly(); if (hooks.state().tool.name !== 'select') return; const p = pos(e), t = hitToken(p.x, p.y); if (t) hooks.onOpen(t); });
+  canvas.addEventListener('dblclick', (e) => { if (draft?.revpoly) return closePoly(); if (steps) return finishSteps(); if (hooks.state().tool.name !== 'select') return; const p = pos(e), t = hitToken(p.x, p.y); if (t) hooks.onOpen(t); });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const p = pos(e), before = toWorld(p.x, p.y);
@@ -646,5 +698,12 @@ export function createMap(canvas, hooks) {
 
   /** Let a token follow the pointer; done({ x, y }) on the click that puts it down, cancel() on Escape or a right click. */
   const place = (token, done, cancel) => { placing = { token, done, cancel }; redraw(); };
-  return { redraw, fit, viewCenter, place, placing: () => !!placing, cancel: () => { draft = null; redraw(); } };
+  /** Tokens being moved right now, with where they stood before: a player's vision stays there until the server accepts the move. */
+  const dragging = () => {
+    const m = new Map();
+    if (drag?.kind === 'token') m.set(drag.t.id, drag.home ?? drag.start);
+    if (steps) m.set(steps.t.id, steps.home);
+    return m;
+  };
+  return { redraw, fit, viewCenter, place, placing: () => !!placing, dragging, stepping: () => !!steps, cancel: () => { draft = null; steps = null; redraw(); } };
 }

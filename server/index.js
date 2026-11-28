@@ -15,7 +15,7 @@ import { validateSystem, defaultActorData, sanitizeActorData, actorContext, poin
 import { logServerError } from './log.js';
 import { diffSystems } from './sysdiff.js';
 import { parseNarration, uniqueAlias, aliasFrom, NARRATOR } from './narration.js';
-import { normWall, moveBlocked, radiusStep, W } from '../public/walls.js';
+import { normWall, moveBlocked, pathBlocked, cleanPath, radiusStep, W } from '../public/walls.js';
 import { exploreDims } from '../public/vision.js';
 import { ghostStart } from '../public/tp.js';
 import { youtubeId, youtubeUrl } from '../public/media.js';
@@ -158,10 +158,11 @@ const pushActor = (row, by) => {
   }
 };
 const sceneOf = (id) => getRow('scenes', id);
-const pushToken = (row, by) => {
+/** path: [[x, y]...] the way the token went (start first), so that every page animates it along that way (not through walls). */
+const pushToken = (row, by, path = null) => {
   const sc = sceneOf(row.scene_id); if (!sc?.table_id) return;
   const pub = !!sc.active && !row.hidden;
-  broadcast(sc.table_id, { type: 'token', op: 'upsert', data: tokenView(row), by }, (u) => u.role === 'gm' || pub);
+  broadcast(sc.table_id, { type: 'token', op: 'upsert', data: tokenView(row), by, ...(path ? { path } : {}) }, (u) => u.role === 'gm' || pub);
   if (!pub) broadcast(sc.table_id, { type: 'token', op: 'delete', data: { id: row.id }, by }, (u) => u.role !== 'gm');
 };
 const pushJournal = (row) => { if (row.table_id != null) broadcast(row.table_id, (u) => (canSeeJournal(u, row) ? { type: 'journal', op: 'upsert', data: journalView(row, u) } : { type: 'journal', op: 'delete', data: { id: row.id } })); };
@@ -549,8 +550,12 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
     if (!start) throw Object.assign(new HttpError(409, 'This token is not on a linked teleport cell'), { data: { token: tokenView(cur) } });
     Object.assign(from, start);
   }
-  // players cannot walk through tangible walls or closed doors (the GM always can); checked on the straight line from where the token is
-  if (!gm && moveBlocked(jparse(sc?.walls, []).map(normWall), from.x, from.y, n.x, n.y)) {
+  // players cannot walk through tangible walls or closed doors (the GM always can). The page sends a move once, on release, with the
+  // way the token went ("path": its waypoints, without the start and the end): every segment is checked; one blocked segment refuses it all.
+  const waypoints = body.path !== undefined && body.path !== null ? cleanPath(body.path) : [];
+  if (!waypoints) throw bad('Bad path');
+  const way = n.x !== from.x || n.y !== from.y ? [from, ...waypoints, { x: n.x, y: n.y }] : null;
+  if (!gm && way && pathBlocked(jparse(sc?.walls, []).map(normWall), way)) {
     throw Object.assign(new HttpError(409, 'A wall is in the way'), { data: { token: tokenView(cur) } }); // the page snaps back to it
   }
   if (gm) {
@@ -566,9 +571,9 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   }
   const m = { ...cur, ...n };
   db.prepare('UPDATE tokens SET name=?, x=?, y=?, size=?, image=?, color=?, actor_id=?, hidden=?, vision=?, light=?, sight=?, life=? WHERE id=?').run(m.name, m.x, m.y, m.size, m.image, m.color, m.actor_id, m.hidden, m.vision, m.light, m.sight, m.life ?? 'auto', cur.id);
-  const row = getRow('tokens', cur.id);
-  pushToken(row, by);
-  return tokenView(row);
+  const row = getRow('tokens', cur.id), path = way?.map((p) => [p.x, p.y]) ?? null;
+  pushToken(row, by, path);
+  return { ...tokenView(row), ...(path ? { path } : {}) };
 });
 tbl('DELETE', '/tokens/:id', 'gm', ({ table, by, params }) => {
   const row = tokenInTable(params.id, table.id); if (!row) throw notFound();

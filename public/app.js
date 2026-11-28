@@ -5,7 +5,7 @@ import { inventoryView, icon } from './inventory.js';
 import { openTokenCropper } from './tokencrop.js';
 import { signed, tierLabel, damageText, matchesSearch } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
-import { radiusStep, moveBlocked } from './walls.js';
+import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
 import { tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
@@ -256,7 +256,11 @@ function onEvent(ev) {
   }
   if (type === 'token') {
     if (by === CLIENT_ID) return; // this page is the source; its local copy is authoritative
-    if (op === 'delete') remove(S.tokens, data.id); else upsert(S.tokens, data);
+    if (op === 'delete') { remove(S.tokens, data.id); anims.delete(data.id); } else {
+      const before = S.tokens.find((x) => x.id === data.id);
+      upsert(S.tokens, data);
+      if (ev.path && before) animateMove(data, ev.path, true); // an accepted move: every page shows it along the way it went
+    }
     map.redraw(); renderInspector(); return;
   }
   if (type === 'sound') {
@@ -294,7 +298,7 @@ function onEvent(ev) {
     upsert(S.actors, data);
     if (!had) { if (!S.actorId) S.actorId = data.id; renderAll(); return; }
     map.redraw(); renderChatWho();
-    if (shown('sheets') && S.sheetId === data.id) renderPanel('sheets');
+    if (shown('sheets') && (S.sheetId === data.id || !S.sheetId)) renderPanel('sheets'); // the open sheet, or the list (its HP column)
     renderSheetFloats(actorById(data.id));
     return;
   }
@@ -332,8 +336,48 @@ function viewersOf(tokens) {
   return pickViewers(tokens, permFor, tokenDead, viewScene()?.sharedVision);
 }
 
+// ---- moves (ROADMAP 4 §1.1): sent once, on release; once the server accepts one, the token runs along its path on every page, and the
+// vision follows it cell by cell (what it sees on the way is remembered). Until then a player's vision stays where the token was.
+const anims = new Map(); // token id -> { pts, samples, total, t0, dur, draw, d }
+let animFrame = 0;
+/** draw: move the token itself along the way (false for the page that dragged it: it is already at the end; only its vision follows). */
+function animateMove(tok, path, draw) {
+  const sc = S.scenes.find((s) => s.id === tok.sceneId) ?? viewScene(), pts = (path || []).map(([x, y]) => ({ x, y }));
+  const total = pathLength(pts);
+  if (!sc || pts.length < 2 || !total) { anims.delete(tok.id); return; }
+  const a = { pts, samples: pathSamples(pts, sc.grid), total, t0: performance.now(), dur: Math.max(150, animDuration(pts, sc.grid)), draw, d: 0 };
+  anims.set(tok.id, a);
+  if (draw) Object.assign(tok, pts[0]);
+  if (!animFrame) animFrame = requestAnimationFrame(stepAnims);
+}
+function stepAnims() {
+  animFrame = 0;
+  const now = performance.now(), held = map?.dragging?.() ?? new Map();
+  for (const [id, a] of anims) {
+    if (held.has(id)) { anims.delete(id); continue; } // picked up again on this page: the drag wins
+    const tok = S.tokens.find((x) => x.id === id), k = Math.min(1, (now - a.t0) / a.dur);
+    a.d = k * a.total;
+    if (tok && a.draw) Object.assign(tok, k >= 1 ? a.pts[a.pts.length - 1] : pointAlong(a.pts, a.d));
+    if (k >= 1) anims.delete(id);
+  }
+  map?.redraw();
+  if (anims.size) animFrame = requestAnimationFrame(stepAnims);
+}
+/** Where a token's eyes are for this page: the last cell reached on its way, where it stood before a drag (players), else where it is. */
+function eyesAt(tok) {
+  const a = anims.get(tok.id);
+  if (a) { let s = a.samples[0]; for (const q of a.samples) { if (q.d > a.d) break; s = q; } return s; }
+  return isGM() ? null : map?.dragging?.().get(tok.id) ?? null;
+}
+const sendMove = (tok, x, y, { via = null, path = [], steps = false } = {}) => {
+  const home = { x: tok.x, y: tok.y };
+  api('PATCH', '/tokens/' + tok.id, { x, y, ...(via ? { via } : {}), ...(path.length ? { path: path.map((p) => [p.x, p.y]) } : {}) })
+    .then((r) => { const cur = S.tokens.find((t) => t.id === tok.id); if (cur && r.path) { if (steps) Object.assign(cur, home); animateMove(cur, r.path, steps); } })
+    .catch((e) => { if (e.data?.token) { Object.assign(tok, e.data.token); map.redraw(); } if (e.status !== 409) toast(e.message); else toast(t('wallInWay'), false); }); // a wall: back to where the server has it
+};
+
 // ---- exploration memory ("dynamic fog"): what this player has seen of the scene, kept by the server per player and scene
-let explored = null, exploredKey = null, markTimer = null, sendTimer = null;
+let explored = null, exploredKey = null, sendTimer = null;
 const exploreOn = (sc) => !!sc?.fog && !!sc?.explore;
 /** Load the memory to show: the player's own, or for the GM's "view as <player>", that player's. Only when something changed. */
 const syncExplored = guard(async () => {
@@ -349,17 +393,17 @@ const syncExplored = guard(async () => {
   explored = { sceneId: sc.id, dims, bits: bitsFromBase64(r.bits, dims), color: bitsFromBase64(r.color, dims), rev: 1 };
   map?.redraw();
 });
-/** The vision changed: mark what is seen now (a moment later, not on every frame of a drag), and send it a bit later. */
+/**
+ * The vision changed: mark what is seen now, and send it a bit later. The vision only moves in steps (a move accepted by the server,
+ * sampled at every cell of its way, never the drag itself), so every step goes into the memory.
+ */
 function rememberSeen(scene, vis) {
   if (isGM() || !explored || explored.sceneId !== scene.id || !exploreOn(scene)) return;
-  clearTimeout(markTimer);
-  markTimer = setTimeout(() => {
-    // seen at all, and seen in colour (what only darkvision showed stays black and white in the memory)
-    const seen = markSeen(explored.bits, explored.dims, vis.canSee), inColor = markSeen(explored.color, explored.dims, (x, y) => vis.canSee(x, y) && !vis.grey(x, y));
-    if (!seen && !inColor) return;
-    explored.rev++; map.redraw();
-    clearTimeout(sendTimer); sendTimer = setTimeout(sendExplored, 2000);
-  }, 250);
+  // seen at all, and seen in colour (what only darkvision showed stays black and white in the memory)
+  const seen = markSeen(explored.bits, explored.dims, vis.canSee), inColor = markSeen(explored.color, explored.dims, (x, y) => vis.canSee(x, y) && !vis.grey(x, y));
+  if (!seen && !inColor) return;
+  explored.rev++; map.redraw();
+  clearTimeout(sendTimer); sendTimer = setTimeout(sendExplored, 2000);
 }
 const exploredBody = () => ({ cols: explored.dims.cols, rows: explored.dims.rows, bits: bitsToBase64(explored.bits), color: bitsToBase64(explored.color) });
 const sendExplored = guard(async () => {
@@ -419,7 +463,7 @@ function moveByKey(e) {
     if (x < 0 || y < 0 || (sc.width && x > sc.width) || (sc.height && y > sc.height)) continue; // stays on the map
     if (!isGM() && moveBlocked(sc.walls, tok.x, tok.y, x, y)) continue;
     Object.assign(tok, { x, y });
-    api('PATCH', '/tokens/' + tok.id, { x, y }).catch((err) => { if (err.data?.token) { Object.assign(tok, err.data.token); map.redraw(); } });
+    sendMove(tok, x, y);
   }
   map.redraw();
 }
@@ -489,7 +533,7 @@ function buildShell() {
   // GM map shortcuts, at a table and in the map library editor: Delete removes the selection, Ctrl+Z undoes (not while typing or in a dialog)
   document.addEventListener('keydown', (e) => {
     const k = mapShortcut(e);
-    if (!k || !isGM() || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
+    if (!k || !isGM() || map?.stepping() || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
     e.preventDefault();
     if (k === 'undo') undoSceneEdit(); else deleteSelection();
   });
@@ -498,8 +542,11 @@ function buildShell() {
   document.addEventListener('click', () => { if (S.audioBlocked) { S.audioBlocked = false; audio.unlock(); renderFoot(); } });
   map = createMap(canvas, {
     state: () => {
-      const sc = viewScene(), tokens = viewTokens(), { eyes, own } = viewersOf(tokens);
-      const ghosts = sc ? ghostsOf(tokens.filter((x) => !x.hidden || isGM()), sc.tps, sc.grid) : []; // tokens on TP cells, copied on the linked cells
+      const sc = viewScene(), tokens = viewTokens();
+      // vision, lights and TP ghosts come from where the tokens' eyes are (a drag reveals nothing before the server accepts it)
+      const seeing = tokens.map((x) => { const at = eyesAt(x); return at ? { ...x, x: at.x, y: at.y } : x; });
+      const { eyes, own } = viewersOf(seeing);
+      const ghosts = sc ? ghostsOf(seeing.filter((x) => !x.hidden || isGM()), sc.tps, sc.grid) : []; // tokens on TP cells, copied on the linked cells
       const eye = (x, at = x) => ({ x: at.x, y: at.y, vision: x.vision, darkvision: tokenDarkvision(x) });
       return {
         scene: sc, tokens, selected: S.selected, tool: S.tool, gm: isGM(), playerView: S.playerView, picked: S.picked, items: S.items, filter: S.tool.filter,
@@ -509,7 +556,7 @@ function buildShell() {
         // GM lights and anti-lights, plus the lights tokens carry (a player's token light can beat an anti-light that allows it),
         // and the same lights shining from the tokens' TP ghosts
         lights: [...(sc?.lights ?? []).map((l) => ({ x: l.x, y: l.y, radius: l.radius, anti: l.kind === 'anti', playersWin: !!l.playersWin })),
-          ...tokens.filter((x) => x.light > 0 && !x.hidden).map((x) => ({ x: x.x, y: x.y, radius: x.light, player: !!x.pc })),
+          ...seeing.filter((x) => x.light > 0 && !x.hidden).map((x) => ({ x: x.x, y: x.y, radius: x.light, player: !!x.pc })),
           ...ghostLights(ghosts)],
       };
     },
@@ -520,7 +567,8 @@ function buildShell() {
     onSelect: (set, items) => setSelection(set, items ?? []),
     onGroupMove,
     newTpGroup: () => newGroup(viewScene()?.tps),
-    onMove: (tok, x, y, final, via) => { api('PATCH', '/tokens/' + tok.id, via ? { x, y, via } : { x, y }).catch((e) => { if (e.data?.token) { Object.assign(tok, e.data.token); map.redraw(); } }); }, // a wall: back to where the server has it
+    onMove: sendMove,
+    onBlocked: () => toast(t('wallInWay'), false),
     onDoor: toggleDoor,
     onVision: rememberSeen,
     onPick: (item) => setSelection(new Set(), item ? [item] : []),

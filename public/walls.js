@@ -41,6 +41,65 @@ export function moveBlocked(walls, x1, y1, x2, y2) {
   return (walls || []).some((w) => blocksMove(w) && segmentsCross(x1, y1, x2, y2, w[0], w[1], w[2], w[3]));
 }
 
+// ---------------------------------------------------------------- paths (a token's move, sent once on release)
+// A path is a list of points [{ x, y }]: where the token starts, its waypoints, where it ends. Nothing is sent while dragging;
+// the server checks every segment, so going round a wall corner is a legal move even when the straight line crosses the wall.
+export const MAX_PATH = 200;
+/** The first segment of a path that a tangible wall or a closed door cuts (its index), or -1. */
+export function pathBlockedAt(walls, pts) {
+  for (let i = 0; i + 1 < (pts || []).length; i++) if (moveBlocked(walls, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y)) return i;
+  return -1;
+}
+export const pathBlocked = (walls, pts) => pathBlockedAt(walls, pts) >= 0;
+/**
+ * Record a drag as few waypoints as possible, while it happens: "path" holds the kept points (the start first), "prev" is the
+ * last position the token reached and "next" the new one (prev -> next is never blocked for a player). A point is only kept when the
+ * last kept point cannot see "next" any more: the path stays clear of walls segment by segment. Returns the path (changed in place).
+ */
+export function extendPath(walls, path, prev, next) {
+  const last = path[path.length - 1];
+  if (moveBlocked(walls, last.x, last.y, next.x, next.y) && (prev.x !== last.x || prev.y !== last.y)) path.push({ x: prev.x, y: prev.y });
+  return path;
+}
+/** Total length of a path, in map pixels. */
+export const pathLength = (pts) => (pts || []).reduce((s, p, i) => (i ? s + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0), 0);
+/** Distance in cells of a path, counting a diagonal step as one cell (each segment: the larger of its two sides). */
+export const pathCells = (pts, grid) => (pts || []).reduce((s, p, i) => (i ? s + Math.max(Math.abs(p.x - pts[i - 1].x), Math.abs(p.y - pts[i - 1].y)) / (grid || 70) : 0), 0);
+/** The point at distance d along a path. */
+export function pointAlong(pts, d) {
+  if (!pts?.length) return null;
+  let left = Math.max(0, d);
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (left <= len) return len ? { x: a.x + ((b.x - a.x) * left) / len, y: a.y + ((b.y - a.y) * left) / len } : { x: b.x, y: b.y };
+    left -= len;
+  }
+  return { ...pts[pts.length - 1] };
+}
+/** The points where vision is sampled along a path: every "step" pixels (one cell), every waypoint, and the end. [{ x, y, d }] */
+export function pathSamples(pts, step) {
+  const out = [], total = pathLength(pts), s = Math.max(1, step || 70);
+  const marks = new Set([0, total]);
+  let acc = 0;
+  for (let i = 1; i < (pts || []).length; i++) { acc += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); marks.add(acc); }
+  for (let d = s; d < total; d += s) marks.add(d);
+  for (const d of [...marks].sort((a, b) => a - b)) out.push({ ...pointAlong(pts, d), d });
+  return out;
+}
+/** How long the move's animation lasts: constant speed (about 12 cells a second), never more than a second. */
+export const animDuration = (pts, grid) => Math.min(1000, (pathLength(pts) / (grid || 70)) * 80);
+/** A path received from a client: at most MAX_PATH finite points, or null. */
+export function cleanPath(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const p of raw.slice(0, MAX_PATH)) {
+    const x = Number(Array.isArray(p) ? p[0] : p?.x), y = Number(Array.isArray(p) ? p[1] : p?.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    out.push({ x, y });
+  }
+  return out;
+}
+
 /** Where a door's icon sits: the middle of its segment. */
 export const doorCenter = (w) => ({ x: (w[0] + w[2]) / 2, y: (w[1] + w[3]) / 2 });
 
