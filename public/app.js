@@ -176,7 +176,8 @@ async function adminHome() {
         copySel(m),
         h('a', { class: 'button', href: '/admin?map=' + m.id }, t('editMap')),
         h('button', { class: 'x', title: t('del'), onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await request('DELETE', `/admin/api/library/scenes/${m.id}`); reload(); }) }, '×')))),
-      h('div', { class: 'line' }, mapName, mapFile, h('button', { class: 'primary', onclick: newMap }, '+ ' + t('newMap'))))));
+      h('div', { class: 'line' }, mapName, mapFile, h('button', { class: 'primary', onclick: newMap }, '+ ' + t('newMap'))),
+      h('div', { class: 'line' }, uvttButton('/admin/api/library/scenes/uvtt', () => mapName.value.trim(), (r) => location.assign('/admin?map=' + r.id))))));
 }
 
 /** Send an archive file as it is (streamed by the browser); errors come back as a message. */
@@ -1471,6 +1472,21 @@ function sceneImagesEditor(sc) {
       h('label', { class: 'filebtn' }, '+ ' + t('addImage'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) addImage(await upload(f)); }) })),
       linkBtn(addImage)));
 }
+/**
+ * Import a Universal VTT map (.uvtt, .dd2vtt, .df2vtt) into a new scene: the server reads the image, the grid, the walls (tangible and
+ * opaque) and the doors. path: the table's or the library's import address. Returns the new scene.
+ */
+async function importUvtt(path, file, name) {
+  const res = await fetch(`${path}?name=${encodeURIComponent(name || file.name.replace(/\.[^.]+$/, ''))}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client': CLIENT_ID }, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  toast(t('uvttDone').replace('{walls}', data.walls.filter((w) => !w[4]).length).replace('{doors}', data.walls.filter((w) => w[4]).length), false);
+  return data;
+}
+const UVTT_ACCEPT = '.uvtt,.dd2vtt,.df2vtt,application/json';
+/** The "Universal VTT" button: pick a file, the scene is made at once. done(scene). */
+const uvttButton = (path, nameOf, done) => h('label', { class: 'filebtn', title: t('uvttHint') }, '⇧ ' + t('uvttImport'),
+  h('input', { type: 'file', accept: UVTT_ACCEPT, hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await done(await importUvtt(path, f, nameOf())); }) }));
 async function newSceneBody(name, file) {
   if (!file) return { name };
   const [url, dim] = await Promise.all([upload(file), imageSize(file)]);
@@ -1517,7 +1533,8 @@ function tablePanel() {
         h('button', { class: 'x', title: t('toLibrary'), onclick: guard(async () => { await request('POST', `/admin/api/scenes/${x.id}/copy`, { table: null }); toast(t('saved'), false); }) }, '⇪'),
         h('button', { class: 'x', title: t('del'), onclick: guard(async () => { if ((await ask(t('confirmDel')))) await api('DELETE', '/scenes/' + x.id); }) }, '×')))),
       h('div', { class: 'line' }, nameIn, fileIn),
-      h('div', { class: 'line' }, h('button', { class: 'primary', onclick: create }, '+ ' + t('newScene')), libraryPicker())),
+      h('div', { class: 'line' }, h('button', { class: 'primary', onclick: create }, '+ ' + t('newScene')), libraryPicker()),
+      h('div', { class: 'line' }, uvttButton(`/admin/api/t/${ROUTE.slug}/scenes/uvtt`, () => nameIn.value.trim(), async (r) => { S.viewId = r.id; await loadState(); renderAll(); }))),
     sc && h('section', { class: 'sec' }, h('h3', {}, sc.name), sceneSettings(sc),
       h('div', { class: 'line' }, tokName, h('button', { onclick: guard(async () => { const c = map.viewCenter(); await api('POST', '/tokens', { sceneId: sc.id, name: tokName.value || 'Token', x: Math.round(c.x), y: Math.round(c.y) }); await loadState(); map.redraw(); }) }, t('addToken')))),
     h('section', { class: 'sec' }, h('h3', {}, t('packs')), h('p', { class: 'hint' }, t('importPackHint')),

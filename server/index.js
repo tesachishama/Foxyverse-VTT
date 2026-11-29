@@ -20,6 +20,7 @@ import { exploreDims } from '../public/vision.js';
 import { ghostStart } from '../public/tp.js';
 import { fetchGuarded } from './netguard.js';
 import { createYoutube } from './ytdlp.js';
+import { parseUvtt } from './uvtt.js';
 import { youtubeId, youtubeUrl } from '../public/media.js';
 import { cleanGroup, cleanTags } from '../public/sounds.js';
 import { zipWriter, openZip, ZipError } from './zip.js';
@@ -264,7 +265,7 @@ const isAdminPath = (p) => p === '/admin' || p.startsWith('/admin/');
 const routes = [];
 function addRoute(method, pattern, scope, handler) {
   const keys = []; const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
-  routes.push({ method, re, keys, scope, handler, raw: pattern.endsWith('/upload') || pattern.endsWith('/archive') }); // raw: the body is a file, read by the handler
+  routes.push({ method, re, keys, scope, handler, raw: pattern.endsWith('/upload') || pattern.endsWith('/archive') || pattern.endsWith('/uvtt') }); // raw: the body is a file, read by the handler
 }
 const pub = (m, p, fn) => addRoute(m, '/api' + p, 'public', fn);
 const admin = (m, p, fn) => addRoute(m, '/admin/api' + p, 'admin', fn);
@@ -597,6 +598,26 @@ tbl('DELETE', '/scenes/:id', 'gm', ({ table, params }) => {
   broadcast(table.id, { type: 'refresh' });
   return { ok: true };
 });
+/**
+ * A Universal VTT map (.uvtt, .dd2vtt, .df2vtt): a new scene with its image (kept like an upload), its grid, its walls (tangible and opaque)
+ * and its doors. The body is the file itself; ?name= names the scene. A table scene, or a map of the library (tableId null).
+ */
+async function importUvtt(req, url, tableId) {
+  const text = (await readBody(req, Math.ceil(MAX_UPLOAD * 1.4) + 1024 * 1024)).toString('utf8'); // the image is inside, in base64
+  let map;
+  try { map = parseUvtt(JSON.parse(text)); } catch (e) { throw bad(e instanceof SyntaxError ? 'Not a Universal VTT file (not JSON)' : e.message); }
+  let image = null;
+  if (map.image) {
+    if (map.image.buf.length > MAX_UPLOAD) throw bad(`The map image is too big (max ${Math.round(MAX_UPLOAD / 1048576)} MB)`);
+    const file = `${createHash('sha256').update(map.image.buf).digest('hex')}.${map.image.ext}`;
+    if (!existsSync(join(UPLOAD_DIR, file))) writeFileSync(join(UPLOAD_DIR, file), map.image.buf);
+    image = `/uploads/${file}`;
+  }
+  const name = String(url.searchParams.get('name') ?? '').trim() || 'Universal VTT';
+  return sceneView(insertScene(tableId, sceneFields({ name, image, width: map.width, height: map.height, grid: map.grid, ox: 0, oy: 0, walls: map.walls })));
+}
+tbl('POST', '/scenes/uvtt', 'gm', ({ req, url, table }) => importUvtt(req, url, table.id));
+admin('POST', '/library/scenes/uvtt', ({ req, url }) => importUvtt(req, url, null));
 // The map library: maps prepared outside any table (walls, lights...), copied into tables.
 const libScene = (id) => { const s = getRow('scenes', id); if (!s || s.table_id != null) throw notFound(); return s; };
 admin('GET', '/library', () => ({ scenes: db.prepare('SELECT * FROM scenes WHERE table_id IS NULL ORDER BY name').all().map(sceneView) }));
