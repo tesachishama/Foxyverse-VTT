@@ -167,6 +167,9 @@ The GM home also holds the **map library**: maps prepared outside any table (wal
 ### 2. Build a scene (GM, Table tab)
 Create a scene with a map image (PNG, JPEG, WebP or GIF), uploaded or **from a link** (🔗: the server downloads the image and keeps it like an upload, see [Images from a link](#images-from-a-link)).
 A scene can have **several background images** (day / night, before / after...): add them under *Background images* in the scene settings, and switch with the selector at the top of the map; it changes for everybody, walls, lights and tokens stay. **No grid** hides the grid lines of a scene; snapping and moves work the same.
+**Dungeondraft maps (.dd2vtt):** *Import a Dungeondraft map* (Table tab, under the scenes; and in the map library) takes a `.uvtt`, `.dd2vtt` (Dungeondraft) or `.df2vtt` (DungeonFog) file and makes a new scene
+with its image, its grid, its **walls** (tangible and opaque) and its **doors** (closed or open as saved; a closed door blocks movement, sight and light). Lights in the file are not imported.
+The scene is named after the field above the button, else after the file. The image counts against `UPLOAD_MAX_MB`.
 **Freeze** (❄, top of the map): while it is on, players cannot move their tokens (the server refuses, and they see a banner); the GM still moves everything. Set the **grid size** in pixels so it matches your map, and the offset if the grid does not start at the corner.
 The dropdown at the top right of the map lets you **prepare any scene** while players keep seeing the active one; *Show to players* switches everybody over.
 Mouse wheel zooms, right/middle-drag pans, two-finger pinch works on touch screens, the arrows button fits the map.
