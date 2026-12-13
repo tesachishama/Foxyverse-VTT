@@ -63,7 +63,7 @@ export function createEditor(o) {
         if (r) { e.preventDefault(); apply(r); }
       }
     });
-    const rollBox = h('div', { class: 'tx-rollform hidden' });
+    const { btn: rollBtn, box: rollBox } = rollTool(() => ta, o.rollTypes, apply);
     const bar = h('div', { class: 'tx-bar', role: 'toolbar' },
       tool(h('b', {}, 'B'), t('bold') + ' (Ctrl+B)', (v, s, e) => surround(v, s, e, '**')),
       tool(h('i', {}, 'I'), t('italic') + ' (Ctrl+I)', (v, s, e) => surround(v, s, e, '*')),
@@ -71,31 +71,13 @@ export function createEditor(o) {
       tool('H', t('heading'), (v, s, e) => prefixLines(v, s, e, 'heading')),
       tool('•', t('bulletList'), (v, s, e) => prefixLines(v, s, e, 'bullet')),
       tool('1.', t('numberedList'), (v, s, e) => prefixLines(v, s, e, 'numbered')),
-      h('button', { type: 'button', class: 'quiet', title: t('rollButton'), onmousedown: (e) => e.preventDefault(), onclick: () => openRollForm(rollBox) }, '🎲'));
+      rollBtn);
     return h('div', { class: 'tx-edit' },
       o.notice && h('p', { class: 'tx-notice' }, o.notice),
       bar, rollBox, ta,
       !o.form && h('div', { class: 'tx-actions' },
         h('button', { type: 'button', class: 'primary', onclick: save }, '🔒 ' + t('save')),
         st.base != null && h('button', { type: 'button', class: 'quiet', onclick: () => { st.editing = false; st.draft = null; st.base = null; draw(); } }, t('cancel'))));
-  }
-
-  /** The roll button form: a type from the system, a formula, a label; the button is previewed and goes in at the caret. */
-  function openRollForm(box) {
-    const at = sel(), types = o.rollTypes?.() ?? [];
-    const type = h('select', {}, types.map(([id, label]) => h('option', { value: id }, label === id ? id : `${id} — ${label}`)));
-    const formula = h('input', { type: 'text', class: 'code', placeholder: '2d6+str' }), label = h('input', { type: 'text', placeholder: t('rollLabel') });
-    const preview = h('span', { class: 'tx-preview' });
-    const show = () => preview.replaceChildren(...[inline(rollTag(type.value, formula.value, label.value), () => {})].flat());
-    for (const el of [type, formula, label]) el.addEventListener('input', show);
-    const close = () => { box.classList.add('hidden'); box.replaceChildren(); };
-    box.replaceChildren(
-      h('label', {}, t('rollType'), type), h('label', {}, t('formula'), formula), h('label', {}, t('rollLabel'), label),
-      h('div', { class: 'line' }, t('preview'), preview),
-      h('div', { class: 'line' },
-        h('button', { type: 'button', class: 'primary', onclick: () => { close(); apply(insertAt(ta.value, at[0], at[1], rollTag(type.value, formula.value, label.value))); } }, t('insert')),
-        h('button', { type: 'button', class: 'quiet', onclick: () => { close(); ta.focus(); } }, t('cancel'))));
-    box.classList.remove('hidden'); show(); formula.focus();
   }
 
   async function save() {
@@ -108,4 +90,38 @@ export function createEditor(o) {
   root.setDraft = (text, base) => { st.editing = true; st.auto = false; st.draft = text; st.base = base; draw(); focusSoon(); };
   draw();
   return root;
+}
+
+/** The roll button form: a type from the system, a formula, a label; the button is previewed and goes in at the caret. */
+function openRollForm(box, ta, rollTypes, apply) {
+  const at = [ta.selectionStart, ta.selectionEnd], types = rollTypes?.() ?? [];
+  const type = h('select', {}, types.map(([id, label]) => h('option', { value: id }, label === id ? id : `${id} — ${label}`)));
+  const formula = h('input', { type: 'text', class: 'code', placeholder: '2d6+str' }), label = h('input', { type: 'text', placeholder: t('rollLabel') });
+  const preview = h('span', { class: 'tx-preview' });
+  const show = () => preview.replaceChildren(...[inline(rollTag(type.value, formula.value, label.value), () => {})].flat());
+  for (const el of [type, formula, label]) el.addEventListener('input', show);
+  const close = () => { box.classList.add('hidden'); box.replaceChildren(); };
+  box.replaceChildren(
+    h('label', {}, t('rollType'), type), h('label', {}, t('formula'), formula), h('label', {}, t('rollLabel'), label),
+    h('div', { class: 'line' }, t('preview'), preview),
+    h('div', { class: 'line' },
+      h('button', { type: 'button', class: 'primary', onclick: () => { close(); apply(insertAt(ta.value, at[0], at[1], rollTag(type.value, formula.value, label.value))); } }, t('insert')),
+      h('button', { type: 'button', class: 'quiet', onclick: () => { close(); ta.focus(); } }, t('cancel'))));
+  box.classList.remove('hidden'); show(); formula.focus();
+}
+/** The 🎲 button and its form. getTa(): the textarea; apply({ value, start, end }) puts the result in. */
+function rollTool(getTa, rollTypes, apply) {
+  const box = h('div', { class: 'tx-rollform hidden' });
+  const btn = h('button', { type: 'button', class: 'quiet', title: t('rollButton'), 'aria-label': t('rollButton'), onmousedown: (e) => e.preventDefault(),
+    onclick: () => (box.classList.contains('hidden') ? openRollForm(box, getTa(), rollTypes, apply) : box.classList.add('hidden')) }, '🎲');
+  return { btn, box };
+}
+/**
+ * A plain text area (a spell's or an item's description) with only the editor's 🎲 roll button above it (pass 5 §6.11). The text area
+ * keeps its own saving: an insertion fires its "input" event.
+ */
+export function withRollTool(ta, rollTypes) {
+  const apply = (r) => { ta.value = r.value; ta.setSelectionRange(r.start, r.end); ta.focus(); ta.dispatchEvent(new Event('input', { bubbles: true })); };
+  const { btn, box } = rollTool(() => ta, rollTypes, apply);
+  return h('div', { class: 'tx-mini' }, h('div', { class: 'tx-bar', role: 'toolbar' }, btn), box, ta);
 }

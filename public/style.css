@@ -384,9 +384,9 @@ h4.fold-head { display: flex; }
 /* a spell's effect on its card: 5 lines at most, a soft fade at the bottom, "See more" opens it */
 .spell-box { border-top: 1px dashed var(--line); padding-top: 4px; display: grid; gap: 2px; }
 .spell-name { font-family: var(--serif); color: var(--lilac); }
-.spell-fx { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
+.spell-fx { max-height: calc(5 * 1.45em); overflow: hidden; } /* five lines; Markdown blocks inside (pass 5 §6.11) */
 .spell-fx.clamped { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); }
-.spell-fx.open { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+.spell-fx.open { max-height: none; overflow: visible; }
 .see-more { justify-self: start; font-size: 12px; padding: 0 6px; } .see-more.hidden { display: none; }
 /* "X is typing…" */
 .typing { min-height: 18px; padding: 0 10px; font-size: 12px; font-style: italic; color: var(--lilac); }
@@ -487,3 +487,9 @@ table.stats input.locked, .quick input.locked { opacity: .75; background: transp
 .spell input.locked, .spell select.locked { opacity: .8; border-color: transparent; background: transparent; color: var(--blush); }
 .spell select.locked { appearance: none; -webkit-appearance: none; padding-right: 4px; }
 .tx-empty { justify-self: start; background: transparent; border: 1px dashed var(--line); color: var(--lilac); font-size: 12px; padding: 3px 10px; border-radius: 8px; cursor: text; } .tx-empty:hover { color: var(--blush); border-color: var(--lilac); }
+/* descriptions of spells and items rendered as Markdown (pass 5 §6.11) */
+.md-text { white-space: normal; overflow-wrap: anywhere; } .md-text .md > :first-child { margin-top: 0; } .md-text .md > :last-child { margin-bottom: 0; }
+.spell-fx .md p, .md-text .md p { margin: 2px 0; }
+.inv-notes { padding: 2px 4px 4px; }
+.tx-mini { display: grid; gap: 2px; flex: 1; min-width: 0; } .tx-mini > textarea { width: 100%; box-sizing: border-box; }
+.tx-mini .tx-bar button { min-width: 26px; padding: 0 4px; font-size: 13px; }

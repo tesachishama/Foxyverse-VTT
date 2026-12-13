@@ -1,5 +1,5 @@
 import { h, $, $$, api, request, setApiBase, eventsUrl, CLIENT_ID, upload, toast, debounce, t, setLang, getLang, inline, markdown, setKnownRollTypes, ask, choose } from './lib.js';
-import { createEditor, dropEditor, editorState } from './editor.js';
+import { createEditor, dropEditor, editorState, withRollTool } from './editor.js';
 import { mergeText } from './textedit.js';
 import { createMap } from './map.js';
 import { createAudio } from './audio.js';
@@ -1255,7 +1255,7 @@ const openFx = new Set(); // message ids whose effect is open
 function spellFx(m, b) {
   const a = m.actorId && actorById(m.actorId), as = isGM() || a?.perm === 'edit' ? m.actorId : undefined; // its buttons roll as that sheet when allowed
   const open = openFx.has(m.id);
-  const text = h('div', { class: 'spell-fx' + (open ? ' open' : ''), 'data-msg': m.id }, inline(b.spell.effect || '', (c) => doRoll(c, as)));
+  const text = h('div', { class: 'spell-fx' + (open ? ' open' : ''), 'data-msg': m.id }, markdown(b.spell.effect || '', (c) => doRoll(c, as))); // Markdown, as on the sheet (pass 5 §6.11)
   const more = !open && h('button', { type: 'button', class: 'quiet see-more hidden', onclick: () => {
     const stick = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 80; // at the bottom: stay there
     openFx.add(m.id); text.classList.add('open'); text.classList.remove('clamped'); more.remove();
@@ -1569,15 +1569,17 @@ function sheetView(a, { floating = false } = {}) {
         const r = await api('POST', `/actors/${a.id}/cast`, { spellId: sp.id }); upsert(S.actors, r); renderPanel();
       }) }, t('cast')), compBtn('spell', sp), h('button', { class: 'x', title: t('del'), onclick: () => deleteFromSheet(a, 'spells', sp) }, '×')),
     h('div', { class: 'spell-effect' + (sp.locked || a.perm === 'view' ? ' locked' : '') },
-      sp.locked || a.perm === 'view' // locked or read-only: the text with its roll buttons, rolled as this sheet
-        ? h('div', { class: 'effect-text' }, inline(sp.effect ?? '', (c) => doRoll(c, a.id)))
-        : field(a, sp, 'effect', 'area', { rows: 2, placeholder: t('effectHint') }),
+      // locked or read-only: the text rendered (Markdown, pass 5 §6.11) with its roll buttons, rolled as this sheet; editing: the 🎲 roll button tool
+      sp.locked || a.perm === 'view'
+        ? (sp.effect ?? '').trim() ? h('div', { class: 'effect-text md-text' }, markdown(sp.effect, (c) => doRoll(c, a.id)))
+          : a.perm === 'edit' ? h('button', { type: 'button', class: 'tx-empty grow', onclick: () => { sp.locked = false; saveActor(a); renderPanel(); } }, '✎ ' + t('emptyTextEdit')) : h('div', { class: 'effect-text dim' }, '—')
+        : withRollTool(field(a, sp, 'effect', 'area', { rows: 2, placeholder: t('effectHint') }), rollTypes),
       h('button', { class: 'quiet', title: sp.locked ? t('unlockText') : t('lockText'), onclick: () => { sp.locked = !sp.locked; saveActor(a); renderPanel(); } }, sp.locked ? '✎ ' + t('edit') : '🔒 ' + t('save')))))),
   h('div', { class: 'addrow' }, h('button', { class: 'add', onclick: (e) => addMenu(e.currentTarget, 'spell', null,
     () => { d.spells.push({ id: '', name: '', effect: '', cost: 1, costType: 'mp', armed: false, continuous: false, locked: false }); saveActor(a); renderPanel(); },
     (entry) => { d.spells.push({ ...entry, id: '' }); saveActor(a); renderPanel(); }) }, '+ ' + t('add'))));
 
-  const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, grip, sortable, moveNear, deleteItem: (it) => deleteFromSheet(a, 'items', it), rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
+  const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, grip, sortable, moveNear, withRollTool: (ta) => withRollTool(ta, rollTypes), renderText: (text) => markdown(text, (c) => doRoll(c, a.id)), deleteItem: (it) => deleteFromSheet(a, 'items', it), rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
   const money = section(t('currency'), h('div', { class: 'line' }, ['po', 'pa', 'pc'].map((k) => /* gold, silver, copper (pass 5 §6.4) */ h('label', {}, k.toUpperCase(), field(a, d.currency, k, 'int', { min: 0, class: 'n wide' })))));
   // the Background (data key "notes"): the shared text editor, read-only on a view-only sheet
   const notes = section(t('notes'), createEditor({ key: `bg:${a.id}`, value: d.notes, readOnly: a.perm === 'view', rows: 8,
@@ -2277,7 +2279,7 @@ function entryEditor(e, save) {
     ? [h('div', { class: 'line' }, h('label', {}, t('cost'), num('cost')),
         (() => { const sel = h('select', { onchange: (ev) => { d.costType = ev.target.value; } }, h('option', { value: 'mp' }, t('mp')), h('option', { value: 'hp' }, t('hp'))); sel.value = d.costType ?? 'mp'; return sel; })(),
         chk('armed', t('armed')), chk('continuous', t('continuous'))),
-      h('textarea', { rows: 3, placeholder: t('effect'), oninput: (ev) => { d.effect = ev.target.value; } }, d.effect ?? '')]
+      withRollTool(h('textarea', { rows: 3, placeholder: t('effect'), oninput: (ev) => { d.effect = ev.target.value; } }, d.effect ?? ''), rollTypes)]
     : [h('div', { class: 'line' },
         (() => { const sel = h('select', { onchange: (ev) => { d.type = ev.target.value; } }, CATS().map(([k, l]) => h('option', { value: k }, l))); sel.value = d.type ?? 'other'; return sel; })(),
         h('label', {}, t('defP'), num('pdef')), h('label', {}, t('defM'), num('mdef'))),
@@ -2285,7 +2287,7 @@ function entryEditor(e, save) {
       h('label', {}, t('damage'), txt('damage', { class: 'code grow', placeholder: '[pdmg 2d30 | physique]' })),
       S.system && h('div', { class: 'line' }, S.system.stats.map((st) => h('label', {}, st.label, h('input', { type: 'number', class: 'n', value: d.bonuses?.[st.id] ?? 0,
         oninput: (ev) => { const v = Number(ev.target.value) || 0; d.bonuses ??= {}; if (v) d.bonuses[st.id] = v; else delete d.bonuses[st.id]; } })))),
-      h('textarea', { rows: 3, placeholder: t('notes'), oninput: (ev) => { d.notes = ev.target.value; } }, d.notes ?? '')];
+      withRollTool(h('textarea', { rows: 3, placeholder: t('effect'), oninput: (ev) => { d.notes = ev.target.value; } }, d.notes ?? ''), rollTypes)];
   return h('div', { class: 'entry-edit' },
     h('input', { type: 'text', class: 'title', value: name, maxlength: 80, oninput: (ev) => { name = ev.target.value; } }),
     fields, h('div', { class: 'line' }, h('button', { class: 'primary', onclick: guard(async () => { await save({ name, data: { ...d, name } }); compOpen.delete(e.id); toast(t('saved'), false); renderPanel(); }) }, t('save'))));
@@ -2329,7 +2331,7 @@ function compPanel() {
 /** Players: items by category, spells, NPCs (name and picture only). Read-only. */
 function playerCompendium() {
   const entry = (e) => h('details', { class: 'entry' }, h('summary', {}, h('b', {}, e.name), h('span', { class: 'dim' }, ' ' + entrySummary(e))),
-    e.data.notes && h('p', {}, e.data.notes), e.data.effect && h('p', { class: 'effect-text' }, inline(e.data.effect, (c) => doRoll(c))));
+    e.data.notes && h('div', { class: 'md-text' }, markdown(e.data.notes, (c) => doRoll(c))), e.data.effect && h('div', { class: 'effect-text md-text' }, markdown(e.data.effect, (c) => doRoll(c))));
   const all = found(S.compendium), npcs = found(S.npcs), journals = found(S.journals);
   const items = byCategory(all), spells = all.filter((e) => e.kind === 'spell');
   return h('div', { class: 'pad' },

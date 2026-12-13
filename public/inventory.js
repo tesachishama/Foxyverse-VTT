@@ -46,7 +46,7 @@ function openMenu(e, title, entries) {
  * Returns the whole inventory block (equipment panel + item sections).
  */
 export function inventoryView(env) {
-  const { a, S, field, saveActor, rerender, compBtn, addMenu, rollButtons, deleteItem, grip = () => null, sortable = (el) => el, moveNear } = env;
+  const { a, S, field, saveActor, rerender, compBtn, addMenu, rollButtons, deleteItem, grip = () => null, sortable = (el) => el, moveNear, withRollTool = (ta) => ta, renderText } = env;
   const d = a.data, sys = S.system, lang = getLang(), items = d.items;
   const label = (sl) => slotLabel(sl, lang);
   const ik = (it) => it._k || it.id;
@@ -136,9 +136,12 @@ export function inventoryView(env) {
       // a closed weapon shows its damage buttons on a second line; they roll in the chat like any other roll button
       !isOpen && it.type === 'weapon' && it.damage?.trim() && h('div', { class: 'inv-damage' }, rollButtons(it.damage)),
       isOpen && locked && it.type === 'weapon' && it.damage?.trim() && h('div', { class: 'inv-damage' }, rollButtons(it.damage)),
+      // locked: the description rendered (Markdown, roll buttons: pass 5 §6.11), outside the disabled fields so that its buttons work
+      isOpen && locked && (it.notes?.trim() ? h('div', { class: 'inv-notes md-text' }, renderText(it.notes))
+        : a.perm === 'edit' && h('button', { type: 'button', class: 'tx-empty', onclick: () => { it.locked = false; saveActor(a); rerender(); } }, '✎ ' + t('emptyTextEdit'))),
       isOpen && h('fieldset', { class: 'inv-body' + (locked ? ' locked' : ''), disabled: locked },
         it.type === 'weapon' && !locked && h('label', { class: 'inv-damage-edit' }, t('damage'), field(a, it, 'damage', 'text', { class: 'code grow', placeholder: '[pdmg 2d30 | physique][mdmg 2d30 | magique]' })),
-        field(a, it, 'notes', 'area', { rows: 2, placeholder: t('effect') }),
+        !locked && withRollTool(field(a, it, 'notes', 'area', { rows: 2, placeholder: t('effect') })),
         (it.type === 'weapon' || it.type === 'armor') ? statStrip(it) : null,
         it.type === 'armor' ? h('div', { class: 'line' }, h('label', {}, t('defP'), field(a, it, 'pdef', 'int', { min: 0, class: 'n' })), h('label', {}, t('defM'), field(a, it, 'mdef', 'int', { min: 0, class: 'n' }))) : null,
         exprRow(it),
