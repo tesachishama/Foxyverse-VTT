@@ -813,7 +813,8 @@ function popOut(id, { remember = true } = {}) {
     if (e.target.closest('button')) return;
     e.preventDefault(); head.setPointerCapture(e.pointerId);
     const sx = e.clientX, sy = e.clientY, ox = win.offsetLeft, oy = win.offsetTop;
-    const move = (ev) => placeFloat(win, clampRect({ x: ox + ev.clientX - sx, y: oy + ev.clientY - sy, w: win.offsetWidth, h: win.offsetHeight }, innerWidth, innerHeight));
+    // only the position: a folded window measures as its title bar, and writing that size made it unfold tiny
+    const move = (ev) => { const r = clampRect({ x: ox + ev.clientX - sx, y: oy + ev.clientY - sy, w: win.offsetWidth, h: win.offsetHeight }, innerWidth, innerHeight); win.style.left = r.x + 'px'; win.style.top = r.y + 'px'; };
     const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); saveFloat(id, { x: win.offsetLeft, y: win.offsetTop }); };
     head.addEventListener('pointermove', move); head.addEventListener('pointerup', up);
   });
@@ -850,7 +851,9 @@ function restoreFloats() {
   if (S.mapMode) return;
   for (const [id, v] of Object.entries(floatStore())) if (v?.open) popOut(id, { remember: false });
 }
-addEventListener('resize', debounce(() => { for (const { win } of floats.values()) placeFloat(win, clampRect({ x: win.offsetLeft, y: win.offsetTop, w: win.offsetWidth, h: win.offsetHeight }, innerWidth, innerHeight)); }, 200));
+// a folded window keeps the size it unfolds to (its style), not the size of its title bar
+const floatSize = (win) => (win.classList.contains('folded') ? { w: parseFloat(win.style.width), h: parseFloat(win.style.height) } : { w: win.offsetWidth, h: win.offsetHeight });
+addEventListener('resize', debounce(() => { for (const { win } of floats.values()) placeFloat(win, clampRect({ x: win.offsetLeft, y: win.offsetTop, ...floatSize(win) }, innerWidth, innerHeight)); }, 200));
 
 // ------------------------------------------------------------------ the two sides (tabs on the left, chat on the right)
 // "pinned": always open. "dynamic": a thin strip that opens on hover or focus (and, for the chat, shows new messages as bubbles).
