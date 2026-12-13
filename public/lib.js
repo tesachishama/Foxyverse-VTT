@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    renameScene: "Renommer la scène",
     name: 'Nom', logout: 'Changer de joueur',
     tables: 'Tables', chooseTable: 'Choisis ta table', noTables: "Aucune table publique pour l'instant. Demande le lien à ton MJ.",
     pickPlayer: 'Qui es-tu ?', taken: 'déjà en jeu', you: 'toi', noSlots: "Le MJ n'a pas encore créé de joueur à cette table.", tableNotFound: "Il n'y a pas de table à cette adresse.",
@@ -250,6 +251,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    renameScene: "Rename the scene",
     name: 'Name', logout: 'Switch player',
     tables: 'Tables', chooseTable: 'Pick your table', noTables: 'No public table yet. Ask your GM for the link.',
     pickPlayer: 'Who are you?', taken: 'already playing', you: 'you', noSlots: 'The GM has not created any player at this table yet.', tableNotFound: 'There is no table at this address.',

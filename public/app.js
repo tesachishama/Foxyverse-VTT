@@ -1651,7 +1651,8 @@ function tablePanel() {
       h('div', { class: 'line' }, nameIn, fileIn),
       h('div', { class: 'line' }, h('button', { class: 'primary', onclick: create }, '+ ' + t('newScene')), libraryPicker()),
       h('div', { class: 'line' }, uvttButton(`/admin/api/t/${ROUTE.slug}/scenes/uvtt`, () => nameIn.value.trim(), async (r) => { S.viewId = r.id; await loadState(); renderAll(); }))),
-    sc && h('section', { class: 'sec' }, h('h3', {}, sc.name), sceneSettings(sc),
+    sc && h('section', { class: 'sec' }, h('h3', {}, h('input', { type: 'text', class: 'title', value: sc.name, maxlength: 80, title: t('renameScene'), 'aria-label': t('renameScene'),
+      onchange: (e) => { if (!e.target.value.trim()) { e.target.value = sc.name; return; } sceneEdit({ name: e.target.value.trim() }, { undoable: false }); renderHud(); renderPanel('table'); } })), sceneSettings(sc),
       h('div', { class: 'line' }, tokName, h('button', { onclick: guard(async () => { const c = map.viewCenter(); await api('POST', '/tokens', { sceneId: sc.id, name: tokName.value || 'Token', x: Math.round(c.x), y: Math.round(c.y) }); await loadState(); map.redraw(); }) }, t('addToken')))),
     h('section', { class: 'sec' }, h('h3', {}, t('packs')), h('p', { class: 'hint' }, t('importPackHint')),
       (() => {
