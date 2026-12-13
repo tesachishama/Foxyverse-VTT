@@ -1556,10 +1556,12 @@ function sheetView(a, { floating = false } = {}) {
     h('p', { class: 'hint' }, activeBonus ? `${t('talentsOn')} : ${signed(activeBonus)}` : t('talentHint'))),
   h('div', { class: 'addrow' }, h('button', { class: 'add', onclick: () => { const tl = { id: '', name: '', tier: 0, enabled: false, description: '' }; d.talents.push(tl); openTalents.add(tl); saveActor(a); renderPanel(); } }, '+ ' + t('add'))));
 
+  const spellLock = (sp, el) => { if (sp.locked) { el.disabled = true; el.classList.add('locked'); el.title = (el.title ? el.title + ' — ' : '') + t('spellLockedHint'); } return el; };
   const spells = section(t('spells'), sortList('spells', d.spells.map((sp, i) => h('div', { class: 'spell', 'data-sort': i },
-    h('div', { class: 'line' }, grip(), field(a, sp, 'name', 'text', { class: 'grow' }), field(a, sp, 'cost', 'int', { min: 0, class: 'n', title: t('cost') }),
-      (() => { const sel = h('select', { onchange: (e) => { sp.costType = e.target.value; saveActor(a); } }, h('option', { value: 'mp' }, t('mp')), h('option', { value: 'hp' }, t('hp'))); sel.value = sp.costType; return sel; })()),
-    h('div', { class: 'line' }, h('label', { class: 'check' }, field(a, sp, 'armed', 'bool'), t('armed')), h('label', { class: 'check' }, field(a, sp, 'continuous', 'bool'), t('continuous')),
+    // cost, its resource, armed and continuous: shown, but changed only in edit mode (✎ Edit), like the description (pass 5 §6.9)
+    h('div', { class: 'line' }, grip(), field(a, sp, 'name', 'text', { class: 'grow' }), spellLock(sp, field(a, sp, 'cost', 'int', { min: 0, class: 'n', title: t('cost') })),
+      spellLock(sp, (() => { const sel = h('select', { title: t('costType'), onchange: (e) => { sp.costType = e.target.value; saveActor(a); } }, h('option', { value: 'mp' }, t('mp')), h('option', { value: 'hp' }, t('hp'))); sel.value = sp.costType; return sel; })())),
+    h('div', { class: 'line' }, h('label', { class: 'check' }, spellLock(sp, field(a, sp, 'armed', 'bool')), t('armed')), h('label', { class: 'check' }, spellLock(sp, field(a, sp, 'continuous', 'bool')), t('continuous')),
       h('button', { class: 'primary', onclick: guard(async () => {
         const stat = sp.armed ? sys.spells.armedStat : sys.spells.unarmedStat;
         if (pending.has(a.id)) await saveNow(a); // the card shows the effect as saved, so save first
