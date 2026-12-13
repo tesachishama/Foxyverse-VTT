@@ -28,8 +28,8 @@ function image(url, redraw) {
  *  onVision(scene, vis): the vision was recomputed
  *  (state also carries viewerIds:Set of token ids whose eyes are used)
  *  canMove(token), hpRatio(token) -> 0..1|null, isDead(token) -> boolean, onFog(totalDarkness:boolean)
- *  onSelect(Set), onMove(token, x, y, { via, path, steps }): a move, sent once on release (path: the waypoints between the start and
- *  the end; steps: laid out point by point, the token still stands at its start), onOpen(token), onSceneEdit(patch), onBlocked()
+ *  onSelect(Set), onMove(token, x, y, { via, path, from }): a move, sent once on release (from: where the token stood; path: the waypoints between the start and
+ *  the end), settle(token): a token picked up must stand where the server has it (its running moves end), onOpen(token), onSceneEdit(patch), onBlocked()
  *  onPing({ x, y }): Alt+click or a long press on the map (ROADMAP 4 §6.3); onDoor(wall): a door icon was clicked; onPick({kind:'wall', index} | {kind:'light', id} | null): the GM picked a map item
  *  (state.picked is the picked item, drawn highlighted; a picked light shows a handle to resize its radius)
  */
@@ -292,7 +292,7 @@ export function createMap(canvas, hooks) {
     if (s.pts.length < 2 || !scene) { steps = null; return redraw(); }
     if (!s.free && s.pts.some((q, i) => i && moveBlocked(scene.walls, s.pts[i - 1].x, s.pts[i - 1].y, q.x, q.y))) { hooks.onBlocked?.(); return; }
     steps = null; const end = s.pts[s.pts.length - 1];
-    hooks.onMove(s.t, end.x, end.y, { via: s.via, path: s.pts.slice(1, -1), steps: true });
+    hooks.onMove(s.t, end.x, end.y, { via: s.via, path: s.pts.slice(1, -1), from: s.home });
     redraw();
   }
 
@@ -559,6 +559,7 @@ export function createMap(canvas, hooks) {
     // a ghost (TP): picking it up teleports the real token there, and the move goes on from that side
     const ghost = !hitToken(p.x, p.y) && [...(st.ghosts || [])].reverse().find((g) => Math.hypot(w.x - g.x, w.y - g.y) <= (g.token.size * st.scene.grid * 0.92) / 2);
     if (ghost && hooks.canMove(ghost.token)) {
+      hooks.settle?.(ghost.token); // a token still running: it stands where the server has it first
       const t = ghost.token, home = { x: t.x, y: t.y }; hooks.onSelect(new Set([t.id]), []);
       if (stepKey(e)) { steps = { t, pts: [{ x: ghost.x, y: ghost.y }], via: ghost.to.id, home, free: st.gm, cursor: null }; return redraw(); }
       t.x = ghost.x; t.y = ghost.y;
@@ -576,6 +577,7 @@ export function createMap(canvas, hooks) {
       const next = new Set(e.shiftKey ? selected : []);
       if (e.shiftKey && selected.has(t.id)) next.delete(t.id); else next.add(t.id);
       hooks.onSelect(next, []);
+      if (hooks.canMove(t) && !e.shiftKey) hooks.settle?.(t); // picked up while still running: from where the server has it
       if (hooks.canMove(t) && !e.shiftKey && stepKey(e)) steps = { t, pts: [{ x: t.x, y: t.y }], via: null, home: { x: t.x, y: t.y }, free: st.gm, cursor: null };
       else if (hooks.canMove(t) && !e.shiftKey) drag = { kind: 'token', t, dx: t.x - w.x, dy: t.y - w.y, ok: { x: t.x, y: t.y }, path: [{ x: t.x, y: t.y }], home: null, start: { x: t.x, y: t.y }, free: st.gm };
     } else if (st.gm && okItem && mapItem.kind === 'wall') {
@@ -656,7 +658,7 @@ export function createMap(canvas, hooks) {
     if (drag?.kind === 'pinch') { if (pointers.size < 2) drag = null; return; }
     // a click on a ghost (ROADMAP 3 §1.6) makes it the real one: the token jumps there; it still stands on a linked cell, so a ghost stays
     // on the cell it left (nothing is lost, nothing to undo)
-    if (drag?.kind === 'token' && drag.home && !drag.moved) { hooks.onMove(drag.t, drag.t.x, drag.t.y, { via: drag.via, path: [] }); drag = null; return redraw(); }
+    if (drag?.kind === 'token' && drag.home && !drag.moved) { hooks.onMove(drag.t, drag.t.x, drag.t.y, { via: drag.via, path: [], from: drag.home }); drag = null; return redraw(); }
     if (drag?.kind === 'token') {
       const { scene } = hooks.state(), t = drag.t;
       let s = scene ? snapToken(scene, t, t.x, t.y) : { x: t.x, y: t.y };
@@ -664,7 +666,9 @@ export function createMap(canvas, hooks) {
       if (scene) extendPath(scene.walls, drag.path, drag.ok, s);
       t.x = s.x; t.y = s.y;
       const start = drag.home ? drag.path[0] : drag.start;
-      if (drag.via || s.x !== start.x || s.y !== start.y) hooks.onMove(t, s.x, s.y, { via: drag.via, path: drag.path.slice(1) });
+      // the token goes back to where it was (its vision never left), and runs along the way once the server accepts it (pass 5 §2.1)
+      if (drag.via || s.x !== start.x || s.y !== start.y) hooks.onMove(t, s.x, s.y, { via: drag.via, path: drag.path.slice(1), from: drag.home ?? drag.start });
+      else { t.x = start.x; t.y = start.y; }
     }
     if (drag?.kind === 'marquee' || drag?.kind === 'lasso') {
       const st = hooks.state(), p = pos(e), area = drag.kind === 'lasso' ? drag.pts : draft?.marquee;

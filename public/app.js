@@ -265,9 +265,12 @@ function onEvent(ev) {
   if (type === 'token') {
     if (by === CLIENT_ID) return; // this page is the source; its local copy is authoritative
     if (op === 'delete') { remove(S.tokens, data.id); anims.delete(data.id); } else {
-      const before = S.tokens.find((x) => x.id === data.id);
+      const before = S.tokens.find((x) => x.id === data.id), running = !!before && anims.has(data.id);
+      const shown = running ? { x: before.x, y: before.y } : null, end = running ? goingTo(before) : null;
       upsert(S.tokens, data);
-      if (ev.path && before) animateMove(data, ev.path, true); // an accepted move: every page shows it along the way it went
+      if (ev.path && before) { if (shown) Object.assign(data, shown); animateMove(data, ev.path); } // an accepted move: every page shows it along its way, after the ones queued
+      else if (shown && data.x === end.x && data.y === end.y) Object.assign(data, shown); // something else changed: the moves go on
+      else anims.delete(data.id); // moved without a way (the GM): straight there
     }
     map.redraw(); renderInspector(); return;
   }
@@ -352,44 +355,65 @@ function viewersOf(tokens) {
   return pickViewers(tokens, permFor, tokenDead, viewScene()?.sharedVision);
 }
 
-// ---- moves (ROADMAP 4 §1.1): sent once, on release; once the server accepts one, the token runs along its path on every page, and the
-// vision follows it cell by cell (what it sees on the way is remembered). Until then a player's vision stays where the token was.
-const anims = new Map(); // token id -> { pts, samples, total, t0, dur, draw, d }
+// ---- moves (ROADMAP 4 §1.1, pass 5 §2): sent once, on release; once the server accepts one, the token runs along its path on every page,
+// the page that moved it included (it goes back to where it started, then follows the way). The vision is always computed from where the
+// token is drawn: if something lags, it is the token (its moves queue up), never the vision. Until a move is accepted a player's vision
+// stays where the token was.
+const anims = new Map(); // token id -> { segs: [{ pts, total, dur }] (queued ways, the first one running), p: ms into segs[0], last }
 let animFrame = 0;
-/** draw: move the token itself along the way (false for the page that dragged it: it is already at the end; only its vision follows). */
-function animateMove(tok, path, draw) {
+/** The table's animation speed, in cells a second (its rules; 6 by default). */
+const moveSpeed = () => Number(S.system?.moveSpeed) || 6;
+/** Where a token is going: the end of its queued moves (where the server has it), else where it is drawn. */
+function goingTo(tok) { const a = anims.get(tok.id), s = a?.segs[a.segs.length - 1]; return s ? s.pts[s.pts.length - 1] : { x: tok.x, y: tok.y }; }
+/** Queue an accepted way: the token runs along it after the ways already queued (or from its start, now). */
+function animateMove(tok, path) {
   const sc = S.scenes.find((s) => s.id === tok.sceneId) ?? viewScene(), pts = (path || []).map(([x, y]) => ({ x, y }));
   const total = pathLength(pts);
-  if (!sc || pts.length < 2 || !total) { anims.delete(tok.id); return; }
-  const a = { pts, samples: pathSamples(pts, sc.grid), total, t0: performance.now(), dur: Math.max(150, animDuration(pts, sc.grid)), draw, d: 0 };
-  anims.set(tok.id, a);
-  if (draw) Object.assign(tok, pts[0]);
+  if (!sc || pts.length < 2 || !total) return;
+  let a = anims.get(tok.id);
+  if (!a) { a = { segs: [], p: 0, last: performance.now(), grid: sc.grid }; anims.set(tok.id, a); Object.assign(tok, pts[0]); }
+  a.segs.push({ pts, total, dur: animDuration(pts, sc.grid, moveSpeed()) });
   if (!animFrame) animFrame = requestAnimationFrame(stepAnims);
 }
+/** A token picked up (drag, steps) or moved without a way: its queued moves end at once, it stands where the server has it. */
+function settleToken(tok) { if (!anims.has(tok.id)) return; Object.assign(tok, goingTo(tok)); anims.delete(tok.id); }
 function stepAnims() {
   animFrame = 0;
   const now = performance.now(), held = map?.dragging?.() ?? new Map();
   for (const [id, a] of anims) {
-    if (held.has(id)) { anims.delete(id); continue; } // picked up again on this page: the drag wins
-    const tok = S.tokens.find((x) => x.id === id), k = Math.min(1, (now - a.t0) / a.dur);
-    a.d = k * a.total;
-    if (tok && a.draw) Object.assign(tok, k >= 1 ? a.pts[a.pts.length - 1] : pointAlong(a.pts, a.d));
-    if (k >= 1) anims.delete(id);
+    const tok = S.tokens.find((x) => x.id === id);
+    if (!tok || held.has(id)) { anims.delete(id); continue; } // picked up again on this page: the drag wins
+    // far behind (keys held down, a burst of moves): it hurries, so it is never much more than a few cells late
+    const left = a.segs.reduce((s, q) => s + q.total, 0) - (a.p / a.segs[0].dur) * a.segs[0].total;
+    a.p += (now - a.last) * Math.max(1, left / (a.grid * 3)); a.last = now;
+    while (a.segs.length && a.p >= a.segs[0].dur) { const done = a.segs.shift(); a.p -= done.dur; if (!a.segs.length) Object.assign(tok, done.pts[done.pts.length - 1]); }
+    if (!a.segs.length) { anims.delete(id); continue; }
+    const s = a.segs[0]; Object.assign(tok, pointAlong(s.pts, (a.p / s.dur) * s.total));
   }
   map?.redraw();
   if (anims.size) animFrame = requestAnimationFrame(stepAnims);
 }
-/** Where a token's eyes are for this page: the last cell reached on its way, where it stood before a drag (players), else where it is. */
-function eyesAt(tok) {
-  const a = anims.get(tok.id);
-  if (a) { let s = a.samples[0]; for (const q of a.samples) { if (q.d > a.d) break; s = q; } return s; }
-  return isGM() ? null : map?.dragging?.().get(tok.id) ?? null;
-}
-const sendMove = (tok, x, y, { via = null, path = [], steps = false } = {}) => {
-  const home = { x: tok.x, y: tok.y };
-  api('PATCH', '/tokens/' + tok.id, { x, y, ...(via ? { via } : {}), ...(path.length ? { path: path.map((p) => [p.x, p.y]) } : {}) })
-    .then((r) => { const cur = S.tokens.find((t) => t.id === tok.id); if (cur && r.path) { if (steps) Object.assign(cur, home); animateMove(cur, r.path, steps); } })
-    .catch((e) => { if (e.data?.token) { Object.assign(tok, e.data.token); map.redraw(); } if (e.status === 423) toast('❄ ' + t('frozenBanner'), false); else if (e.status !== 409) toast(e.message); else toast(t('wallInWay'), false); }); // a wall: back to where the server has it
+/** Where a token's eyes are for this page, when not where it is drawn: where it stood before a drag (players). */
+function eyesAt(tok) { return isGM() ? null : map?.dragging?.().get(tok.id) ?? null; }
+/**
+ * Send a move. from: where the token was before it was dragged (the map leaves it at the drop point): it goes back there until the
+ * server accepts, then runs along the way. Returns a promise (settled either way).
+ */
+const sendMove = (tok, x, y, { via = null, path = [], from = null } = {}) => {
+  if (from && !anims.has(tok.id)) Object.assign(tok, from);
+  map?.redraw();
+  return api('PATCH', '/tokens/' + tok.id, { x, y, ...(via ? { via } : {}), ...(path.length ? { path: path.map((p) => [p.x, p.y]) } : {}) })
+    .then((r) => {
+      const cur = S.tokens.find((t) => t.id === tok.id); if (!cur) return;
+      if (r.path) animateMove(cur, r.path); else if (!anims.has(cur.id)) Object.assign(cur, { x: r.x, y: r.y }); // no way (a ghost clicked: it jumps)
+      map.redraw();
+    })
+    .catch((e) => {
+      const cur = S.tokens.find((t) => t.id === tok.id) ?? tok;
+      if (e.data?.token && !anims.has(cur.id)) Object.assign(cur, { x: e.data.token.x, y: e.data.token.y }); // refused: where the server has it
+      map.redraw();
+      if (e.status === 423) toast('❄ ' + t('frozenBanner'), false); else if (e.status !== 409) toast(errText(e)); else toast(t('wallInWay'), false);
+    });
 };
 
 // ---- exploration memory ("dynamic fog"): what this player has seen of the scene, kept by the server per player and scene
@@ -413,8 +437,12 @@ const syncExplored = guard(async () => {
  * The vision changed: mark what is seen now, and send it a bit later. The vision only moves in steps (a move accepted by the server,
  * sampled at every cell of its way, never the drag itself), so every step goes into the memory.
  */
+let lastSeenMark = 0;
 function rememberSeen(scene, vis) {
   if (isGM() || !explored || explored.sceneId !== scene.id || !exploreOn(scene)) return;
+  // while tokens run, the vision changes at every frame: it is marked a dozen times a second (about every third of a cell), and at the end
+  if (anims.size && performance.now() - lastSeenMark < 70) return;
+  lastSeenMark = performance.now();
   // seen at all, and seen in colour (what only darkvision showed stays black and white in the memory)
   const seen = markSeen(explored.bits, explored.dims, vis.canSee), inColor = markSeen(explored.color, explored.dims, (x, y) => vis.canSee(x, y) && !vis.grey(x, y));
   if (!seen && !inColor) return;
@@ -475,13 +503,38 @@ function moveByKey(e) {
   if (!toks.length) return;
   e.preventDefault(); // arrows would scroll the page
   for (const tok of toks) {
-    const x = tok.x + step.dx * sc.grid, y = tok.y + step.dy * sc.grid;
-    if (x < 0 || y < 0 || (sc.width && x > sc.width) || (sc.height && y > sc.height)) continue; // stays on the map
-    if (!isGM() && moveBlocked(sc.walls, tok.x, tok.y, x, y)) continue;
-    Object.assign(tok, { x, y });
-    sendMove(tok, x, y);
+    const q = keyMoves.get(tok.id) ?? { busy: false, steps: [] }; keyMoves.set(tok.id, q);
+    if (q.steps.length < 2) q.steps.push(step); // a key held down: a couple of steps wait, the rest are dropped
+    pumpKeyMoves(tok.id);
   }
-  map.redraw();
+}
+/**
+ * Keyboard moves go one after the other (pass 5 §2.2): each starts where the previous one ends (where the server has the token, not
+ * where it is drawn), and is sent once the previous one is answered, so the server always sees them in order.
+ */
+const keyMoves = new Map(); // token id -> { busy, steps: [{ dx, dy }] }
+function pumpKeyMoves(id) {
+  const q = keyMoves.get(id), tok = S.tokens.find((x) => x.id === id), sc = viewScene();
+  if (!q || q.busy || !q.steps.length) return;
+  if (!tok || !sc || tok.sceneId !== sc.id) { q.steps = []; return; }
+  const step = q.steps.shift(), from = goingTo(tok), x = from.x + step.dx * sc.grid, y = from.y + step.dy * sc.grid;
+  if (x < 0 || y < 0 || (sc.width && x > sc.width) || (sc.height && y > sc.height)) { q.steps = []; return; } // stays on the map
+  let via = null;
+  if (!isGM() && moveBlocked(sc.walls, from.x, from.y, x, y)) {
+    via = keyGhost(tok, sc, from, step); // standing on a TP cell: a ghost that can go there goes (pass 5 §2.6)
+    if (!via) { q.steps = []; return; }
+  }
+  q.busy = true;
+  const target = via ? { x: via.x + step.dx * sc.grid, y: via.y + step.dy * sc.grid } : { x, y };
+  sendMove(tok, target.x, target.y, via ? { via: via.id } : {}).finally(() => { q.busy = false; pumpKeyMoves(id); });
+}
+/** A keyboard move a wall blocks: one of the token's ghosts (TP) that can make it, as { id (its cell), x, y }, or null. */
+function keyGhost(tok, sc, from, step) {
+  if (anims.has(tok.id)) return null; // ghosts stand where the token stands: only once it is there
+  const ghosts = ghostsOf([{ ...tok, ...from }], sc.tps, sc.grid);
+  const g = ghosts.find((gh) => !moveBlocked(sc.walls, gh.x, gh.y, gh.x + step.dx * sc.grid, gh.y + step.dy * sc.grid)
+    && gh.x + step.dx * sc.grid >= 0 && gh.y + step.dy * sc.grid >= 0 && (!sc.width || gh.x + step.dx * sc.grid <= sc.width) && (!sc.height || gh.y + step.dy * sc.grid <= sc.height));
+  return g ? { id: g.to.id, x: g.x, y: g.y } : null;
 }
 
 /**
@@ -616,6 +669,7 @@ function buildShell() {
     onGroupMove,
     newTpGroup: () => newGroup(viewScene()?.tps),
     onMove: sendMove,
+    settle: settleToken,
     onBlocked: () => toast(t('wallInWay'), false),
     onDoor: toggleDoor,
     onVision: rememberSeen,

@@ -185,8 +185,10 @@ The **search box** above it filters both sections by name or `@` alias.
 Any sheet you can at least see opens in its **own window** with `⧉` (several at once, read-only when you can only view it); double-click a window's title to fold it.
 Double-click a token to open its sheet. Players move the tokens of the sheets they can edit. Tokens snap to the grid.
 **Moving a token:** while you drag it, nothing is sent; on release the move goes to the server **once**, with the way the token went (going round a wall corner is fine:
-the server checks every segment of the way against tangible walls and closed doors, and one blocked segment refuses the whole move). Once accepted, every page shows
-the token running quickly **along that way** (never more than about a second). Arrow keys send one move per key press.
+the server checks every segment of the way against tangible walls and closed doors, and one blocked segment refuses the whole move). On release the token goes back
+to where it started; once the move is accepted, **every page, yours included**, shows it running **along that way** (speed set in the table's rules, see
+[System editor](#system-editor)). Arrow keys send one move per key press, one after the other (each starts where the previous one ends; a key held down queues
+a couple of steps). If a wall stops an arrow-key move and the token stands on a **teleport cell**, one of its ghosts that can make that move makes it (as when you drag a ghost).
 **Step by step:** start the move with **Ctrl** held (**⌘** on a Mac) and click each waypoint (Alt: off the grid): the way shows as a dashed line with its length in cells
 (a diagonal step counts as one cell), red where a wall blocks it. **Double-click** or **Enter** sends it, **Backspace** removes the last point, **Esc** cancels.
 Select a token (GM) to edit its name, size, linked character, **vision** (cells, 100 by default, 0 = no vision), **light**, its **state**, whether it **shares its sight with all players**, colour, image, or hide it.
@@ -341,7 +343,9 @@ Wall ends are magnetic by default so corners close cleanly. **Undo** with the bu
 * **Whose eyes:** the player's tokens in *Edit* (alive). Tokens they can only *View* count too when the scene has **Shared vision** (box next to *Darkness*), or automatically while the player has no living token in *Edit* on the scene.
   A token with **Shares its sight** gives its vision to everyone (the GM's override). Dead tokens see nothing. A player always sees their own tokens, even in the dark (not the map around them). A token a player does not see never changes the pointer and takes no click.
 * **Moving reveals nothing until the server accepts it:** during a drag (free or step by step) a player's vision stays where the token started, and the token being moved
-  gives no vision. Once the move is accepted, the vision follows the token **along its way**, cell by cell, and everything seen on the way goes into the exploration memory.
+  gives no vision. Once the move is accepted, the token runs along its way and the vision is **always computed from where the token is drawn**, so both move together;
+  everything seen on the way goes into the exploration memory. Moves that come faster than the animation (keys held down) queue up: the token may lag a little
+  (it hurries to catch up), the vision never lags behind it.
   A refused move reveals nothing. The GM is not concerned. Ghosts standing on TP cells still give their vision; a ghost being dragged gives none.
 * **Exploration memory** (*Table* tab, scene section, on by default): places a player has seen stay **dimmed** instead of going black again, without the tokens; places seen only through darkvision stay black and white.
   It is kept on the server per player and per scene (it survives a reload and follows the player to another device). *Reset exploration…* clears it for one player or everyone.
