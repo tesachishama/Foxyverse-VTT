@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    modBonusHint: "Bonus (le d20 est sous la stat : −3 rend le test plus facile). Un seul bouton à la fois ; recliquer l'éteint.", modMalusHint: "Malus (+3 rend le test plus difficile). Un seul bouton à la fois ; recliquer l'éteint.", modFreeHint: "Modificateur libre, ajouté au bouton choisi ; remis à zéro après le jet",
     pause: "Pause", resume: "Reprendre",
     dingVolume: "Volume des notifications (à part de la musique)",
     nameHidden: "Nom masqué aux joueurs", imageHidden: "Image masquée aux joueurs",
@@ -264,6 +265,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    modBonusHint: "Bonus (roll-under d20: −3 makes the check easier). One button at a time; click it again to turn it off.", modMalusHint: "Malus (+3 makes the check harder). One button at a time; click it again to turn it off.", modFreeHint: "Free modifier, added to the picked button; back to zero after the roll",
     pause: "Pause", resume: "Resume",
     dingVolume: "Notification volume (apart from the music)",
     nameHidden: "Name hidden from players", imageHidden: "Picture hidden from players",

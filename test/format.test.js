@@ -71,3 +71,12 @@ test('pass 5 §4.5 a roll card shows the label and the type of the roll', async 
   assert.equal(rollHeading({ label: '', title: 'Force' }), 'Force');
   assert.equal(rollHeading({ label: 'force', title: 'Force' }), 'force');
 });
+
+test('pass 5 §5.1 the modifier buttons: one at a time, a second click turns it off, the free field adds to it', async () => {
+  const { pickStep, rollModifier, MOD_BONUS, MOD_MALUS } = await import('../public/format.js');
+  assert.deepEqual(MOD_BONUS, [-1, -3, -5, -10]); assert.deepEqual(MOD_MALUS, [1, 3, 5, 10]);
+  assert.equal(pickStep(0, -3), -3); assert.equal(pickStep(-3, 5), 5); assert.equal(pickStep(5, 5), 0);
+  assert.equal(rollModifier(0, ''), ''); assert.equal(rollModifier(-3, ''), '-3'); assert.equal(rollModifier(5, ''), '+5');
+  assert.equal(rollModifier(-3, '+2'), '-1'); assert.equal(rollModifier(-3, '3'), '');
+  assert.equal(rollModifier(0, '+str'), '+str'); assert.equal(rollModifier(3, 'str'), '+3+str'); assert.equal(rollModifier(-1, '-1d4'), '-1-1d4');
+});

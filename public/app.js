@@ -5,7 +5,7 @@ import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
 import { openTokenCropper } from './tokencrop.js';
-import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
+import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, matchesSearch, MOD_BONUS, MOD_MALUS, pickStep, rollModifier, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
@@ -19,7 +19,7 @@ import { throttle, liveRulers, RULER_TTL } from './ruler.js';
 
 const S = {
   me: null, users: [], system: null, scene: null, scenes: [], tokens: [], actors: [], chat: [], table: null, allTables: [], mapMode: false,
-  tab: 'sheets', sheetId: null, selected: new Set(), rollMod: '', draft: null,
+  tab: 'sheets', sheetId: null, selected: new Set(), rollMod: '', rollStep: 0, draft: null,
   sounds: [], playing: [], journals: [], compendium: [], npcs: [], compView: 'table', compGlobal: null, compFilter: { tables: null, campaigns: null }, campaigns: [], savedSystems: [], timeOffset: 0, viewId: null, tool: { name: 'select', radius: 6, snap: 'grid', filter: defaultFilter(), shape: 'line', wall: { move: true, sight: true, door: false } }, items: [], playerView: false, viewAs: 'players', undo: [],
   picked: null, // the GM's picked map item: { kind: 'wall', index } or { kind: 'light', id }
   journalId: null, journalEdit: false, modal: null, audioBlocked: false, openItems: new Set(),
@@ -1432,8 +1432,8 @@ const BIO_KEYS = { race: 'race', class: 'cls', element: 'element', level: 'level
 const bioLabel = (f) => S.system?.labels?.bio?.[f]?.[getLang()] || t(BIO_KEYS[f]);
 function sheetView(a, { floating = false } = {}) {
   const sys = S.system, d = a.data, idx = statIndex();
-  const modInput = h('input', { type: 'text', class: 'mod', placeholder: '+0', value: S.rollMod, oninput: (e) => { S.rollMod = e.target.value.trim(); } });
-  const rollBtn = (cmdType, label, cls = 'roll') => h('button', { class: cls, onclick: () => doRoll(`/${cmdType} ${S.rollMod}`, a.id) }, label);
+  const modInput = h('input', { type: 'text', class: 'mod', placeholder: '+0', value: S.rollMod, title: t('modFreeHint'), oninput: (e) => { S.rollMod = e.target.value.trim(); for (const el of $$('input.mod')) if (el !== e.target) el.value = S.rollMod; } });
+  const rollBtn = (cmdType, label, cls = 'roll') => h('button', { class: cls, onclick: () => { const mod = takeModifier(); doRoll(`/${cmdType} ${mod}`, a.id); } }, label);
   const section = (title, body, actions) => h('section', { class: 'sec' }, h('h3', {}, title, actions), body);
   const num = (obj, key, lo = 0) => field(a, obj, key, 'int', { min: lo, class: 'n' });
 
@@ -1477,8 +1477,10 @@ function sheetView(a, { floating = false } = {}) {
     h('td', {}, num(d.stats[s.id], 'passive', -999)), h('td', { class: 'tot' }, C(a, `stats.${s.id}.total`))));
   const stats = section(t('modifier'), h('div', {},
     h('div', { class: 'mod-row' }, modInput,
-      h('span', { class: 'mod-steps' }, MOD_STEPS.map((n) => h('button', { type: 'button', class: 'quiet', title: t('modStepHint'),
-        onclick: () => { S.rollMod = bumpMod(S.rollMod, n); for (const el of $$('input.mod')) el.value = S.rollMod; } }, n > 0 ? `+${n}` : `−${-n}`))),
+      // pass 5 §5.1: a bonus row and a malus row, one button at a time (a second click turns it off), reset after a roll
+      h('span', { class: 'mod-steps' }, [['bonus', MOD_BONUS], ['malus', MOD_MALUS]].map(([kind, steps]) => h('span', { class: 'mod-line ' + kind, title: t(kind === 'bonus' ? 'modBonusHint' : 'modMalusHint') },
+        steps.map((n) => h('button', { type: 'button', class: 'step' + (S.rollStep === n ? ' on' : ''), 'data-step': n, 'aria-pressed': String(S.rollStep === n),
+          onclick: () => { S.rollStep = pickStep(S.rollStep, n); showModifier(); } }, n > 0 ? `+${n}` : `−${-n}`))))),
       h('span', { class: 'dim' }, `${t('points')}: `, C(a, 'points.spent'), ' / ', C(a, 'points.budget'))),
     h('table', { class: 'stats' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, t('base')), h('th', {}, t('item')), h('th', {}, t('passive')), h('th', {}, t('total')))), h('tbody', {}, rows)),
     h('div', { class: 'quick' }, sys.quickRolls.map((q) => rollBtn(q.id, q.label, 'roll wide')),
@@ -1510,7 +1512,7 @@ function sheetView(a, { floating = false } = {}) {
       h('button', { class: 'primary', onclick: guard(async () => {
         const stat = sp.armed ? sys.spells.armedStat : sys.spells.unarmedStat;
         if (pending.has(a.id)) await saveNow(a); // the card shows the effect as saved, so save first
-        await doRoll(`/${stat} ${S.rollMod}|${sp.name}`, a.id, { spellId: sp.id });
+        await doRoll(`/${stat} ${takeModifier()}|${sp.name}`, a.id, { spellId: sp.id });
         const r = await api('POST', `/actors/${a.id}/cast`, { spellId: sp.id }); upsert(S.actors, r); renderPanel();
       }) }, t('cast')), compBtn('spell', sp), h('button', { class: 'x', onclick: () => { d.spells.splice(i, 1); saveActor(a); renderPanel(); } }, '×')),
     h('div', { class: 'spell-effect' + (sp.locked || a.perm === 'view' ? ' locked' : '') },
@@ -1537,6 +1539,17 @@ function sheetView(a, { floating = false } = {}) {
     !floating && h('button', { class: 'quiet', onclick: () => { S.sheetId = null; renderPanel(); } }, '← ' + t('back')), h('p', { class: 'hint' }, t('viewOnly')),
     h('fieldset', { class: 'readonly', disabled: true }, head, res, stats, talents, spells, items, money, notes));
   return h('div', { class: 'sheet pad', 'data-sheet': a.id }, head, res, stats, talents, spells, items, money, notes, perms, gm);
+}
+/** The sheet's modifier as it is now (picked button + free field), shown on every open sheet. */
+function showModifier() {
+  for (const el of $$('input.mod')) el.value = S.rollMod;
+  for (const b of $$('.mod-steps .step')) { const on = Number(b.dataset.step) === S.rollStep; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+}
+/** The modifier for a roll; then both go back to zero (pass 5 §5.1). */
+function takeModifier() {
+  const mod = rollModifier(S.rollStep, S.rollMod);
+  S.rollStep = 0; S.rollMod = ''; showModifier();
+  return mod;
 }
 /**
  * GM: put a token of this sheet on the scene being viewed (ROADMAP 3 §2.5). Nothing is created until the click on the map, so players

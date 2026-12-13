@@ -73,3 +73,18 @@ export function stampText(ts, now = Date.now(), lang = 'fr') {
 /** What a roll card says it is (pass 5 §4.5): the button's label and the roll's type ("Coup d'épée — Dégâts physiques"), or just the type. */
 export const rollHeading = (b) => { const label = String(b?.label ?? '').trim(), title = String(b?.title ?? b?.type ?? '').trim();
   return label && title && label.toLowerCase() !== title.toLowerCase() ? `${label} — ${title}` : label || title; };
+
+/**
+ * The sheet's modifier buttons (pass 5 §5.1): a bonus row (−1 −3 −5 −10: a roll-under d20 gets easier) and a malus row (+1 +3 +5 +10).
+ * One button at a time: a click picks it (replacing the one before), a click on the picked one turns it off.
+ */
+export const MOD_BONUS = [-1, -3, -5, -10], MOD_MALUS = [1, 3, 5, 10];
+export const pickStep = (cur, n) => (Number(cur) === Number(n) ? 0 : Number(n) || 0);
+/** The modifier sent with a roll: the picked button plus the free field ("+2" and -3 make "-1"; a formula is kept after it). */
+export function rollModifier(step, free) {
+  const k = Number(step) || 0, s = String(free ?? '').trim();
+  if (!s) return k ? (k > 0 ? '+' : '') + k : '';
+  if (/^[+-]?\d+$/.test(s)) { const v = k + Number(s); return v === 0 ? '' : (v > 0 ? '+' : '') + v; }
+  if (!k) return s;
+  return `${k > 0 ? '+' : ''}${k}${/^[+-]/.test(s) ? s : '+' + s}`;
+}
