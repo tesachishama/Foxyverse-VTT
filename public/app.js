@@ -1516,10 +1516,15 @@ function sheetView(a, { floating = false } = {}) {
     h('label', {}, t('actions'), valShown('act', 'derived.act')),
     h('label', {}, t('defP'), valShown('pdef', 'pdef'), ' ', t('defM'), ' ', valShown('mdef', 'mdef'))), manualBox);
 
+  // the padlock (pass 5 §6.8): while locked, base, passive and the action / speed bonuses cannot be changed; rolling still works
+  const statsLocked = d.statsLocked !== false;
+  const lockable = (el) => { if (statsLocked) { el.disabled = true; el.classList.add('locked'); } return el; };
   const rows = sys.stats.map((s) => h('tr', {},
     h('td', {}, rollBtn(s.id, s.label)),
-    h('td', {}, num(d.stats[s.id], 'base')), h('td', { class: 'dim' }, C(a, `stats.${s.id}.item`)),
-    h('td', {}, field(a, d.stats[s.id], 'passive', 'int', { min: -999, step: 0.5, class: 'n', title: t('passiveHint') })), h('td', { class: 'tot' }, C(a, `stats.${s.id}.total`))));
+    h('td', {}, lockable(num(d.stats[s.id], 'base'))), h('td', { class: 'dim' }, C(a, `stats.${s.id}.item`)),
+    h('td', {}, lockable(field(a, d.stats[s.id], 'passive', 'int', { min: -999, step: 0.5, class: 'n', title: t('passiveHint') }))), h('td', { class: 'tot' }, C(a, `stats.${s.id}.total`))));
+  const statsLock = a.perm === 'edit' && h('button', { type: 'button', class: 'quiet stats-lock' + (statsLocked ? '' : ' open'), title: t(statsLocked ? 'statsLockedHint' : 'statsUnlockedHint'),
+    'aria-label': t(statsLocked ? 'statsLockedHint' : 'statsUnlockedHint'), 'aria-pressed': String(!statsLocked), onclick: () => { d.statsLocked = !statsLocked; saveActor(a); renderPanel(); } }, statsLocked ? '🔒' : '🔓');
   const stats = section(t('statsTitle'), h('div', {},
     h('div', { class: 'mod-row' }, h('label', { class: 'mod-label' }, t('modifier'), modInput),
       // pass 5 §5.1: a bonus row and a malus row, one button at a time (a second click turns it off), reset after a roll
@@ -1529,7 +1534,7 @@ function sheetView(a, { floating = false } = {}) {
       h('span', { class: 'dim' }, `${t('points')}: `, C(a, 'points.spent'), ' / ', C(a, 'points.budget'))),
     h('table', { class: 'stats' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, t('base')), h('th', {}, t('item')), h('th', {}, t('passive')), h('th', {}, t('total')))), h('tbody', {}, rows)),
     h('div', { class: 'quick' }, sys.quickRolls.map((q) => rollBtn(q.id, q.label, 'roll wide')),
-      h('label', {}, t('actions') + ' +', num(d, 'bonact', -99)), h('label', {}, '+', num(d, 'bonspe', -999)))));
+      h('label', {}, t('actions') + ' +', lockable(num(d, 'bonact', -99))), h('label', {}, '+', lockable(num(d, 'bonspe', -999))))), statsLock);
 
   // Tiers in roll terms, shown signed as they act on the die: T2 "-3" (a roll-under check gets easier). Display only.
   const tierMod = (n) => Number(sys.knowledgeTiers[n] ?? 0);

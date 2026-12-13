@@ -43,3 +43,10 @@ test('6.7 the order of spells, items and talents is the order of the sheet data:
   assert.deepEqual(data.talents.map((x) => x.id), ['t2', 't1']);
   assert.deepEqual(data.items.map((x) => x.id), ['i2', 'i1']);
 });
+
+test('6.8 the stats are locked unless the sheet was unlocked (older sheets: locked)', () => {
+  assert.equal(sanitizeActorData({}, sys).statsLocked, true);
+  assert.equal(sanitizeActorData({ statsLocked: true }, sys).statsLocked, true);
+  assert.equal(sanitizeActorData({ statsLocked: false }, sys).statsLocked, false);
+  assert.equal(sanitizeActorData({ statsLocked: 'no' }, sys).statsLocked, true);
+});

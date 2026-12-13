@@ -229,6 +229,7 @@ export function sanitizeActorData(raw, sys) {
     tokenSize: Math.min(10, Math.max(0.25, Number(r.tokenSize) || 1)), // the size of its tokens when placed, in cells (pass 5 §3.7)
     darkvision: r.darkvision === true, // sees its whole vision zone without light (in black and white where it is dark)
     hideName: r.hideName === true, hideImage: r.hideImage === true, // the GM hides this NPC's name / picture from players (ROADMAP 4 §4.5-4.6; only the GM changes them)
+    statsLocked: r.statsLocked !== false, // the padlock of the stats section (pass 5 §6.8): locked unless unlocked, so a stray click changes nothing
     manual: cleanManual(r.manual), // the GM's manual mode: typed maxima, actions and defenses (only the GM changes it, see server/index.js)
     // a ticked talent is a passive modifier on every stat check (see talentModifier)
     talents: list(r.talents, (t) => ({ id: str(t?.id, 16) || newId(), name: str(t?.name, 80), tier: int(t?.tier ?? 0, 0, 20), enabled: t?.enabled === true, description: str(t?.description, 4000) })),
