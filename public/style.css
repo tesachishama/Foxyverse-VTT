@@ -435,3 +435,7 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 /* pass 5 §4.1: the top of the chat (older messages, or its very start) */
 .chat-list .older { display: block; margin: 4px auto 8px; font-size: 12px; }
 .chat-list .chat-start { text-align: center; font-size: 11px; margin: 4px 0 8px; }
+/* pass 5 §4.2: the time of each message, when the chat's 🕑 is on */
+.msg .ts { display: none; font-size: 11px; color: var(--lilac); opacity: .7; font-variant-numeric: tabular-nums; margin: 0 4px; }
+.chat-times .msg .ts { display: inline; }
+.chat-tools button.on { color: var(--ember); }

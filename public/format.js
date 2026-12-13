@@ -56,3 +56,16 @@ export function onlyMentions(text, aliases) {
   }
   return found && !rest.replace(/[\s:,.;!?)]+/g, '');
 }
+
+/**
+ * When a chat message was sent (pass 5 §4.2): "14:05" the same day, else "13/12 14:05" (French) or "Dec 13 14:05" (English), with the year
+ * when it is not this year. Local time.
+ */
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function stampText(ts, now = Date.now(), lang = 'fr') {
+  const d = new Date(Number(ts) || 0), n = new Date(now), p = (x) => String(x).padStart(2, '0');
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  if (d.toDateString() === n.toDateString()) return time;
+  const year = d.getFullYear() !== n.getFullYear() ? (lang === 'en' ? `, ${d.getFullYear()}` : `/${d.getFullYear()}`) : '';
+  return lang === 'en' ? `${MONTHS_EN[d.getMonth()]} ${d.getDate()}${year} ${time}` : `${p(d.getDate())}/${p(d.getMonth() + 1)}${year} ${time}`;
+}

@@ -5,7 +5,7 @@ import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
 import { openTokenCropper } from './tokencrop.js';
-import { onlyMentions, signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
+import { stampText, onlyMentions, signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
@@ -1098,8 +1098,12 @@ function buildChat() {
 
 // ---- chat settings, remembered in this browser (ROADMAP 4 §2.2, §2.3): text size and the new-message sound
 const CHAT_SCALES = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
-const chatPrefs = { scale: readJSON(globalThis.localStorage, 'chatScale', 1), sound: readJSON(globalThis.localStorage, 'chatSound', true) };
+const chatPrefs = { scale: readJSON(globalThis.localStorage, 'chatScale', 1), sound: readJSON(globalThis.localStorage, 'chatSound', true), time: readJSON(globalThis.localStorage, 'chatTime', false) };
 const applyChatScale = () => document.documentElement.style.setProperty('--chat-scale', String(chatPrefs.scale));
+const applyChatTime = () => document.documentElement.classList.toggle('chat-times', !!chatPrefs.time);
+applyChatTime();
+/** The time a message was sent (shown when the chat's 🕑 is on). */
+const stamp = (m) => h('time', { class: 'ts', datetime: new Date(m.ts).toISOString(), title: new Date(m.ts).toLocaleString(getLang()) }, stampText(m.ts, Date.now(), getLang()));
 function chatTools() {
   const step = (dir) => () => {
     const i = CHAT_SCALES.findIndex((s) => s >= chatPrefs.scale - 0.001), next = CHAT_SCALES[Math.min(CHAT_SCALES.length - 1, Math.max(0, (i < 0 ? 1 : i) + dir))];
@@ -1111,7 +1115,12 @@ function chatTools() {
   } }, chatPrefs.sound ? '🔔' : '🔕');
   return h('span', { class: 'chat-tools' },
     h('button', { class: 'quiet', title: t('chatSmaller'), 'aria-label': t('chatSmaller'), onclick: step(-1) }, 'A−'),
-    h('button', { class: 'quiet', title: t('chatBigger'), 'aria-label': t('chatBigger'), onclick: step(1) }, 'A+'), bell,
+    h('button', { class: 'quiet', title: t('chatBigger'), 'aria-label': t('chatBigger'), onclick: step(1) }, 'A+'),
+    // the time of each message (pass 5 §4.2), shown or not, remembered in this browser
+    h('button', { class: 'quiet' + (chatPrefs.time ? ' on' : ''), title: t('chatTimeHint'), 'aria-label': t('chatTimeHint'), 'aria-pressed': String(chatPrefs.time), onclick: (e) => {
+      chatPrefs.time = !chatPrefs.time; writeJSON(globalThis.localStorage, 'chatTime', chatPrefs.time); applyChatTime();
+      e.currentTarget.classList.toggle('on', chatPrefs.time); e.currentTarget.setAttribute('aria-pressed', String(chatPrefs.time));
+    } }, '🕑'), bell,
     isGM() && !S.mapMode && h('a', { class: 'button quiet', href: `/admin/api/t/${ROUTE.slug}/chat/export`, download: '', title: t('chatExportHint'), 'aria-label': t('chatExportHint') }, '⇩'));
 }
 /**
@@ -1205,15 +1214,15 @@ const playerTag = (m) => (!m.byGm && m.actorId && m.userName ? h('span', { class
 function msgNode(m, cont = false) {
   const b = m.body, color = senderColor(m), del = isGM() && h('button', { class: 'x', title: t('del'), onclick: guard(() => api('DELETE', '/chat/' + m.id)) }, '×');
   const whisper = m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'));
-  if (b.t === 'info') return h('div', { class: 'msg info' }, b.text, del);
-  if (b.t === 'narration') return h('div', { class: 'msg narration' }, whisper,
+  if (b.t === 'info') return h('div', { class: 'msg info' }, stamp(m), b.text, del);
+  if (b.t === 'narration') return h('div', { class: 'msg narration' }, stamp(m), whisper,
     b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, inline(p.text, (c) => doRoll(c)))
       : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), color), h('b', {}, p.name), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
   if (b.t === 'text') {
     const who = b.name ?? (m.actorId && actorById(m.actorId)?.name);
     return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), color, cont),
-      !cont && h('div', { class: 'msg-head' }, h('b', { style: `color:${color}` }, who || m.userName), who && playerTag(m), whisper),
-      h('div', { class: 'body' }, inline(b.text, (c) => doRoll(c))), del);
+      !cont && h('div', { class: 'msg-head' }, h('b', { style: `color:${color}` }, who || m.userName), who && playerTag(m), whisper, stamp(m)),
+      h('div', { class: 'body' }, cont && stamp(m), inline(b.text, (c) => doRoll(c))), del);
   }
   return rollCard(m, b, del, cont);
 }
@@ -1248,7 +1257,7 @@ function rollCard(m, b, del, cont = false) {
   const check = b.kind === 'stat';
   return h('div', { class: 'msg roll' + (cont ? ' cont' : '') },
     h('div', { class: 'roll-head' },
-      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), h('b', {}, b.actorName), playerTag(m), ' · ', b.label || b.title, m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'))),
+      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), h('b', {}, b.actorName), playerTag(m), ' · ', b.label || b.title, m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
       del),
     h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
     b.results.map((r) => h('div', { class: 'res ' + (r.outcome ?? '') },
