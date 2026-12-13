@@ -5,6 +5,7 @@ import { W as WALL, makeWall, blocksSight, blocksMove, moveBlocked, extendPath, 
 import { pickInArea, rectPoly, revealPts, pointInPoly, allowed, toggleItem, hasItem, mergeSelection, snapDelta, moveItems, placeAt, snapToken as snapTokenAt } from './select.js';
 import { wallToolFlags } from './tools.js';
 const ICON = 0.5; // door, light and TP icons: half a cell
+const EDGE = Array.from({ length: 12 }, (_, i) => [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)]); // points round a token's edge
 const CLICK_SLOP = 5; // px: a right button that moves less than that is a click, more is a drag of the map
 /** A hit (see hitItem) as a selection item (public/select.js). */
 const asItem = (it) => (!it ? null : it.kind === 'door' || it.kind === 'wall' ? { kind: 'wall', index: it.index } : it.kind === 'light' ? { kind: 'light', id: it.light.id } : it.kind === 'tp' ? { kind: 'tp', id: it.cell.id } : null);
@@ -37,7 +38,7 @@ function image(url, redraw) {
 export function createMap(canvas, hooks) {
   const ctx = canvas.getContext('2d');
   const layer = () => { const c = document.createElement('canvas'); return [c, c.getContext('2d')]; };
-  const [fogC, fogX] = layer(), [visC, visX] = layer(), [litC, litX] = layer(), [pcC, pcX] = layer(), [greyC, greyX] = layer();
+  const [fogC, fogX] = layer(), [visC, visX] = layer(), [litC, litX] = layer(), [pcC, pcX] = layer(), [greyC, greyX] = layer(), [tokC, tokX] = layer();
   const cam = { x: 0, y: 0, z: 1 };
   let W = 0, H = 0, dpr = 1, drag = null, steps = null, sceneId = null, fitted = false, draft = null, cursor = null;
   let placing = null, hover = null, pings = [], pingFrame = 0, press = null; // pings: { x, y, color, t0 } shown for a moment (ROADMAP 4 §6.3) // a token following the pointer until a click puts it down (ROADMAP 3 §2.5)
@@ -54,7 +55,7 @@ export function createMap(canvas, hooks) {
   function resize() {
     const r = canvas.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
     W = r.width; H = r.height; canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    for (const c of [fogC, visC, litC, pcC, greyC]) { c.width = canvas.width; c.height = canvas.height; }
+    for (const c of [fogC, visC, litC, pcC, greyC, tokC]) { c.width = canvas.width; c.height = canvas.height; }
     redraw();
   }
   new ResizeObserver(resize).observe(canvas);
@@ -117,7 +118,7 @@ export function createMap(canvas, hooks) {
    * Fog of war (ROADMAP 2 §4): what the page shows is V ∩ L (the whole V in a lit scene), plus the darkvision viewers' V, which
    * is black and white where there is no light. Explored places stay dimmed (without tokens); never seen ones stay black.
    */
-  function drawFog(scene, vis, alpha, explored) {
+  function drawFog(scene, vis, alpha, explored, seenTokens = null) {
     clearL(visX, visC); clearL(litX, litC);
     fillZones(visX, vis.sight.filter((s) => !s.dv || !vis.dark)); // what normal eyes see (and everyone in a lit scene)
     if (vis.dark) {
@@ -130,10 +131,14 @@ export function createMap(canvas, hooks) {
       litX.drawImage(pcC, 0, 0);
       visX.globalCompositeOperation = 'destination-in'; visX.drawImage(litC, 0, 0); visX.globalCompositeOperation = 'source-over'; // V ∩ L
       const dv = vis.sight.filter((s) => s.dv);
+      if (dv.length) { clearL(pcX, pcC); fillZones(pcX, dv); visX.drawImage(pcC, 0, 0); } // darkvision: its whole V
+    }
+    drawSeenTokens(seenTokens); // what is seen is known now: the tokens, cut to it (before the black and white of darkvision)
+    if (vis.dark) {
+      const dv = vis.sight.filter((s) => s.dv);
       if (dv.length) {
-        // darkvision: its whole V; the part outside L is shown in black and white
+        // darkvision: the part of its V outside L is shown in black and white
         clearL(pcX, pcC); fillZones(pcX, dv);
-        visX.drawImage(pcC, 0, 0);
         pcX.globalCompositeOperation = 'destination-out'; pcX.drawImage(litC, 0, 0); pcX.globalCompositeOperation = 'source-over';
         clearL(greyX, greyC);
         greyX.filter = 'grayscale(1)'; greyX.drawImage(canvas, 0, 0); greyX.filter = 'none';
@@ -155,6 +160,17 @@ export function createMap(canvas, hooks) {
     if (explored) { fogX.globalAlpha = 0.42; drawExplored(fogX, explored, 'seen'); fogX.globalAlpha = 1; } // places seen before: dimmed, not black (soft edges)
     fogX.drawImage(visC, 0, 0); fogX.globalCompositeOperation = 'source-over';
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(fogC, 0, 0); ctx.restore();
+  }
+  /**
+   * Tokens a player sees only in part (pass 5 §2.8): drawn on their own layer, then cut to what is seen (V ∩ L, and darkvision's V), so
+   * the part behind a wall or in the dark does not show. visC holds that shape at this point (the GM's revealed areas come after).
+   */
+  function drawSeenTokens(list) {
+    if (!list?.length) return;
+    clearL(tokX, tokC);
+    world(tokX, (c) => { for (const [t, sel, ghost] of list) drawToken(hooks.state().scene, t, sel, ghost, c); });
+    tokX.globalCompositeOperation = 'destination-in'; tokX.drawImage(visC, 0, 0); tokX.globalCompositeOperation = 'source-over';
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(tokC, 0, 0); ctx.restore();
   }
   // ---------------------------------------------------------------- drawing
   function draw() {
@@ -181,18 +197,20 @@ export function createMap(canvas, hooks) {
     }
 
     const fogged = fogOn && !godView, own = (t) => fogged && st.viewerIds.has(t.id), seen = tokenSeen(st, vis);
+    // under fog, the others' tokens and ghosts are drawn cut to what is seen (a token half behind a wall shows its seen half)
+    const inPart = [];
     for (const t of tokens) {
       if (own(t)) continue; // drawn above the fog, below
-      if (!seen(t)) continue;
-      drawToken(scene, t, selected.has(t.id));
+      if (fogged) { if (seen(t)) inPart.push([t, selected.has(t.id), false]); } else drawToken(scene, t, selected.has(t.id));
     }
+    // ghosts of tokens standing on TP cells, on every linked cell (seen like tokens: own ones always)
+    for (const g of st.ghosts || []) if (fogged && !own(g.token) && seen({ ...g.token, x: g.x, y: g.y })) inPart.push([{ ...g.token, x: g.x, y: g.y }, false, true]);
     ctx.restore();
 
-    if (fogOn) drawFog(scene, vis, godView ? 0.5 : 1, !godView && st.explored?.sceneId === scene.id ? st.explored : null);
+    if (fogOn) drawFog(scene, vis, godView ? 0.5 : 1, !godView && st.explored?.sceneId === scene.id ? st.explored : null, inPart);
     ctx.save(); ctx.scale(cam.z, cam.z); ctx.translate(-cam.x, -cam.y);
     for (const t of tokens) if (own(t)) drawToken(scene, t, selected.has(t.id)); // a player always sees their own tokens, even in the dark (not the map around them)
-    // ghosts of tokens standing on TP cells, on every linked cell (seen like tokens: own ones always)
-    for (const g of st.ghosts || []) if (!fogged || own(g.token) || vis.canSee(g.x, g.y)) drawToken(scene, { ...g.token, x: g.x, y: g.y }, false, true);
+    for (const g of st.ghosts || []) if (!fogged || own(g.token)) drawToken(scene, { ...g.token, x: g.x, y: g.y }, false, true);
     drawDoors(scene, st, fogOn && !godView ? vis : null);
     if (steps) drawSteps(scene);
     if (placing && hover) { const at = placeAt(scene, placing.token.size || 1, hover.x, hover.y, st.tool.snap); drawToken(scene, { ...placing.token, ...at }, true, true); }
@@ -238,32 +256,32 @@ export function createMap(canvas, hooks) {
     });
   }
 
-  function drawToken(scene, t, selected, ghost = false) {
+  function drawToken(scene, t, selected, ghost = false, c = ctx) { // c: where to draw (the page, or the layer of tokens seen in part)
     const d = t.size * scene.grid * 0.92, r = d / 2;
     const dead = !!hooks.isDead?.(t);
-    ctx.save(); ctx.globalAlpha = (t.hidden ? 0.5 : 1) * (dead ? DEAD_ALPHA : 1) * (ghost ? 0.45 : 1); // a ghost (TP): see-through
-    if (dead) ctx.filter = 'grayscale(1)'; // a dead character: black and white, 50 % opacity (and no vision, see app.js)
-    ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, Math.PI * 2); ctx.fillStyle = t.color; ctx.fill();
+    c.save(); c.globalAlpha = (t.hidden ? 0.5 : 1) * (dead ? DEAD_ALPHA : 1) * (ghost ? 0.45 : 1); // a ghost (TP): see-through
+    if (dead) c.filter = 'grayscale(1)'; // a dead character: black and white, 50 % opacity (and no vision, see app.js)
+    c.beginPath(); c.arc(t.x, t.y, r, 0, Math.PI * 2); c.fillStyle = t.color; c.fill();
     const ti = image(t.image, redraw);
-    if (ti) { ctx.save(); ctx.clip(); ctx.drawImage(ti, t.x - r, t.y - r, d, d); ctx.restore(); }
-    else { ctx.fillStyle = '#2a0019'; ctx.font = `600 ${r}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText((t.name[0] || '?').toUpperCase(), t.x, t.y + r * 0.05); }
-    ctx.filter = 'none';
-    ctx.lineWidth = (selected ? 4 : 2) / cam.z; ctx.strokeStyle = selected ? '#ff9a4d' : '#ffdbff';
-    if (t.hidden || ghost) ctx.setLineDash([6 / cam.z, 4 / cam.z]);
-    ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    if (ti) { c.save(); c.clip(); c.drawImage(ti, t.x - r, t.y - r, d, d); c.restore(); }
+    else { c.fillStyle = '#2a0019'; c.font = `600 ${r}px Georgia, serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText((t.name[0] || '?').toUpperCase(), t.x, t.y + r * 0.05); }
+    c.filter = 'none';
+    c.lineWidth = (selected ? 4 : 2) / cam.z; c.strokeStyle = selected ? '#ff9a4d' : '#ffdbff';
+    if (t.hidden || ghost) c.setLineDash([6 / cam.z, 4 / cam.z]);
+    c.beginPath(); c.arc(t.x, t.y, r, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
     const ratio = hooks.hpRatio(t);
     if (ratio != null) {
       const bw = d * 0.8, by = t.y + r + 3 / cam.z, bh = 5 / cam.z;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(t.x - bw / 2, by, bw, bh);
-      ctx.fillStyle = ratio > 0.5 ? '#9fe3b4' : ratio > 0.25 ? '#ffd84d' : '#ff8a8a'; ctx.fillRect(t.x - bw / 2, by, bw * Math.max(0, Math.min(1, ratio)), bh);
+      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(t.x - bw / 2, by, bw, bh);
+      c.fillStyle = ratio > 0.5 ? '#9fe3b4' : ratio > 0.25 ? '#ffd84d' : '#ff8a8a'; c.fillRect(t.x - bw / 2, by, bw * Math.max(0, Math.min(1, ratio)), bh);
     }
     if (cam.z > 0.35) {
-      ctx.font = `${12 / cam.z}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-      const tw = ctx.measureText(t.name).width, ly = t.y - r - 16 / cam.z;
-      ctx.fillStyle = 'rgba(42,0,25,0.8)'; ctx.fillRect(t.x - tw / 2 - 3 / cam.z, ly, tw + 6 / cam.z, 14 / cam.z);
-      ctx.fillStyle = '#ffdbff'; ctx.fillText(t.name, t.x, ly + 1 / cam.z);
+      c.font = `${12 / cam.z}px system-ui, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'top';
+      const tw = c.measureText(t.name).width, ly = t.y - r - 16 / cam.z;
+      c.fillStyle = 'rgba(42,0,25,0.8)'; c.fillRect(t.x - tw / 2 - 3 / cam.z, ly, tw + 6 / cam.z, 14 / cam.z);
+      c.fillStyle = '#ffdbff'; c.fillText(t.name, t.x, ly + 1 / cam.z);
     }
-    ctx.restore();
+    c.restore();
   }
 
   /** The move being laid out step by step: dashed line, red where a wall blocks it (players), the distance in cells, the token at the end. */
@@ -374,7 +392,9 @@ export function createMap(canvas, hooks) {
     const scene = st.scene, fogged = scene?.fog && !(st.gm && !st.playerView);
     if (!fogged) return () => true;
     const v = vis ?? vision(scene, st);
-    return (t) => st.viewerIds.has(t.id) || v.canSee(t.x, t.y);
+    // any part of it: its centre, or a point near its edge (it is then drawn cut to what is seen)
+    const g = scene.grid || 70;
+    return (t) => st.viewerIds.has(t.id) || v.canSee(t.x, t.y) || EDGE.some(([cx, cy]) => v.canSee(t.x + cx * (t.size || 1) * g * 0.44, t.y + cy * (t.size || 1) * g * 0.44));
   }
   /** The token under the pointer, among those this page sees: an unseen token never changes the pointer nor takes a click. */
   function hitToken(px, py) {
