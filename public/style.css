@@ -501,3 +501,6 @@ table.stats input.locked, .quick input.locked { opacity: .75; background: transp
 .dock-strip .strip-tab.floating { color: var(--ember); }
 .dock-strip .strip-unfold { font-size: 16px; font-weight: 700; color: var(--ember); margin-bottom: 4px; }
 .strip-letter { font-size: 16px; line-height: 1; }
+/* the bed (pass 5 §6.14) */
+.sec > h3 > .bed-btn { position: absolute; left: -4px; right: auto; top: -2px; padding: 0 4px; } .bed-btn .tool-ico { width: 20px; height: 20px; }
+.msg.rest .tool-ico { width: 16px; height: 16px; vertical-align: -3px; } .msg.rest.undone { opacity: .7; } .msg.rest .undo { padding: 0 6px; font-size: 12px; margin-left: 4px; }

@@ -63,3 +63,20 @@ test('6.12 an image line is shown only for our own uploads; insertImage puts it 
   assert.equal(insertImage('', 0, 0, '', src).value, `![](${src})\n`);
   assert.equal(insertImage('x\n', 2, 2, '', src).value, `x\n![](${src})\n`);
 });
+
+test('6.14 a rest puts HP and mana back to their maximum; undoing it puts back exactly the values before', async () => {
+  const { restActor, undoRest, resourceMaxes, fillResources } = await import('../server/rules.js');
+  const data = fillResources(sys, sanitizeActorData({}, sys)), max = resourceMaxes(sys, data);
+  assert.ok(max.hp > 3 && max.mp > 1);
+  data.hp.cur = 3; data.mp.cur = 1; data.fav.cur = 0; data.hp.temp = 2;
+  const { data: rested, rest } = restActor(sys, data);
+  assert.deepEqual([rested.hp.cur, rested.mp.cur], [max.hp, max.mp]);
+  assert.deepEqual(rest, { hp: max.hp - 3, mp: max.mp - 1, before: { hp: 3, mp: 1 }, after: { hp: max.hp, mp: max.mp } });
+  assert.equal(rested.fav.cur, 0); assert.equal(rested.hp.temp, 2); // favors and temporary HP are not part of it
+  assert.equal(data.hp.cur, 3); // the data given is left alone
+  rested.hp.cur -= 5; // hurt after the rest: the undo still goes back to the values before it
+  const back = undoRest(rested, rest);
+  assert.deepEqual([back.hp.cur, back.mp.cur], [3, 1]);
+  data.hp.cur = max.hp + 4; // above the maximum (a manual change): left as it is
+  assert.equal(restActor(sys, data).data.hp.cur, max.hp + 4); assert.equal(restActor(sys, data).rest.hp, 0);
+});

@@ -1256,6 +1256,7 @@ const playerTag = (m) => (!m.byGm && m.actorId && m.userName ? h('span', { class
 function msgNode(m, cont = false) {
   const b = m.body, color = senderColor(m), del = isGM() && h('button', { class: 'x', title: t('del'), onclick: guard(() => api('DELETE', '/chat/' + m.id)) }, '×');
   const whisper = m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'));
+  if (b.t === 'info' && b.rest) return restNode(m, b, del);
   if (b.t === 'info') return h('div', { class: 'msg info' }, stamp(m), b.text, del);
   if (b.t === 'narration') return h('div', { class: 'msg narration' }, stamp(m), whisper,
     b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, inline(p.text, (c) => doRoll(c)))
@@ -1267,6 +1268,15 @@ function msgNode(m, cont = false) {
       h('div', { class: 'body' }, cont && stamp(m), inline(b.text, (c) => doRoll(c))), del);
   }
   return rollCard(m, b, del, cont);
+}
+/** A rest (pass 5 §6.14): "Gwen regained 12 HP and 5 mana and is now at full", with ↶ undo for whoever may edit the sheet (the server checks). */
+function restNode(m, b, del) {
+  const a = m.actorId && actorById(m.actorId), canUndo = !b.rest.undone && (isGM() || a?.perm === 'edit');
+  const text = t('restDone').replace('{name}', b.name ?? a?.name ?? m.userName).replace('{hp}', b.rest.hp).replace('{mp}', b.rest.mp);
+  return h('div', { class: 'msg info rest' + (b.rest.undone ? ' undone' : '') }, stamp(m), h('img', { class: 'tool-ico small', src: iconUrl('bed'), alt: '' }), ' ', text,
+    b.rest.undone && h('span', { class: 'dim' }, ' ' + t('restUndone')),
+    canUndo && h('button', { type: 'button', class: 'quiet undo', title: t('restUndoHint'), onclick: guard(async () => { upsert(S.chat, await api('POST', `/chat/${m.id}/rest-undo`)); renderChat(); }) }, '↶ ' + t('undo')),
+    del);
 }
 // ---- a spell's effect on its roll card (ROADMAP 4 §2.1): at most 5 lines shown, "See more" opens it for good
 const openFx = new Set(); // message ids whose effect is open
@@ -1524,6 +1534,11 @@ function sheetView(a, { floating = false } = {}) {
   const val = (key, path) => (manualOn ? h('input', { type: 'text', inputmode: 'text', class: 'n manual', value: man[key] ?? '', placeholder: String(cget(a, path) ?? 0), title: t('manualHint'),
     oninput: (e) => { const v = e.target.value.trim(); man[key] = v === '' ? null : /^[+\-−–]/.test(v) ? v : Number(v.replace(',', '.')) || 0; saveActor(a); } }) : C(a, path));
   const valShown = (key, path) => (manualOn && typeof man[key] === 'string' ? [val(key, path), h('span', { class: 'dim' }, ' = ', C(a, path))] : val(key, path)); // relative: its result
+  // the bed (pass 5 §6.14): HP and mana back to their maximum, said in the chat with an undo
+  const bedBtn = a.perm === 'edit' && h('button', { type: 'button', class: 'quiet bed-btn', title: t('restHint'), 'aria-label': t('rest'), onclick: guard(async () => {
+    if (pending.has(a.id)) await saveNow(a); // what was typed is saved first
+    const r = await api('POST', `/actors/${a.id}/rest`); upsert(S.actors, r); renderPanel(); refreshSheetList();
+  }) }, h('img', { class: 'tool-ico small', src: iconUrl('bed'), alt: '' }));
   const manualBox = isGM() && h('label', { class: 'check manual-box', title: t('manualHint') },
     h('input', { type: 'checkbox', checked: man.on, onchange: (e) => { man.on = e.target.checked; saveActor(a); renderPanel(); } }), t('manualMode'));
   const res = section(t('hp') + ' / ' + t('mp') + ' / ' + t('fav'), h('div', { class: 'res-grid' + (man.on ? ' manual-on' : '') },
@@ -1532,7 +1547,7 @@ function sheetView(a, { floating = false } = {}) {
     h('label', {}, t('mp'), field(a, d.mp, 'cur', 'int', { min: 0, class: 'n', 'data-r': 'mp' }), ' / ', valShown('maxmp', 'derived.maxmp')),
     h('label', {}, t('fav'), field(a, d.fav, 'cur', 'int', { min: 0, class: 'n', 'data-r': 'fav' }), ' / ', valShown('maxfav', 'derived.maxfav')),
     h('label', {}, t('actions'), valShown('act', 'derived.act')),
-    h('label', {}, t('defP'), valShown('pdef', 'pdef'), ' ', t('defM'), ' ', valShown('mdef', 'mdef'))), manualBox);
+    h('label', {}, t('defP'), valShown('pdef', 'pdef'), ' ', t('defM'), ' ', valShown('mdef', 'mdef'))), [bedBtn, manualBox]);
 
   // the padlock (pass 5 §6.8): while locked, base, passive and the action / speed bonuses cannot be changed; rolling still works
   const statsLocked = d.statsLocked !== false;

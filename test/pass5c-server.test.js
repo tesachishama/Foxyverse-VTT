@@ -50,3 +50,30 @@ test('6.12 a journal entry with an image travels in a campaign pack with its fil
   const pack = Buffer.from(await (await fetch(srv.base + '/admin/api/packs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ campaignId: camp.id, journals: [pick.id] }) })).arrayBuffer());
   const names = await zipNames(pack); assert.ok(names.includes('files/' + img.body.url.slice('/uploads/'.length)), JSON.stringify([names, pack.length, String(pack.slice(0, 200))]));
 });
+
+test('6.14 the bed: HP and mana to their maximum for whoever may edit the sheet, a chat message, and an exact undo', async () => {
+  const hero = (await gm('POST', '/actors', { name: 'Resting hero' })).body, npc = (await gm('POST', '/actors', { name: 'Watcher' })).body;
+  await gm('PUT', `/actors/${hero.id}/perms`, { perms: { [slot.id]: 'edit' } });
+  await gm('PUT', `/actors/${npc.id}/perms`, { perms: { [slot.id]: 'view' } });
+  const maxHp = hero.computed.derived.maxhp, maxMp = hero.computed.derived.maxmp;
+  const d = structuredClone(hero.data); d.hp.cur = 2; d.mp.cur = 0;
+  await gm('PATCH', `/actors/${hero.id}`, { data: d });
+  assert.equal((await pip('POST', `/actors/${npc.id}/rest`)).status, 403); // view only: no
+  const r = await pip('POST', `/actors/${hero.id}/rest`);
+  assert.equal(r.status, 200); assert.equal(r.body.data.hp.cur, maxHp); assert.equal(r.body.data.mp.cur, maxMp);
+  const msg = (await pip('GET', '/chat')).body.messages.at(-1);
+  assert.equal(msg.actorId, hero.id); assert.equal(msg.body.t, 'info');
+  assert.deepEqual(msg.body.rest, { hp: maxHp - 2, mp: maxMp }); assert.equal(msg.body.name, 'Resting hero'); // the values before stay on the server
+  // hurt meanwhile: the undo still puts back exactly the values before the rest
+  const now = (await gm('GET', '/state')).body.actors.find((a) => a.id === hero.id).data; now.hp.cur = 5;
+  await gm('PATCH', `/actors/${hero.id}`, { data: now });
+  const quill = await T.join((await T.slot('Quill')).id);
+  assert.equal((await quill('POST', `/chat/${msg.id}/rest-undo`)).status, 403); // someone who may not edit the sheet
+  const u = await pip('POST', `/chat/${msg.id}/rest-undo`);
+  assert.equal(u.status, 200); assert.equal(u.body.body.rest.undone, true);
+  const back = (await gm('GET', '/state')).body.actors.find((a) => a.id === hero.id).data;
+  assert.deepEqual([back.hp.cur, back.mp.cur], [2, 0]);
+  assert.equal((await pip('POST', `/chat/${msg.id}/rest-undo`)).status, 400); // once only
+  // the GM rests any sheet
+  assert.equal((await gm('POST', `/actors/${npc.id}/rest`)).status, 200);
+});

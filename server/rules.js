@@ -435,3 +435,21 @@ export function castSpell(sys, data, spellId) {
 }
 
 export { FormulaError, parseCommand };
+
+/**
+ * A rest (pass 5 §6.14, the sheet's bed): HP and mana back to their maximum (one already above it is left as it is). Returns the new
+ * data and { hp, mp } gained, with the values before and after, so that the rest can be undone exactly.
+ */
+export function restActor(sys, data) {
+  const next = structuredClone(data), max = resourceMaxes(sys, data);
+  const before = { hp: Number(data.hp?.cur) || 0, mp: Number(data.mp?.cur) || 0 };
+  next.hp.cur = Math.max(before.hp, max.hp); next.mp.cur = Math.max(before.mp, max.mp);
+  const after = { hp: next.hp.cur, mp: next.mp.cur };
+  return { data: next, rest: { hp: after.hp - before.hp, mp: after.mp - before.mp, before, after } };
+}
+/** Undo a rest: HP and mana go back exactly to what they were before it, whatever happened since. */
+export function undoRest(data, rest) {
+  const next = structuredClone(data);
+  next.hp.cur = Number(rest?.before?.hp) || 0; next.mp.cur = Math.max(0, Number(rest?.before?.mp) || 0);
+  return next;
+}

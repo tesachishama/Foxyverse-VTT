@@ -12,7 +12,7 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { db, UPLOAD_DIR, DATA_DIR, getSystem, setSystem, forgetSystem, loadDefaultSystem, insertRolls, rowsOfChat } from './db.js';
 import { rollRows, rollStats } from './rollstats.js';
 import { parseCommand, evaluate, evaluateStatic, FormulaError } from './engine.js';
-import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, tokenImage, fullImage, resourceMaxes, followMax, fillResources } from './rules.js';
+import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, restActor, undoRest, tokenImage, fullImage, resourceMaxes, followMax, fillResources } from './rules.js';
 import { logServerError } from './log.js';
 import { diffSystems } from './sysdiff.js';
 import { parseNarration, uniqueAlias, aliasFrom, NARRATOR } from './narration.js';
@@ -154,6 +154,8 @@ function chatView(m, u = GM) {
     if (body.cast) { // "X casts Y (cost)": built when sent, with the name u may see
       const c = body.cast;
       body.text = `${own?.name ?? m.user_name} casts ${c.spell} (${c.cost || 'free'})${c.armed ? ' [armed]' : ''}`;
+    } else if (body.rest) { // a rest (pass 5 §6.14): the page words it; the values before stay on the server (for its undo)
+      body.name = own?.name ?? m.user_name; const { hp, mp, undone } = body.rest; body.rest = { hp, mp, ...(undone ? { undone } : {}) };
     } else if (own?.mask.name) body.text = String(body.text ?? '').split(sheet(m.actor_id).name).join(UNKNOWN_NAME); // older messages kept the name in their text
   }
   for (const a of body.applied ?? []) { const l = look(a.actorId); if (l) a.name = l.name; } // "Gwen: took 5 damage"
@@ -920,6 +922,32 @@ tbl('POST', '/actors/:id/cast', 'player', ({ user, table, by, params, body }) =>
   const cost = [mpSpent && `${mpSpent} mana`, hpSpent && `${hpSpent} HP`].filter(Boolean).join(' + ') || 'free';
   postChat(table, user, cur.id, null, { t: 'info', cast: { spell: spell.name, cost, armed: !!spell.armed } }); // the text is made by chatView(), with the name each page may see
   return actorView(row, user);
+});
+
+// The sheet's bed (pass 5 §6.14): HP and mana back to their maximum, for the GM or a player who may edit the sheet. A message in the
+// chat says what was gained, with an "undo" that puts back exactly the values before (same right needed).
+tbl('POST', '/actors/:id/rest', 'player', ({ user, table, by, params }) => {
+  const cur = editableActor(user, table, params.id), sys = getSystem(table.id);
+  const { data, rest } = restActor(sys, sanitizeActorData(JSON.parse(cur.data), sys));
+  db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(data), now(), cur.id);
+  const row = getRow('actors', cur.id);
+  pushActor(row, by);
+  postChat(table, user, cur.id, null, { t: 'info', rest }); // the words are the page's (its language), the name the one each page may see
+  return actorView(row, user);
+});
+tbl('POST', '/chat/:id/rest-undo', 'player', ({ user, table, by, params }) => {
+  const msg = chatIn(user, table, params.id), body = JSON.parse(msg.body);
+  if (body.t !== 'info' || !body.rest) throw bad('Not a rest');
+  if (body.rest.undone) throw bad('Already undone');
+  const actor = msg.actor_id ? inTable('actors', msg.actor_id, table.id) : null; if (!actor) throw bad('That character no longer exists');
+  if (!canEditActor(user, actor)) throw forbidden('You can only undo on your own characters');
+  const sys = getSystem(table.id);
+  db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(undoRest(sanitizeActorData(JSON.parse(actor.data), sys), body.rest)), now(), actor.id);
+  pushActor(getRow('actors', actor.id), by);
+  body.rest.undone = true;
+  db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(body), msg.id);
+  const row = getRow('chat', msg.id); pushChat(row);
+  return chatView(row, user);
 });
 
 // ---- chat & rolls
