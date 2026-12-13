@@ -65,3 +65,32 @@ test('3.7-3.8 token sizes (sheet, journal entry) and the HP bar setting travel i
   assert.equal(tk.hpbar, 'all'); assert.equal(tk.size, 3);
   assert.equal(st.journals.find((x) => x.title === 'Wide').tokenSize, 4);
 });
+
+test('format 2: a version 1 backup (made before 0.6.1) still imports; its roll statistics come from its chat, its bio from the old fields', async () => {
+  const { Writable } = await import('node:stream');
+  const { zipWriter } = await import('../server/zip.js');
+  const parts = [], out = new Writable({ write(c, _, cb) { parts.push(c); cb(); } }), z = zipWriter(out);
+  const sys = (await gm('GET', '/system')).body; delete sys.bio; delete sys.labels; // rules as 0.6.0 saved them
+  const data = { table: { name: 'Old', slug: 'old' }, system: sys, slots: [{ id: 4, name: 'Pip' }],
+    scenes: [{ id: 1, name: 'Old map', grid: 70 }], tokens: [{ id: 1, sceneId: 1, name: 'T', x: 1, y: 1 }],
+    actors: [{ id: 3, name: 'Old hero', data: { bio: { race: 'Elf', class: 'Mage', element: 'Fire', level: 3 } }, perms: { 4: 'edit' } }],
+    chat: [{ userId: 4, userName: 'Pip', actorId: 3, body: { t: 'roll', type: 'strength', kind: 'stat', formula: '1d20', results: [{ total: 4, outcome: 'success', dice: [{ count: 1, faces: 20, results: [4] }] }] }, ts: 1000 }],
+    journals: [{ id: 2, title: 'Old note' }] };
+  await z.add('manifest.json', Buffer.from(JSON.stringify({ format: 'foxyverse-vtt', formatVersion: 1, kind: 'table', name: 'Old' })));
+  await z.add('data.json', Buffer.from(JSON.stringify(data))); await z.finish();
+  const r = await post('/admin/api/tables/archive', Buffer.concat(parts));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const st = (await srv.call('GET', `/admin/api/t/${r.body.slug}/state`)).body;
+  assert.equal(st.scenes[0].grid, 70); assert.deepEqual(st.scenes[0].pins, []); assert.equal(st.tokens[0].hpbar, 'gm');
+  assert.deepEqual(st.actors[0].data.bio, { race: 'Elf', class: 'Mage', element: 'Fire', level: 3 }); assert.equal(st.actors[0].data.tokenSize, 1);
+  assert.deepEqual(st.system.bio.map((f) => f.id), ['race', 'class', 'element', 'level']);
+  assert.equal(st.journals[0].tokenSize, 1);
+  const stats = (await srv.call('GET', `/admin/api/t/${r.body.slug}/rolls/stats`)).body;
+  assert.equal(stats.stats.count, 1); assert.equal(stats.stats.checks.success, 100);
+  const man = await get(`/admin/api/tables/${r.body.slug}/archive`); // and what this server writes now is format 2
+  const { openZip } = await import('../server/zip.js'), { writeFileSync, rmSync } = await import('node:fs'), { join } = await import('node:path'), { tmpdir } = await import('node:os');
+  const f = join(tmpdir(), `p5b-${Date.now()}.zip`); writeFileSync(f, man);
+  const zip = await openZip(f);
+  assert.equal(JSON.parse((await zip.buffer('manifest.json')).toString()).formatVersion, 2);
+  await zip.close(); rmSync(f, { force: true });
+});

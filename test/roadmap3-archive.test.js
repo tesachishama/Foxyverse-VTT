@@ -90,8 +90,8 @@ test('5.1 export then import a table: a new table with everything, ids remapped 
 });
 
 test('5.3 the format is versioned: a newer file, a foreign or damaged file, a pack in the wrong place are refused with a clear message', async () => {
-  const newer = await post('/admin/api/tables/archive', await makeZip({ 'manifest.json': manifest({ formatVersion: 2 }), 'data.json': '{}' }));
-  assert.equal(newer.status, 400); assert.match(newer.body.error, /newer Foxyverse VTT \(format 2/);
+  const newer = await post('/admin/api/tables/archive', await makeZip({ 'manifest.json': manifest({ formatVersion: 3 }), 'data.json': '{}' }));
+  assert.equal(newer.status, 400); assert.match(newer.body.error, /newer Foxyverse VTT \(format 3/);
   for (const bytes of [Buffer.from('not a zip at all'), await makeZip({ 'readme.txt': 'hi' }), await makeZip({ 'manifest.json': '{"format":"other"}' }), await makeZip({ 'manifest.json': manifest(), 'data.json': '{broken' })]) {
     const r = await post('/admin/api/tables/archive', bytes);
     assert.equal(r.status, 400, JSON.stringify(r.body)); assert.match(r.body.error, /archive|Damaged/);

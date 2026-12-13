@@ -1572,7 +1572,7 @@ tbl('POST', '/system/apply/:id', 'gm', ({ table, params }) => {
 //   data.json      everything else (see tableData / packData)
 //   files/<sha256>.<ext>  every uploaded file the data points to (maps, portraits, tokens, handouts, sounds)
 // formatVersion goes up when the content changes in a way an older server cannot read: a newer file is refused with a clear message.
-const FORMAT = 'foxyverse-vtt', FORMAT_VERSION = 1;
+const FORMAT = 'foxyverse-vtt', FORMAT_VERSION = 2; // 2 (0.6.1): library maps, journal pins, token sizes, HP bars, bio fields, roll statistics; version 1 files still import
 const APP_VERSION = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 const TMP_DIR = join(DATA_DIR, 'tmp');
 const MAX_IMPORT = (Number(process.env.IMPORT_MAX_MB) || 4096) * 1024 * 1024;
