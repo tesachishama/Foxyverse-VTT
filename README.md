@@ -204,18 +204,19 @@ The bio has class, element, level and **race**; their labels can be renamed per 
 ### 4. Layout and rolling
 Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or be **dynamic**:
 a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat).
-**Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat. Pinning the chat again keeps where it was scrolled (at the bottom if it was there).
+**Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat, **clicking** it pins the chat again. Pinning the chat again keeps where it was scrolled (at the bottom if it was there).
 The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar (just as wide as its title) and back. A folded window unfolds to the size it had, even after being moved or after the browser window changed size. Menus (the **+** of a sheet's spells and items, the slot picker), dialogs and messages always show above the windows, a sheet in a window works like the sheet in its tab. Windows come back where they were after a reload (remembered in this browser).
 
 Shift+Enter makes a new line in the chat. Each message shows the speaker's token (about 48 px, ringed with the player's colour, the ring laid over the picture's edge with no gap) next to the name, and the player's name after the
 character's: `Gwen (Sam)` (nothing for the GM). Messages in a row from the same person as the same character do not repeat the token. The *As* selector chooses who speaks.
-In the chat header, **A− / A+** change the size of the chat's text and cards, and **🔔 / 🔕** turns the sound played for every new message from someone else on or off (both remembered
-in this browser). Several messages in a row each get their ding, one after the other (browsers only allow sound once the page has been clicked or typed in). *Sam is typing…* shows under the messages while someone types (one event when they start, one when they stop or send).
+In the chat header, **A− / A+** change the size of the chat's text and cards, **🕑** shows or hides the **time of each message** (the day too when it is not today), **🔔 / 🔕** turns the sound played for every new message from someone else on or off, and the small slider next to it sets the **notification volume**, apart from the music's (all remembered
+in this browser). **History:** the chat opens on the last 100 messages; **scrolling up** loads older ones by pages, down to the very first (nothing is ever deleted but by the GM). The GM's **⇩** downloads the **whole history** as `.json`, with the real names (like the table backup; players cannot). Several messages in a row each get their ding, one after the other (browsers only allow sound once the page has been clicked or typed in). *Sam is typing…* shows under the messages while someone types (one event when they start, one when they stop or send).
 Casting a spell from a sheet puts the **spell's effect** under the result of its roll card, success or failure, with its roll buttons; past 5 lines it is cut, and **See more** shows it all.
 **GM narration:** each sheet has an **`@` alias** (its name without spaces, e.g. `GwenDoline`; a number is added if two sheets would share it; only the GM sees and edits it; `mj` and `gm` are reserved).
 Type `@` for the list (typing part of a name finds it too): `@GwenDoline Hello` makes Gwen speak, `@mj The door creaks` narrates in italics, the speaker stays until the next `@`, and the whole text is one message. A message that is only `@Someone` (who speaks, nothing said) is not sent.
 Type in the chat or click buttons on the sheet. `/int`, `/str +2` (a stat check: d20 roll-under with a modifier), `/pdmg 2d6+str`, `/pdmg 10 2d4|label`, `/gm /pdmg 1d8` (GM-only). Long rolls wrap onto several lines.
-The card shows each die, the total, the formula with your stats filled in, and the grade. Select tokens on the map and press **Apply** on a damage / heal / mana card: the GM on any token,
+The card shows each die, the total, the formula with **the value of each variable** (`1d20 + str (14)`), and the grade. A button with a label shows the label **and** the type of roll (*Coup d'épée — Dégâts physiques*). A **rerolled** card still shows the first result, struck through and small.
+**GM:** a small **crossed eye** next to an NPC's name or picture in the chat and the pop-ups means it is hidden from players (they never see the sign). Select tokens on the map and press **Apply** on a damage / heal / mana card: the GM on any token,
 a player on the tokens of sheets they can edit (the server refuses the others). The result reads *took 25 damage (20−5 + 15−5)*: armor comes off **each roll** separately.
 An application can be repeated, and each one has its own `↶` undo (players: on their own sheets). **Reroll** costs the rolling character one favor, GM included (a GM roll with no character is free). The GM also has **Reroll (free)**, which costs nothing (players cannot use it; the server checks).
 
@@ -384,7 +385,7 @@ The chat shows the inline marks (bold, italic, underlined, buttons); headings an
 Text with the [formatting](#text-formatting) above, `[str +2|label]` roll buttons, an optional image. Visible to the GM only, everyone (the compendium's `👁` box), or chosen players. The journal tab is the GM's; players read entries in their compendium, or in the eye's pop-up.
 
 ### Sound
-Upload MP3, OGG, WAV, M4A, FLAC or WebM. Sounds start for every connected client in sync (late joiners jump to the right position). Loop and volume per sound; each person has a volume slider and mute.
+Upload MP3, OGG, WAV, M4A, FLAC or WebM. Sounds start for every connected client in sync (late joiners jump to the right position). A sound's **▶** becomes **⏸** while it plays (a real **pause**: ▶ *Resume* goes on from there, for everybody; *Stop* starts it over next time), a radio's becomes **⏹**; it comes back to ▶ once stopped or ended. Loop and volume per sound; each person has a volume slider and mute.
 Browsers block sound until the page has been clicked once, so an *Enable sound* button appears when needed.
 **YouTube** (the server does it all with **yt-dlp** and **ffmpeg**; players never reach YouTube, no ads, no "embedding forbidden"). Paste a link (watch, youtu.be, shorts, live, music...);
 the server looks at it first:
@@ -416,7 +417,7 @@ A backup or a pack is one ordinary ZIP file (any archive tool opens it):
 | Entry | Content |
 |---|---|
 | `manifest.json` | `{ "format": "foxyverse-vtt", "formatVersion": 1, "kind": "table" or "pack", "name", "created", "appVersion" }` |
-| `data.json` | the content: rules, slots, scenes, tokens, sheets with their rights, chat, journal, compendium, sounds, notes and campaign references (a backup); the ticked items, spells, sheets, maps, journal entries, sounds and optional system (a pack) |
+| `data.json` | the content: rules, slots, scenes, tokens, sheets with their rights, the **whole** chat, journal, compendium, sounds, notes and campaign references (a backup); the ticked items, spells, sheets, maps, journal entries, sounds and optional system (a pack) |
 | `files/<sha256>.<ext>` | every uploaded file the data points to |
 
 Files are written and read **as streams** (a big map or sound is never held whole in memory), with no extra dependency. `formatVersion` goes up when the content changes in a way an older server cannot read:
