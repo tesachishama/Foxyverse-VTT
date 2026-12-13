@@ -249,3 +249,22 @@ test('pass 5 §5.2 apply with a multiplier: each hit multiplied (rounded up), th
   assert.equal(applyRoll(sys, d, { kind: 'heal', results: [{ total: 3 }], sum: 3 }, { mult: 1.5 }).report.healed, 5);
   assert.deepEqual([cleanMult('x'), cleanMult(''), cleanMult('0'), cleanMult(-2), cleanMult('0.5')], [1, 1, 0, 0, 0.5]);
 });
+
+test('pass 5 §5.5 bio fields: added, renamed, deleted; level stays; deleted values are kept in the data', async () => {
+  const { formulaUses } = await import('../server/rules.js');
+  const base = JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8'));
+  const old = validateSystem(base);
+  assert.deepEqual(old.bio.map((f) => f.id), ['race', 'class', 'element', 'level']);
+  const next = validateSystem({ ...base, bio: [{ id: 'level' }, { id: 'race' }, { id: 'age', label: { fr: 'Âge', en: 'Age' } }], labels: { bio: { level: { fr: 'Rang' } } } });
+  assert.deepEqual(next.bio.map((f) => f.id), ['level', 'race', 'age']);
+  assert.equal(next.labels.bio.level.fr, 'Rang'); assert.equal(next.labels.bio.level.en, 'Level'); assert.equal(next.labels.bio.age.fr, 'Âge');
+  assert.throws(() => validateSystem({ ...base, bio: [{ id: 'race' }] }), /level/);
+  assert.throws(() => validateSystem({ ...base, bio: [{ id: 'level' }, { id: 'level' }] }), /twice/);
+  assert.throws(() => validateSystem({ ...base, bio: [{ id: 'level' }, { id: 'bad id!' }] }), /letters/);
+  const d = sanitizeActorData({ bio: { race: 'Elf', class: 'Mage', element: 'Fire', level: 4 } }, next);
+  assert.deepEqual(d.bio, { level: 4, race: 'Elf', age: '', class: 'Mage', element: 'Fire' }); // class and element are no longer fields: kept
+  assert.equal(defaultActorData(next).bio.age, '');
+  assert.deepEqual(formulaUses(next, 'level'), ['derived maxhp', 'derived maxmp', 'derived maxfav', 'derived act']);
+  assert.deepEqual(formulaUses(validateSystem({ ...base, derived: [...base.derived, { id: 'x', formula: 'race + 1' }] }), 'race'), ['derived x']);
+  assert.deepEqual(formulaUses(next, 'race'), []);
+});

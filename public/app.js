@@ -1426,7 +1426,7 @@ function sheetRows(list) {
   return h('ul', { class: 'list' }, list.map((x) => h('li', { class: 'line sheet-row' },
     h('button', { class: 'row grow', onclick: () => { S.sheetId = x.id; renderPanel(); } },
       (x.data.token || x.data.portrait) ? h('img', { class: 'sheet-thumb', src: x.data.token || x.data.portrait, alt: '' }) : h('span', { class: 'sheet-thumb none' }, (x.name[0] || '?').toUpperCase()),
-      h('b', {}, x.name), h('span', { class: 'dim' }, ` ${t('level')} ${x.data.bio.level}${isGM() ? ' · ' + permSummary(x) : x.perm === 'view' ? ' · ' + t('permView') : ''}`),
+      h('b', {}, x.name), h('span', { class: 'dim' }, ` ${bioLabel('level')} ${x.data.bio.level}${isGM() ? ' · ' + permSummary(x) : x.perm === 'view' ? ' · ' + t('permView') : ''}`),
       h('span', { class: 'dim right' }, `${x.data.hp.cur}/${x.computed.derived.maxhp} ${t('hp')}`)),
     h('button', { class: 'quiet', title: t('popOutSheet'), 'aria-label': t('popOutSheet'), onclick: () => popOut(sheetFloatId(x.id)) }, '⧉'),
     isGM() && viewScene() && h('button', { class: 'quiet', title: t('placeTokenHint'), 'aria-label': t('placeToken'), onclick: () => placeToken(x) }, '⊕ ' + t('tokenShort')))));
@@ -1465,7 +1465,9 @@ function addMenu(anchor, kind, category, onNew, onPick) {
 }
 /** A bio label as the system names it in this language (system editor), else the app's own word. */
 const BIO_KEYS = { race: 'race', class: 'cls', element: 'element', level: 'level' };
-const bioLabel = (f) => S.system?.labels?.bio?.[f]?.[getLang()] || t(BIO_KEYS[f]);
+const bioLabel = (f) => S.system?.labels?.bio?.[f]?.[getLang()] || (BIO_KEYS[f] ? t(BIO_KEYS[f]) : f);
+/** The system's bio fields, in their order (pass 5 §5.5; older systems: race, class, element, level). */
+const bioFields = () => (S.system?.bio?.length ? S.system.bio.map((f) => f.id) : ['class', 'element', 'level', 'race']);
 function sheetView(a, { floating = false } = {}) {
   const sys = S.system, d = a.data, idx = statIndex();
   const modInput = h('input', { type: 'text', class: 'mod', placeholder: '+0', value: S.rollMod, title: t('modFreeHint'), oninput: (e) => { S.rollMod = e.target.value.trim(); for (const el of $$('input.mod')) if (el !== e.target) el.value = S.rollMod; } });
@@ -1480,10 +1482,9 @@ function sheetView(a, { floating = false } = {}) {
       h('button', { class: 'avatar', title: t('picture'), onclick: () => pictureDialog(a) }, (d.token || d.portrait) ? h('img', { src: d.token || d.portrait, alt: '' }) : '+'),
       field(a, a, 'name', 'text', { class: 'title grow' })),
     h('div', { class: 'grid2' },
-      h('label', {}, bioLabel('class'), field(a, d.bio, 'class')), h('label', {}, bioLabel('element'), field(a, d.bio, 'element')),
-      h('label', {}, bioLabel('level'), field(a, d.bio, 'level', 'int', { min: 1, class: 'n' })),
+      // the bio fields the system defines (pass 5 §5.5); values of fields deleted since stay in the data, not shown
+      bioFields().map((f) => h('label', {}, bioLabel(f), f === 'level' ? field(a, d.bio, 'level', 'int', { min: 1, class: 'n' }) : field(a, d.bio, f))),
       h('label', { class: 'check', title: t('darkvisionHint') }, field(a, d, 'darkvision', 'bool'), t('darkvision')), // where "elemental" was
-      h('label', {}, bioLabel('race'), field(a, d.bio, 'race')),
       // the size of its tokens when placed (pass 5 §3.7)
       h('label', { title: t('tokenSizeHint') }, t('tokenSize'), (() => { const sel = h('select', { onchange: (e) => { d.tokenSize = Number(e.target.value); saveActor(a); } }, TOKEN_SIZES.map((v) => h('option', { value: v }, v))); sel.value = d.tokenSize ?? 1; return sel; })()),
       isGM() && h('label', { title: t('aliasHint') }, t('alias'), h('input', { type: 'text', class: 'code', value: a.alias ?? '', maxlength: 40, placeholder: t('aliasAuto'),
@@ -2440,6 +2441,29 @@ function systemLibrary() {
 }
 
 // ------------------------------------------------------------------ system editor (GM)
+/**
+ * The bio fields (pass 5 §5.5): add, rename (FR / EN), delete. "level" feeds the formulas (lvl): renamed, never deleted. A field the
+ * system's formulas use is refused by the server on save, with where. Sheets keep the values of deleted fields in their data.
+ */
+function bioEditor(draft) {
+  draft.labels ??= {}; draft.labels.bio ??= {};
+  draft.bio ??= ['race', 'class', 'element', 'level'].map((id) => ({ id }));
+  const idIn = h('input', { type: 'text', class: 'code idf', placeholder: 'id (age, origine...)', maxlength: 30 });
+  const addField = () => {
+    const id = idIn.value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z_]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!id) return; if (draft.bio.some((f) => f.id === id)) return toast(t('bioExists'));
+    draft.bio.push({ id }); draft.labels.bio[id] = { fr: idIn.value.trim(), en: idIn.value.trim() }; renderPanel();
+  };
+  return h('div', {},
+    h('div', { class: 'bio-labels' }, h('span'), h('b', {}, 'FR'), h('b', {}, 'EN'), h('span'),
+      draft.bio.map((f, i) => {
+        const lb = draft.labels.bio[f.id] ??= { ...(f.label ?? {}) };
+        const def = BIO_KEYS[f.id] ? t(BIO_KEYS[f.id]) : f.id;
+        return [h('code', { class: 'dim' }, f.id), txt(lb, 'fr', { maxlength: 40, placeholder: def }), txt(lb, 'en', { maxlength: 40, placeholder: def }),
+          h('button', { class: 'x', title: f.id === 'level' ? t('bioLevelLocked') : t('del'), disabled: f.id === 'level', onclick: () => { draft.bio.splice(i, 1); delete draft.labels.bio[f.id]; renderPanel(); } }, '×')];
+      })),
+    h('div', { class: 'line' }, idIn, h('button', { class: 'add', onclick: addField }, '+ ' + t('add'))));
+}
 function systemPanel() {
   if (!S.draft) { S.draft = structuredClone(S.system); S.draft.spells ??= { armedStat: 'foc', unarmedStat: 'int' }; S.draftBase = JSON.stringify(S.draft); }
   const draft = S.draft;
@@ -2488,10 +2512,7 @@ function systemPanel() {
     sec(t('statsEditor'), h('p', { class: 'hint' }, t('idHint')),
       draft.stats.map((s, i) => h('div', { class: 'formula-row' }, h('div', { class: 'line' }, txt(s, 'label', { class: 'grow' }), txt(s, 'id', { class: 'code idf' }), delBtn(draft.stats, i, draft.stats.length < 2)), aliasField(s))),
       addBtn(draft.stats, { id: 'new_stat', label: 'Stat', aliases: [] })),
-    sec(t('bioLabels'), h('p', { class: 'hint' }, t('bioLabelsHint')),
-      h('div', { class: 'bio-labels' }, h('span'), h('b', {}, 'FR'), h('b', {}, 'EN'),
-        Object.keys(BIO_KEYS).map((f) => { draft.labels ??= {}; draft.labels.bio ??= {}; const lb = draft.labels.bio[f] ??= {};
-          return [h('span', { class: 'dim' }, t(BIO_KEYS[f])), txt(lb, 'fr', { maxlength: 40, placeholder: t(BIO_KEYS[f]) }), txt(lb, 'en', { maxlength: 40 })]; }))),
+    sec(t('bioLabels'), h('p', { class: 'hint' }, t('bioLabelsHint')), bioEditor(draft)),
     sec(t('charRules'), h('div', { class: 'line' }, h('label', {}, t('baseStat'), numf(draft.character, 'baseStat')), h('label', {}, t('startPoints'), numf(draft.character, 'startPoints')), h('label', {}, t('startMax'), numf(draft.character, 'startMaxStat'))),
       h('div', { class: 'line' }, t('spellStats'), txt(draft.spells, 'armedStat', { class: 'code idf' }), txt(draft.spells, 'unarmedStat', { class: 'code idf' }))),
     sec(t('mapRules'), h('label', { title: t('moveSpeedHint') }, t('moveSpeed'),

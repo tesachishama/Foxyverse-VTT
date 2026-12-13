@@ -50,3 +50,21 @@ test('5.4 the GM resets every sheet\'s favors to their maximum; players cannot',
   assert.equal(r.changed, 2);
   for (const a of (await gm('GET', '/state')).body.actors) assert.equal(a.data.fav.cur, a.computed.derived.maxfav);
 });
+
+test('5.5 the GM edits the bio fields; a field used in a formula cannot be deleted (the message says where); sheets keep their values', async () => {
+  const sys = (await gm('GET', '/system')).body;
+  const a = (await gm('POST', '/actors', { name: 'Bard', data: { bio: { race: 'Gnome', element: 'Air', level: 2 } } })).body;
+  const without = { ...sys, bio: sys.bio.filter((f) => f.id !== 'element').concat([{ id: 'age' }]), labels: { bio: { ...sys.labels.bio, age: { fr: 'Âge', en: 'Age' } } } };
+  const r = await gm('PUT', '/system', without);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.bio.map((f) => f.id), ['race', 'class', 'level', 'age']);
+  const bard = (await gm('GET', '/state')).body.actors.find((x) => x.id === a.id);
+  assert.equal(bard.data.bio.element, 'Air'); assert.equal(bard.data.bio.age, '');
+  const noLevel = await gm('PUT', '/system', { ...r.body, bio: r.body.bio.filter((f) => f.id !== 'level') });
+  assert.equal(noLevel.status, 400); assert.match(noLevel.body.error, /level/);
+  const used = { ...r.body, derived: [...r.body.derived, { id: 'agebonus', label: 'Age bonus', aliases: [], formula: 'age + 1' }] };
+  assert.equal((await gm('PUT', '/system', used)).status, 200);
+  const gone = await gm('PUT', '/system', { ...used, bio: used.bio.filter((f) => f.id !== 'age') });
+  assert.equal(gone.status, 400); assert.match(gone.body.error, /"age".*derived agebonus/);
+  assert.equal((await pip('PUT', '/system', used)).status, 404);
+});

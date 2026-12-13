@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    bioExists: "Ce champ existe déjà", bioLevelLocked: "Le niveau sert dans les formules (lvl) : il peut être renommé, pas supprimé",
     resetFavors: "Réinitialiser les faveurs", resetFavorsHint: "Remet les faveurs de tous les PJ et PNJ de la table à leur maximum", confirmResetFavors: "Remettre les faveurs de tous les PJ et PNJ de la table à leur maximum ?", favorsReset: "Faveurs remises au maximum ({n} fiches)",
     favorFromTokenHint: "La faveur est prise sur la fiche du token sélectionné (une fiche que tu peux modifier)", favorNeedsToken: "Sélectionne d'abord un de tes tokens : sa fiche paie la faveur. Rien n'a été dépensé.", favorOneToken: "Sélectionne un seul token pour payer la faveur. Rien n'a été dépensé.", favorNotYours: "Ce token n'est pas à toi : la faveur doit venir d'une fiche que tu peux modifier. Rien n'a été dépensé.", favorNone: "{name} n'a plus de faveur. Rien n'a été dépensé.",
     multHint: "Multiplicateur : chaque coup multiplié (arrondi au supérieur), puis la défense retranchée. 0 immunisé, 0.5 résistant, 1 normal, 2 point faible", ignoreDef: "ignore les défenses", ignoreDefHint: "Sans réduction par la DP / DM", badMult: "Multiplicateur invalide (un nombre ≥ 0, ex. 0.5)", multImmune: "immunisé", multResist: "résistant", multNormal: "normal", multWeak: "point faible",
@@ -233,7 +234,7 @@ const DICT = {
     journalVisibleHint: "Montrer aux joueurs dans leur compendium",
     race: "Race",
     bioLabels: "Libellés de la bio",
-    bioLabelsHint: "Le nom des champs de la bio sur les fiches, dans chaque langue. Vide = le nom par défaut.",
+    bioLabelsHint: "Les champs de la bio des fiches : ajouter, renommer (dans chaque langue ; vide = le nom par défaut), supprimer. Le niveau ne se supprime pas (lvl dans les formules), ni un champ utilisé par une formule. Les fiches gardent la valeur d'un champ supprimé.",
     popOutSheet: "Ouvrir la fiche dans une fenêtre",
     pcs: "PJ",
     tokenShort: "Jeton",
@@ -268,6 +269,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    bioExists: "This field already exists", bioLevelLocked: "The level feeds the formulas (lvl): it can be renamed, not deleted",
     resetFavors: "Reset favors", resetFavorsHint: "Puts the favors of every PC and NPC of the table back to their maximum", confirmResetFavors: "Put the favors of every PC and NPC of the table back to their maximum?", favorsReset: "Favors back to their maximum ({n} sheets)",
     favorFromTokenHint: "The favor comes from the sheet of the selected token (a sheet you can edit)", favorNeedsToken: "Select one of your tokens first: its sheet pays the favor. Nothing was spent.", favorOneToken: "Select a single token to pay the favor. Nothing was spent.", favorNotYours: "This token is not yours: the favor must come from a sheet you can edit. Nothing was spent.", favorNone: "{name} has no favor left. Nothing was spent.",
     multHint: "Multiplier: each hit multiplied (rounded up), then the defense taken off. 0 immune, 0.5 resistant, 1 normal, 2 weak spot", ignoreDef: "ignores defenses", ignoreDefHint: "No reduction by DP / DM", badMult: "Invalid multiplier (a number ≥ 0, e.g. 0.5)", multImmune: "immune", multResist: "resistant", multNormal: "normal", multWeak: "weak spot",
@@ -419,7 +421,7 @@ const DICT = {
     journalVisibleHint: "Show to players in their compendium",
     race: "Race",
     bioLabels: "Bio labels",
-    bioLabelsHint: "The names of the sheet's bio fields, in each language. Empty = the default name.",
+    bioLabelsHint: "The bio fields of the sheets: add, rename (in each language; empty = the default name), delete. The level cannot be deleted (lvl in formulas), nor a field a formula uses. Sheets keep the value of a deleted field.",
     popOutSheet: "Open the sheet in a window",
     pcs: "PCs",
     tokenShort: "Token",

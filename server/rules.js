@@ -18,10 +18,26 @@ const REQUIRED_DERIVED = ['maxhp', 'maxmp', 'maxfav', 'act'];
 /** The bio part of a sheet and its labels, renamed per language in the system editor (ROADMAP 3 §2.8). */
 export const BIO_FIELDS = ['race', 'class', 'element', 'level'];
 export const BIO_LABELS = { race: { fr: 'Race', en: 'Race' }, class: { fr: 'Classe', en: 'Class' }, element: { fr: 'Élément', en: 'Element' }, level: { fr: 'Niveau', en: 'Level' } };
-function cleanLabels(raw) {
-  const bio = {};
-  for (const f of BIO_FIELDS) bio[f] = Object.fromEntries(['fr', 'en'].map((l) => [l, str(raw?.bio?.[f]?.[l], 40).trim() || BIO_LABELS[f][l]]));
-  return { bio };
+/**
+ * The bio fields of the system (pass 5 §5.5): the GM adds, renames and deletes them. raw.bio is the list (order and ids); their names in
+ * each language are in raw.labels.bio (ROADMAP 3 §2.8; a name given in the list is used when labels has none). "level" is always there
+ * (formulas read it as lvl): it can be renamed, never deleted. Systems saved before have no list: race, class, element, level.
+ * Returns { bio: [{ id, label: { fr, en } }], labels: { bio: { id: { fr, en } } } }.
+ */
+function cleanBio(raw) {
+  const list = Array.isArray(raw.bio) ? raw.bio : BIO_FIELDS.map((id) => ({ id }));
+  if (list.length > 20) throw new Error('bio: at most 20 fields');
+  const seen = new Set(), bio = [];
+  for (const f of list) {
+    const id = norm(typeof f === 'string' ? f : f?.id ?? '').trim();
+    if (!WORD.test(id) || id.length > 30) throw new Error(`bio field "${id}": names use letters and underscores only (30 at most)`);
+    if (seen.has(id)) throw new Error(`bio field "${id}" is there twice`);
+    seen.add(id);
+    const label = Object.fromEntries(['fr', 'en'].map((l) => [l, str(raw.labels?.bio?.[id]?.[l], 40).trim() || str(f?.label?.[l], 40).trim() || BIO_LABELS[id]?.[l] || id]));
+    bio.push({ id, label });
+  }
+  if (!seen.has('level')) throw new Error('bio: the "level" field cannot be deleted (formulas use it as lvl); rename it instead');
+  return { bio, labels: { bio: Object.fromEntries(bio.map((f) => [f.id, f.label])) } };
 }
 /**
  * The GM's manual mode (ROADMAP 3 §2.3): per sheet, typed values win over the formulas. null = the formula.
@@ -111,14 +127,37 @@ export function validateSystem(raw) {
   const rules = (raw.rules ?? []).slice(0, 100).map((r) => ({ title: str(r.title, 100), body: str(r.body, 20000) }));
   // pass 5 §2.3: how fast tokens run along their way on the map, in cells a second (tables saved before have none: the default)
   const sp = Number(raw.moveSpeed), moveSpeed = raw.moveSpeed != null && raw.moveSpeed !== '' && Number.isFinite(sp) ? Math.min(60, Math.max(0.5, Math.round(sp * 10) / 10)) : MOVE_SPEED;
-  return { id: norm(raw.id || 'custom'), name: str(raw.name || 'Custom system', 60), version: int(raw.version ?? 1, 0, 1e6), stats, character, spells, derived, quickRolls, rollTypes, knowledgeTiers: tiers, rules, labels: cleanLabels(raw.labels), moveSpeed };
+  const { bio, labels } = cleanBio(raw);
+  return { id: norm(raw.id || 'custom'), name: str(raw.name || 'Custom system', 60), version: int(raw.version ?? 1, 0, 1e6), stats, character, spells, derived, quickRolls, rollTypes, knowledgeTiers: tiers, rules, bio, labels, moveSpeed };
+}
+
+/**
+ * Where the system's formulas use a name (pass 5 §5.5: a bio field used in a formula cannot be deleted): ["derived maxhp", "quick roll speed"].
+ * "level" counts as used by every formula reading lvl (and its aliases).
+ */
+export function formulaUses(sys, name) {
+  const want = name === 'level' ? new Set(BUILTIN.lvl) : new Set([norm(name)]), where = [];
+  const uses = (f) => { try { const p = parseFormula(f); return namesIn([p.main, p.cmp?.rhs, ...p.clamps.map((c) => c.e)]).some((n) => want.has(n)); } catch { return false; } };
+  for (const d of sys.derived ?? []) if (uses(d.formula)) where.push(`derived ${d.id}`);
+  for (const q of sys.quickRolls ?? []) if (uses(q.formula)) where.push(`quick roll ${q.id}`);
+  return where;
+}
+/** The variable names of parsed formula nodes. */
+function namesIn(nodes, out = []) {
+  for (const n of nodes) {
+    if (!n || typeof n !== 'object') continue;
+    if (Array.isArray(n)) { namesIn(n, out); continue; }
+    if (n.k === 'var') out.push(n.name);
+    namesIn(Object.values(n), out);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- actors
 export function defaultActorData(sys) {
   const stats = {};
   sys.stats.forEach((s) => { stats[s.id] = { base: sys.character.baseStat, passive: 0 }; });
-  const data = { bio: { race: '', class: '', element: '', level: 1 }, stats, hp: { cur: 0, temp: 0 }, mp: { cur: 0 }, fav: { cur: 0 },
+  const data = { bio: Object.fromEntries((sys.bio ?? BIO_FIELDS.map((id) => ({ id }))).map((f) => [f.id, f.id === 'level' ? 1 : ''])), stats, hp: { cur: 0, temp: 0 }, mp: { cur: 0 }, fav: { cur: 0 },
     bonact: 0, bonspe: 0, darkvision: false, hideName: false, hideImage: false, talents: [], spells: [], items: [], currency: { pc: 0, pa: 0, po: 0 }, notes: '' };
   return fillResources(sys, data);
 }
@@ -159,7 +198,7 @@ export function sanitizeActorData(raw, sys) {
   const list = (a, fn) => (Array.isArray(a) ? a.slice(0, 200).map(fn) : []);
   const statIds = new Set(sys.stats.map((s) => s.id));
   return {
-    bio: { race: str(r.bio?.race, 60), class: str(r.bio?.class, 60), element: str(r.bio?.element, 60), level: int(r.bio?.level ?? 1, 1, 999) },
+    bio: cleanActorBio(r.bio, sys),
     portrait: /^\/uploads\/[a-f0-9]{64}\.(png|jpg|webp|gif)$/.test(r.portrait ?? '') ? r.portrait : '',
     token: /^\/uploads\/[a-f0-9]{64}\.(png|jpg|webp|gif)$/.test(r.token ?? '') ? r.token : '', // round framed picture for the map and chat (default: cropped from the portrait)
     stats,
@@ -189,6 +228,18 @@ export function sanitizeActorData(raw, sys) {
     currency: { pc: int(r.currency?.pc, 0, 1e12), pa: int(r.currency?.pa, 0, 1e12), po: int(r.currency?.po, 0, 1e12) },
     notes: str(r.notes, 20000),
   };
+}
+
+/**
+ * A sheet's bio (pass 5 §5.5): the system's fields, plus the values of fields the GM deleted since (kept in the data, not shown, so that
+ * nothing is lost if the field comes back). level is a whole number; the others are text.
+ */
+function cleanActorBio(raw, sys) {
+  const r = raw && typeof raw === 'object' ? raw : {}, out = {};
+  for (const f of sys.bio ?? BIO_FIELDS.map((id) => ({ id }))) out[f.id] = f.id === 'level' ? int(r.level ?? 1, 1, 999) : str(r[f.id], 60);
+  out.level ??= int(r.level ?? 1, 1, 999);
+  for (const [k, v] of Object.entries(r).slice(0, 40)) if (!(k in out) && WORD.test(k) && (typeof v === 'string' || typeof v === 'number')) out[k] = str(v, 60);
+  return out;
 }
 
 /** Stat totals, defenses, derived values and the variable table formulas run against. */

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { db, UPLOAD_DIR, DATA_DIR, getSystem, setSystem, forgetSystem, loadDefaultSystem } from './db.js';
 import { parseCommand, evaluate, evaluateStatic, FormulaError } from './engine.js';
-import { validateSystem, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, tokenImage, resourceMaxes, followMax, fillResources } from './rules.js';
+import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, tokenImage, resourceMaxes, followMax, fillResources } from './rules.js';
 import { logServerError } from './log.js';
 import { diffSystems } from './sysdiff.js';
 import { parseNarration, uniqueAlias, aliasFrom, NARRATOR } from './narration.js';
@@ -1124,6 +1124,13 @@ function changeSystem(table, next) {
 tbl('GET', '/system', 'player', ({ table }) => getSystem(table.id));
 tbl('PUT', '/system', 'gm', ({ table, body }) => {
   let sys; try { sys = validateSystem(body); } catch (e) { throw bad(e.message); }
+  // pass 5 §5.5: a bio field the system's formulas use cannot be deleted (the sheets keep the values of the others in their data)
+  const kept = new Set(sys.bio.map((f) => f.id));
+  for (const f of getSystem(table.id).bio ?? []) {
+    if (kept.has(f.id)) continue;
+    const where = formulaUses(sys, f.id);
+    if (where.length) throw bad(`The bio field "${f.id}" cannot be deleted: it is used in ${where.join(', ')}`);
+  }
   return changeSystem(table, sys);
 });
 tbl('POST', '/system/reset', 'gm', ({ table }) => changeSystem(table, loadDefaultSystem()));
