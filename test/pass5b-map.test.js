@@ -59,3 +59,16 @@ test('3.6 journal entries pinned on the map: a player only gets the pins of entr
   assert.deepEqual((await g('GET', '/state')).body.scenes.find((x) => x.id === sc.id).pins.map((p) => p.journalId), [secret.id]);
   sse.close();
 });
+
+test('3.7 the token size of a sheet and of a journal entry is kept and used when the token is put down', async () => {
+  const sc = (await gm('POST', '/scenes', { name: 'Sz' })).body;
+  const a = (await gm('POST', '/actors', { name: 'Ogre' })).body;
+  assert.equal(a.data.tokenSize, 1);
+  const big = (await gm('PATCH', `/actors/${a.id}`, { data: { ...a.data, tokenSize: 2 } })).body;
+  assert.equal(big.data.tokenSize, 2);
+  assert.equal((await gm('POST', '/tokens', { sceneId: sc.id, actorId: a.id, x: 100, y: 100 })).body.size, 2);
+  assert.equal((await gm('POST', '/tokens', { sceneId: sc.id, actorId: a.id, x: 100, y: 100, size: 1 })).body.size, 1); // asked for: wins
+  const j = (await gm('POST', '/journals', { title: 'Big map note', tokenSize: 3 })).body;
+  assert.equal(j.tokenSize, 3);
+  assert.equal((await gm('PATCH', `/journals/${j.id}`, { tokenSize: 0.5 })).body.tokenSize, 0.5);
+});

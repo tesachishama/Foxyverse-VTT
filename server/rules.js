@@ -167,6 +167,7 @@ export function sanitizeActorData(raw, sys) {
     mp: { cur: int(r.mp?.cur, 0, 999999) },
     fav: { cur: int(r.fav?.cur, 0, 999) },
     bonact: int(r.bonact, -99, 99), bonspe: int(r.bonspe, -999, 999),
+    tokenSize: Math.min(10, Math.max(0.25, Number(r.tokenSize) || 1)), // the size of its tokens when placed, in cells (pass 5 §3.7)
     darkvision: r.darkvision === true, // sees its whole vision zone without light (in black and white where it is dark)
     hideName: r.hideName === true, hideImage: r.hideImage === true, // the GM hides this NPC's name / picture from players (ROADMAP 4 §4.5-4.6; only the GM changes them)
     manual: cleanManual(r.manual), // the GM's manual mode: typed maxima, actions and defenses (only the GM changes it, see server/index.js)

@@ -91,7 +91,7 @@ const isPlayerCharacter = (t) => !!t.actor_id && !!db.prepare("SELECT 1 FROM act
 const soundView = (s) => { const yt = youtubeId(s.url), kind = !yt ? 'file' : s.live ? 'radio' : 'youtube';
   return { id: s.id, name: s.name, url: kind === 'file' ? s.url : youtubeUrl(yt), loop: !!s.loop, volume: s.volume, kind, ...(s.origin ? { origin: s.origin } : {}),
     group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created }; };
-const journalView = (j, u = GM) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), created: j.created, updated: j.updated, ...(u.role === 'gm' ? { campaignId: j.campaign_id ?? null } : {}) });
+const journalView = (j, u = GM) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), created: j.created, updated: j.updated, ...(u.role === 'gm' ? { campaignId: j.campaign_id ?? null } : {}) });
 const canSeeJournal = (u, j) => { const v = jparse(j.visibility, 'gm'); return u.role === 'gm' || v === 'all' || (Array.isArray(v) && v.includes(u.id)); };
 // ---- compendium entries (items and spells). They link to sheets by kind + name, case-insensitive.
 const compKey = (name) => String(name ?? '').trim().toLowerCase();
@@ -676,6 +676,7 @@ tbl('POST', '/tokens', 'gm', ({ table, by, body }) => {
   const scene = inTable('scenes', body.sceneId, table.id); if (!scene) throw bad('Unknown scene');
   const actor = body.actorId ? inTable('actors', body.actorId, table.id) : null;
   const portrait = actor ? tokenImage(jparse(actor.data, {})) : null;
+  if (body.size === undefined && actor) body.size = jparse(actor.data, {}).tokenSize ?? 1; // the sheet's token size (pass 5 §3.7)
   const r = db.prepare('INSERT INTO tokens (scene_id, name, x, y, size, image, color, actor_id, hidden, vision, light, sight, life) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
     scene.id, String(body.name ?? actor?.name ?? 'Token').slice(0, 60), num(body.x, scene.width / 2), num(body.y, scene.height / 2),
     Math.min(10, Math.max(0.25, num(body.size, 1))), imgUrl(body.image) ?? portrait, color(body.color), actor?.id ?? null, body.hidden ? 1 : 0,
@@ -1189,10 +1190,13 @@ tbl('POST', '/journals', 'gm', ({ table, body }) => {
   const t = now();
   const r = db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)').run(table.id, String(body.title ?? 'Untitled').slice(0, 120) || 'Untitled', String(body.body ?? '').slice(0, 50000), imgUrl(body.image), JSON.stringify(cleanVis(body.visibility)), t, t,
     body.campaignId !== undefined ? campaignId(body.campaignId) : table.campaign_id ?? null); // tagged with the table's campaign unless told otherwise
+  if (body.tokenSize !== undefined) db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(tokenSizeOf(body.tokenSize), r.lastInsertRowid);
   const row = getRow('journals', r.lastInsertRowid); pushJournal(row);
   return journalView(row);
 });
+const tokenSizeOf = (v, d = 1) => Math.min(10, Math.max(0.25, num(v, d)));
 function patchJournal(cur, body) {
+  if (body.tokenSize !== undefined) db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(tokenSizeOf(body.tokenSize), cur.id); // pass 5 §3.7
   db.prepare('UPDATE journals SET title=?, body=?, image=?, visibility=?, campaign_id=?, updated=? WHERE id=?').run(
     body.title !== undefined ? String(body.title).slice(0, 120) || cur.title : cur.title, body.body !== undefined ? String(body.body).slice(0, 50000) : cur.body,
     body.image !== undefined ? imgUrl(body.image) : cur.image, body.visibility !== undefined ? JSON.stringify(cleanVis(body.visibility)) : cur.visibility,
@@ -1222,6 +1226,7 @@ tbl('POST', '/journals/import', 'gm', ({ table, body }) => {
   if (src.table_id === table.id) throw bad('Already in this table');
   const t = now();
   const r = db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)').run(table.id, src.title, src.body, src.image, '"gm"', t, t, src.campaign_id ?? table.campaign_id ?? null);
+  db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(src.token_size ?? 1, r.lastInsertRowid);
   const row = getRow('journals', r.lastInsertRowid); pushJournal(row);
   return journalView(row);
 });
@@ -1572,7 +1577,7 @@ function tableData(table) {
       image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0 })),
     actors: actors.map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto, shown: !!a.shown, campaignId: a.campaign_id ?? null, perms: permsOf(a.id) })),
     chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
-    journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
+    journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
     compendium: comp.map((c) => ({ id: c.id, kind: c.kind, name: c.name, data: jparse(c.data, {}), visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, sourceId: c.source_id, sourceUpdated: c.source_updated, created: c.created, updated: c.updated })),
     sounds: all('SELECT * FROM sounds WHERE table_id = ? ORDER BY id').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created, live: !!s.live, origin: s.origin ?? null })),
     // ROADMAP 4 §5.2: the shared notes, the GM's and every player's private notes (owner: 'shared', 'gm' or the slot id)
@@ -1594,9 +1599,10 @@ function insertActors(tableId, sys, actors, campOf, { keepShown = true } = {}) {
   return map;
 }
 function insertJournal(tableId, j, visibility, campaign) {
-  const t = now();
-  return db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)')
+  const t = now(), id = db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)')
     .run(tableId, String(j?.title ?? 'Untitled').slice(0, 120) || 'Untitled', String(j?.body ?? '').slice(0, 50000), safe(() => imgUrl(j?.image)), JSON.stringify(visibility), Number(j?.created) || t, Number(j?.updated) || t, campaign).lastInsertRowid;
+  db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(tokenSizeOf(j?.tokenSize), id); // older files have none: 1
+  return id;
 }
 function insertSound(tableId, s) {
   const url = safe(() => soundSource(s?.url)); if (!url) return;

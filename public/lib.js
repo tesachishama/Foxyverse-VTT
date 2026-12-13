@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    tokenSize: "Taille du token", tokenSizeHint: "Taille (en cases) du token quand on le pose sur la carte",
     sel_pins: "Entrées de journal", pinOnMap: "Épingler sur la carte", pinStyle: "Forme", pinPin: "Épingle", pinToken: "Token", pinHint: "Clic sur la carte : poser l'entrée (Échap : annuler). Les joueurs ne la voient que s'ils peuvent lire l'entrée.", pinTitle: "Entrée de journal", openEntry: "Ouvrir", noScene: "Aucune scène affichée",
     toolRuler: "Règle", rulerHint: "glisser pour mesurer en cases, clic : étape, double-clic / clic droit / Échap : finir ; les autres la voient",
     wallsCount: "{n} murs", mixed: "mixte",
@@ -255,6 +256,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    tokenSize: "Token size", tokenSizeHint: "Size (in cells) of the token when it is put on the map",
     sel_pins: "Journal entries", pinOnMap: "Pin on the map", pinStyle: "Look", pinPin: "Pin", pinToken: "Token", pinHint: "Click on the map to put the entry down (Esc: cancel). Players only see it if they may read the entry.", pinTitle: "Journal entry", openEntry: "Open", noScene: "No scene on screen",
     toolRuler: "Ruler", rulerHint: "drag to measure in cells, click: a step, double-click / right click / Esc: end; the others see it",
     wallsCount: "{n} walls", mixed: "mixed",

@@ -1394,6 +1394,8 @@ function sheetView(a, { floating = false } = {}) {
       h('label', {}, bioLabel('level'), field(a, d.bio, 'level', 'int', { min: 1, class: 'n' })),
       h('label', { class: 'check', title: t('darkvisionHint') }, field(a, d, 'darkvision', 'bool'), t('darkvision')), // where "elemental" was
       h('label', {}, bioLabel('race'), field(a, d.bio, 'race')),
+      // the size of its tokens when placed (pass 5 §3.7)
+      h('label', { title: t('tokenSizeHint') }, t('tokenSize'), (() => { const sel = h('select', { onchange: (e) => { d.tokenSize = Number(e.target.value); saveActor(a); } }, TOKEN_SIZES.map((v) => h('option', { value: v }, v))); sel.value = d.tokenSize ?? 1; return sel; })()),
       isGM() && h('label', { title: t('aliasHint') }, t('alias'), h('input', { type: 'text', class: 'code', value: a.alias ?? '', maxlength: 40, placeholder: t('aliasAuto'),
         onchange: guard(async (e) => { if (pending.has(a.id)) await saveNow(a); const r = await api('PATCH', '/actors/' + a.id, { alias: e.target.value }); a.alias = r.alias; e.target.value = r.alias; }) })),
       // the GM hides an NPC's name / picture from players (ROADMAP 4 §4.5-4.6): the server masks them in everything it sends to players
@@ -1489,9 +1491,10 @@ function sheetView(a, { floating = false } = {}) {
 function placeToken(a) {
   const sc = viewScene(); if (!isGM() || !sc) return;
   toast(t('placeTokenHint'), false);
-  map.place({ name: a.name, image: a.data.token || a.data.portrait || null, color: '#eba5ff', size: 1, hidden: false },
+  const size = Number(a.data.tokenSize) || 1; // the sheet's token size (pass 5 §3.7)
+  map.place({ name: a.name, image: a.data.token || a.data.portrait || null, color: '#eba5ff', size, hidden: false },
     guard(async ({ x, y }) => {
-      const tok = await api('POST', '/tokens', { sceneId: sc.id, actorId: a.id, name: a.name, x, y });
+      const tok = await api('POST', '/tokens', { sceneId: sc.id, actorId: a.id, name: a.name, x, y, size });
       upsert(S.tokens, tok); setSelection(new Set([tok.id]), []);
     }));
 }
@@ -1942,7 +1945,7 @@ function pinJournal(j, style) {
   });
 }
 function journalForm(j) {
-  const d = { title: j.title, body: j.body, image: j.image, campaignId: j.campaignId ?? null, mode: j.visibility === 'all' ? 'all' : Array.isArray(j.visibility) ? 'custom' : 'gm', users: Array.isArray(j.visibility) ? [...j.visibility] : [] };
+  const d = { title: j.title, body: j.body, image: j.image, tokenSize: j.tokenSize ?? 1, campaignId: j.campaignId ?? null, mode: j.visibility === 'all' ? 'all' : Array.isArray(j.visibility) ? 'custom' : 'gm', users: Array.isArray(j.visibility) ? [...j.visibility] : [] };
   const players = S.users.filter((u) => u.role === 'player');
   const vis = () => (d.mode === 'custom' ? d.users : d.mode);
   const modeSel = h('select', { onchange: (e) => { d.mode = e.target.value; renderPanel2(); } }, h('option', { value: 'gm' }, t('visGM')), h('option', { value: 'all' }, t('visAll')), h('option', { value: 'custom' }, t('visCustom')));
@@ -1957,9 +1960,10 @@ function journalForm(j) {
     h('input', { type: 'text', class: 'title', value: d.title, oninput: (e) => { d.title = e.target.value; } }),
     img, createEditor({ key: `journalform:${j.id}`, form: true, value: d.body, rows: 14, rollTypes, onInput: (v) => { d.body = v; } }),
     h('div', { class: 'line' }, t('visibility'), modeSel), picks,
+    h('div', { class: 'line', title: t('tokenSizeHint') }, t('tokenSize'), (() => { const sel = h('select', { onchange: (e) => { d.tokenSize = Number(e.target.value); } }, TOKEN_SIZES.map((v) => h('option', { value: v }, v))); sel.value = d.tokenSize; return sel; })()),
     h('div', { class: 'line' }, t('campaign'), (() => { const sel = h('select', { onchange: (e) => { d.campaignId = e.target.value ? Number(e.target.value) : null; } }, h('option', { value: '' }, t('noCampaign')), S.campaigns.map((c) => h('option', { value: c.id }, c.name))); sel.value = d.campaignId ?? ''; return sel; })()),
     h('div', { class: 'line' },
-      h('button', { class: 'primary', onclick: guard(async () => { const r = await api('PATCH', '/journals/' + j.id, { title: d.title, body: d.body, image: d.image, visibility: vis(), campaignId: d.campaignId }); upsert(S.journals, r); S.journalEdit = false; renderPanel(); }) }, t('save')),
+      h('button', { class: 'primary', onclick: guard(async () => { const r = await api('PATCH', '/journals/' + j.id, { title: d.title, body: d.body, image: d.image, tokenSize: d.tokenSize, visibility: vis(), campaignId: d.campaignId }); upsert(S.journals, r); S.journalEdit = false; renderPanel(); }) }, t('save')),
       h('button', { onclick: () => { S.journalEdit = false; renderPanel(); } }, t('back'))));
 }
 /** What the GM shows with the eye: a whole journal entry, or an NPC's portrait and name (click the picture to see it big). */
