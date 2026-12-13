@@ -228,6 +228,10 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'r5actions'").get()) {
   db.exec('COMMIT');
 }
 
+// pass 5 §3.3: a map of the library (a scene outside tables) can belong to one or more campaigns
+db.exec(`CREATE TABLE IF NOT EXISTS scene_campaigns (scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+  campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE, PRIMARY KEY (scene_id, campaign_id))`);
+
 const systems = new Map(); // table id -> parsed system (cache)
 export function getSystem(tableId) {
   if (!systems.has(tableId)) {

@@ -131,6 +131,7 @@ async function adminHome() {
     const r = await api('POST', '/scenes', await newSceneBody(mapName.value || t('newMap'), mapFile.files[0]));
     location.assign('/admin?map=' + r.id);
   });
+  const mapFilter = String(readJSON(storage(), 'mapCampaign', '') ?? '');
   const copySel = (m) => tables.length > 0 && h('select', { onchange: guard(async (e) => {
     if (!e.target.value) return;
     await request('POST', `/admin/api/scenes/${m.id}/copy`, { table: e.target.value });
@@ -174,8 +175,15 @@ async function adminHome() {
         h('span', { class: 'dim' }, new Date(x.updated).toLocaleDateString()),
         h('button', { class: 'x', title: t('del'), onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await request('DELETE', `/admin/api/systems/${x.id}`); reload(); }) }, '×'))))),
     h('section', { class: 'sec' }, h('h3', {}, t('mapLibrary')), h('p', { class: 'hint' }, t('mapHint')),
-      h('ul', { class: 'list' }, scenes.map((m) => h('li', { class: 'line card' },
-        h('a', { class: 'grow', href: '/admin?map=' + m.id }, h('b', {}, m.name), m.width > 0 && h('span', { class: 'dim' }, ` ${m.width}×${m.height}`)),
+      // pass 5 §3.3: maps belong to campaigns; the library filters on one (remembered in this browser)
+      campaigns.length > 0 && h('div', { class: 'line' }, h('span', { class: 'dim' }, t('mapFilter')), (() => {
+        const sel = h('select', { onchange: (e) => { writeJSON(storage(), 'mapCampaign', e.target.value); reload(); } },
+          h('option', { value: '' }, t('allCampaigns')), h('option', { value: 'none' }, t('noCampaign')), campaigns.map((c) => h('option', { value: c.id }, c.name)));
+        sel.value = mapFilter; return sel; })()),
+      h('ul', { class: 'list' }, scenes.filter((m) => mapInCampaign(m, mapFilter)).map((m) => h('li', { class: 'line card' },
+        h('a', { class: 'grow', href: '/admin?map=' + m.id }, h('b', {}, m.name), m.width > 0 && h('span', { class: 'dim' }, ` ${m.width}×${m.height}`),
+          m.campaignIds?.length > 0 && h('span', { class: 'dim' }, ' · ' + m.campaignIds.map((id) => campaigns.find((c) => c.id === id)?.name).filter(Boolean).join(', '))),
+        campaigns.length > 0 && mapCampaignPick(m, campaigns, reload),
         copySel(m),
         h('a', { class: 'button', href: '/admin?map=' + m.id }, t('editMap')),
         h('button', { class: 'x', title: t('del'), onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await request('DELETE', `/admin/api/library/scenes/${m.id}`); reload(); }) }, '×')))),
@@ -183,6 +191,17 @@ async function adminHome() {
       h('div', { class: 'line' }, uvttButton('/admin/api/library/scenes/uvtt', () => mapName.value.trim(), (r) => location.assign('/admin?map=' + r.id))))));
 }
 
+/** A library map in the campaign filter ('' all, 'none' maps of no campaign, else a campaign id). */
+const mapInCampaign = (m, f) => !f || (f === 'none' ? !m.campaignIds?.length : (m.campaignIds ?? []).includes(Number(f)));
+/** The campaigns of a library map (pass 5 §3.3): ticks, saved at once. */
+function mapCampaignPick(m, campaigns, done) {
+  const cur = m.campaignIds ?? [];
+  return h('details', { class: 'multi' }, h('summary', {}, `${t('campaigns')} (${cur.length})`),
+    campaigns.map((c) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cur.includes(c.id), onchange: guard(async (e) => {
+      const next = e.target.checked ? [...new Set([...(m.campaignIds ?? []), c.id])] : (m.campaignIds ?? []).filter((x) => x !== c.id);
+      const r = await request('PATCH', `/admin/api/library/scenes/${m.id}`, { campaignIds: next }); m.campaignIds = r.campaignIds; done?.(r);
+    }) }), c.name)));
+}
 /** Send an archive file as it is (streamed by the browser); errors come back as a message. */
 async function sendArchive(url, file) {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file });
@@ -212,9 +231,9 @@ const packDialog = guard(async (c) => {
 /** "/admin?map=<id>": the map editor of the library (walls, lights...), without the game tools. */
 async function mapEditor(id) {
   setApiBase('/admin/api/library', '/admin/api/upload');
-  const [{ scenes }, { tables }] = await Promise.all([request('GET', '/admin/api/library'), request('GET', '/admin/api/tables')]);
+  const [{ scenes }, { tables }, { campaigns }] = await Promise.all([request('GET', '/admin/api/library'), request('GET', '/admin/api/tables'), request('GET', '/admin/api/campaigns')]);
   Object.assign(S, { mapMode: true, tab: 'map', me: { id: 0, name: 'MJ', role: 'gm' }, scenes, scene: null, tokens: [], actors: [], chat: [], users: [],
-    sounds: [], playing: [], journals: [], compendium: [], allTables: tables });
+    sounds: [], playing: [], journals: [], compendium: [], allTables: tables, campaigns });
   S.viewId = scenes.some((x) => x.id === id) ? id : scenes[0]?.id ?? null;
   document.title = `${t('mapLibrary')} · Foxyverse VTT`;
   buildShell();
@@ -1615,7 +1634,14 @@ function libraryPicker() {
     const r = await request('POST', `/admin/api/scenes/${e.target.value}/copy`, { table: S.table.slug });
     S.viewId = r.id; await loadState(); renderAll();
   }) }, h('option', { value: '' }, t('fromLibrary')));
-  request('GET', '/admin/api/library').then(({ scenes }) => { if (scenes.length) add(sel, scenes.map((m) => h('option', { value: m.id }, m.name))); else sel.remove(); }).catch(() => sel.remove());
+  // pass 5 §3.3: the maps of this table's campaign come first
+  request('GET', '/admin/api/library').then(({ scenes }) => {
+    if (!scenes.length) return sel.remove();
+    const camp = S.table?.campaignId, ours = camp ? scenes.filter((m) => (m.campaignIds ?? []).includes(camp)) : [];
+    const opt = (m) => h('option', { value: m.id }, m.name);
+    if (ours.length) add(sel, h('optgroup', { label: S.campaigns.find((c) => c.id === camp)?.name ?? t('campaign') }, ours.map(opt)), h('optgroup', { label: t('otherMaps') }, scenes.filter((m) => !ours.includes(m)).map(opt)));
+    else add(sel, scenes.map(opt));
+  }).catch(() => sel.remove());
   return sel;
 }
 const playerUrl = () => `${location.origin}/${S.table.slug}`;
@@ -1692,6 +1718,7 @@ function mapPanel() {
   return h('div', { class: 'pad' }, back,
     h('section', { class: 'sec' }, h('h3', {}, t('mapName')),
       h('input', { type: 'text', class: 'title', value: sc.name, maxlength: 80, onchange: (e) => { sceneEdit({ name: e.target.value }, { undoable: false }); renderHud(); } }),
+      S.campaigns.length > 0 && h('div', { class: 'line' }, h('span', { class: 'dim' }, t('campaigns')), mapCampaignPick(sc, S.campaigns, () => renderPanel('map'))),
       sceneSettings(sc), S.allTables.length > 0 && h('div', { class: 'line' }, copySel)));
 }
 

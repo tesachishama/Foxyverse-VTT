@@ -49,7 +49,14 @@ const inTable = (table, id, tableId) => { const r = getRow(table, id); return r 
 const tokenInTable = (id, tableId) => db.prepare('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE t.id = ? AND s.table_id = ?').get(idOf(id), tableId);
 const tableBySlug = (slug) => db.prepare('SELECT * FROM game_tables WHERE slug = ?').get(String(slug ?? ''));
 const tableView = (t) => ({ slug: t.slug, name: t.name, listed: !!t.listed, frozen: !!t.frozen });
-const sceneView = (s) => ({ id: s.id, name: s.name, image: s.image, width: s.width, height: s.height, grid: s.grid, ox: s.ox, oy: s.oy, active: !!s.active,
+/** The campaigns a library map belongs to (pass 5 §3.3). */
+const mapCampaignIds = (sceneId) => db.prepare('SELECT campaign_id FROM scene_campaigns WHERE scene_id = ? ORDER BY campaign_id').all(sceneId).map((r) => r.campaign_id);
+function setMapCampaigns(sceneId, list) {
+  const known = new Set(db.prepare('SELECT id FROM campaigns').all().map((r) => r.id));
+  db.prepare('DELETE FROM scene_campaigns WHERE scene_id = ?').run(sceneId);
+  for (const id of new Set((Array.isArray(list) ? list : []).map(idOf))) if (known.has(id)) db.prepare('INSERT INTO scene_campaigns (scene_id, campaign_id) VALUES (?,?)').run(sceneId, id);
+}
+const sceneView = (s) => ({ id: s.id, name: s.name, ...(s.table_id == null ? { campaignIds: mapCampaignIds(s.id) } : {}), image: s.image, width: s.width, height: s.height, grid: s.grid, ox: s.ox, oy: s.oy, active: !!s.active,
   nogrid: !!s.nogrid, images: jparse(s.images, []),
   fog: !!s.fog, dark: !!s.dark, sharedVision: !!s.shared, explore: !!s.explore, tps: jparse(s.tps, []), walls: jparse(s.walls, []).map(normWall), lights: jparse(s.lights, []).map((l) => ({ kind: 'light', playersWin: false, ...l })), reveal: jparse(s.reveal, []) });
 /** Shown dead (black and white, 50 %, no vision) for everyone: forced by the GM, or automatically when the linked sheet is at 0 HP or less. */
@@ -635,15 +642,18 @@ admin('POST', '/library/scenes/uvtt', ({ req, url }) => importUvtt(req, url, nul
 // The map library: maps prepared outside any table (walls, lights...), copied into tables.
 const libScene = (id) => { const s = getRow('scenes', id); if (!s || s.table_id != null) throw notFound(); return s; };
 admin('GET', '/library', () => ({ scenes: db.prepare('SELECT * FROM scenes WHERE table_id IS NULL ORDER BY name').all().map(sceneView) }));
-admin('POST', '/library/scenes', ({ body }) => sceneView(insertScene(null, sceneFields(body))));
-admin('PATCH', '/library/scenes/:id', ({ params, body }) => updateScene(libScene(params.id), body));
+admin('POST', '/library/scenes', ({ body }) => { const s = insertScene(null, sceneFields(body)); if (body.campaignIds !== undefined) setMapCampaigns(s.id, body.campaignIds); return sceneView(s); });
+admin('PATCH', '/library/scenes/:id', ({ params, body }) => { const s = libScene(params.id); if (body.campaignIds !== undefined) setMapCampaigns(s.id, body.campaignIds); return updateScene(s, body); });
 admin('DELETE', '/library/scenes/:id', ({ params }) => { db.prepare('DELETE FROM scenes WHERE id = ?').run(libScene(params.id).id); return { ok: true }; });
 /** Copy any map (library or table) into a table, or into the library when "table" is empty. Tokens are not copied. */
 admin('POST', '/scenes/:id/copy', ({ params, body }) => {
   const src = getRow('scenes', params.id); if (!src) throw notFound();
   const target = body.table ? tableBySlug(body.table) : null;
   if (body.table && !target) throw bad('Unknown table');
-  return sceneView(insertScene(target?.id ?? null, sceneFields({ name: body.name }, src)));
+  const made = insertScene(target?.id ?? null, sceneFields({ name: body.name }, src));
+  // into the library: it keeps the campaigns of the library map it was copied from, or takes the campaign of the table it comes from
+  if (!target) setMapCampaigns(made.id, src.table_id == null ? mapCampaignIds(src.id) : [getRow('game_tables', src.table_id)?.campaign_id].filter((x) => x != null));
+  return sceneView(made);
 });
 
 // ---- tokens
@@ -1489,6 +1499,17 @@ function freeTableName(want) {
 }
 const soundSource = (url) => { const yt = youtubeId(url); return yt ? youtubeUrl(yt) : audioUrl(url); };
 
+/** Library maps of a campaign, as kept in a backup or a pack (no id, the campaigns by id: see "campaigns"). */
+const libraryMapsOf = (campaignId) => (campaignId == null ? [] : db.prepare('SELECT s.* FROM scenes s JOIN scene_campaigns c ON c.scene_id = s.id WHERE s.table_id IS NULL AND c.campaign_id = ? ORDER BY s.id').all(campaignId)
+  .map((s) => { const { id, active, ...v } = sceneView(s); return v; })); // eslint-disable-line no-unused-vars
+/** A library map from an archive: made in the library unless one with the same name and image is there; it joins the given campaigns. */
+function restoreLibraryMap(m, campaignIds) {
+  const image = safe(() => imgUrl(m?.image));
+  const same = db.prepare('SELECT id FROM scenes WHERE table_id IS NULL AND name = ? AND image IS ?').get(String(m?.name ?? '').slice(0, 80), image);
+  const id = same?.id ?? insertScene(null, sceneFields({ ...m, image })).id;
+  setMapCampaigns(id, [...new Set([...mapCampaignIds(id), ...campaignIds.filter((x) => x != null)])]);
+  return !same;
+}
 /** Everything of a table (a full backup). Exploration memories and who is connected are not part of it. */
 function tableData(table) {
   const all = (sql) => db.prepare(sql).all(table.id);
@@ -1496,7 +1517,7 @@ function tableData(table) {
   const comp = all('SELECT * FROM compendium WHERE table_id = ? ORDER BY id');
   return {
     table: { name: table.name, slug: table.slug, listed: !!table.listed, campaignId: table.campaign_id ?? null },
-    campaigns: campaignRefs([table.campaign_id, ...actors.map((a) => a.campaign_id), ...journals.map((j) => j.campaign_id), ...comp.map((c) => c.campaign_id)]),
+    campaigns: campaignRefs([table.campaign_id, ...libraryMapsOf(table.campaign_id).flatMap((m) => m.campaignIds), ...actors.map((a) => a.campaign_id), ...journals.map((j) => j.campaign_id), ...comp.map((c) => c.campaign_id)]),
     system: getSystem(table.id),
     slots: slotsOf(table.id).map((s) => ({ id: s.id, name: s.name, color: s.color })),
     scenes: all('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').map(sceneView),
@@ -1508,6 +1529,8 @@ function tableData(table) {
     compendium: comp.map((c) => ({ id: c.id, kind: c.kind, name: c.name, data: jparse(c.data, {}), visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, sourceId: c.source_id, sourceUpdated: c.source_updated, created: c.created, updated: c.updated })),
     sounds: all('SELECT * FROM sounds WHERE table_id = ? ORDER BY id').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created, live: !!s.live, origin: s.origin ?? null })),
     // ROADMAP 4 §5.2: the shared notes, the GM's and every player's private notes (owner: 'shared', 'gm' or the slot id)
+    // pass 5 §3.3: the library maps of the table's campaign, with their campaigns (put back in the library on restore when missing)
+    libraryMaps: libraryMapsOf(table.campaign_id),
     notes: all('SELECT * FROM notes WHERE table_id = ? ORDER BY owner').map((n) => ({ owner: n.owner.startsWith('slot:') ? Number(n.owner.slice(5)) : n.owner, body: n.body, updated: n.updated, by: n.by_name })),
   };
 }
@@ -1588,6 +1611,7 @@ function importTable(d, { name, slug }) {
       insertComp(tableId, c.kind, cname, data, { visible: c?.visible, auto: c?.auto, campaignId: campOf(c?.campaignId), sourceId: src?.id ?? null, sourceUpdated: src ? Number(c?.sourceUpdated) || null : null });
     }
     for (const s of list(d.sounds)) insertSound(tableId, s);
+    for (const m of list(d.libraryMaps)) restoreLibraryMap(m, list(m?.campaignIds).map(campOf)); // older backups have none
     for (const n of list(d.notes)) { // older backups have none
       const owner = n?.owner === 'shared' || n?.owner === 'gm' ? n.owner : slotMap.has(n?.owner) ? `slot:${slotMap.get(n.owner)}` : null;
       if (owner && typeof n.body === 'string') db.prepare('INSERT OR REPLACE INTO notes (table_id, owner, body, rev, updated, by_name) VALUES (?,?,?,1,?,?)').run(tableId, owner, n.body.slice(0, NOTE_MAX), Number(n.updated) || now(), n.by ? String(n.by).slice(0, 60) : null);
@@ -1621,7 +1645,8 @@ function campaignContents(c) {
     campaign: campaignView(c), system: sys ? { id: sys.id, name: sys.name } : null,
     items: comp.filter((x) => x.kind === 'item'), spells: comp.filter((x) => x.kind === 'spell'),
     actors: db.prepare('SELECT * FROM actors WHERE campaign_id = ? ORDER BY name COLLATE NOCASE').all(c.id),
-    scenes: inT('SELECT * FROM scenes WHERE table_id IN (?) ORDER BY name COLLATE NOCASE'),
+    scenes: [...inT('SELECT * FROM scenes WHERE table_id IN (?) ORDER BY name COLLATE NOCASE'), // and the library maps of the campaign (pass 5 §3.3)
+      ...db.prepare('SELECT s.* FROM scenes s JOIN scene_campaigns c ON c.scene_id = s.id WHERE s.table_id IS NULL AND c.campaign_id = ? ORDER BY s.name COLLATE NOCASE').all(c.id)],
     journals: db.prepare('SELECT * FROM journals WHERE campaign_id = ? ORDER BY title COLLATE NOCASE').all(c.id),
     sounds: inT('SELECT * FROM sounds WHERE table_id IN (?) ORDER BY name COLLATE NOCASE'),
   };
@@ -1641,7 +1666,7 @@ admin('POST', '/packs', ({ res, body }) => {
     name: String(body.name ?? c.name).slice(0, 60) || c.name, campaign: { name: c.name }, system: sys, // a pack never holds chat or player slots
     compendium: comp.map((e) => ({ id: e.id, kind: e.kind, name: e.name, data: jparse(e.data, {}), updated: e.updated })),
     actors: pick(x.actors, 'actors').map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto })),
-    scenes: scenes.map((s) => { const { id, active, ...v } = sceneView(s); return v; }), // eslint-disable-line no-unused-vars
+    scenes: scenes.map((s) => { const { id, active, campaignIds, ...v } = sceneView(s); return s.table_id == null ? { ...v, library: true } : v; }), // eslint-disable-line no-unused-vars
     journals: pick(x.journals, 'journals').map((j) => ({ title: j.title, body: j.body, image: j.image })),
     sounds: pick(x.sounds, 'sounds').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), live: !!s.live, origin: s.origin ?? null })),
   };
@@ -1663,7 +1688,10 @@ function importPack(table, d, { applySystem = false } = {}) {
       counts[c.kind === 'spell' ? 'spells' : 'items']++;
     }
     counts.actors = insertActors(table.id, sys, d.actors, () => camp, { keepShown: false }).size;
-    for (const s of list(d.scenes)) { insertScene(table.id, sceneFields({ ...s, image: safe(() => imgUrl(s?.image)) })); counts.scenes++; }
+    for (const s of list(d.scenes)) {
+      insertScene(table.id, sceneFields({ ...s, image: safe(() => imgUrl(s?.image)) })); counts.scenes++;
+      if (s?.library) restoreLibraryMap(s, [camp]); // a library map of the campaign: back in the library too, in the campaign (pass 5 §3.3)
+    }
     for (const j of list(d.journals)) { insertJournal(table.id, j, 'gm', camp); counts.journals++; }
     for (const s of list(d.sounds)) { insertSound(table.id, s); counts.sounds++; }
     if (packSys) { // kept in the system library; linked to the campaign if it has none; applied to this table only when asked

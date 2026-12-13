@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    mapFilter: "Campagne :", allCampaigns: "Toutes les campagnes", otherMaps: "Autres cartes",
     renameScene: "Renommer la scène",
     name: 'Nom', logout: 'Changer de joueur',
     tables: 'Tables', chooseTable: 'Choisis ta table', noTables: "Aucune table publique pour l'instant. Demande le lien à ton MJ.",
@@ -251,6 +252,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    mapFilter: "Campaign:", allCampaigns: "All campaigns", otherMaps: "Other maps",
     renameScene: "Rename the scene",
     name: 'Name', logout: 'Switch player',
     tables: 'Tables', chooseTable: 'Pick your table', noTables: 'No public table yet. Ask your GM for the link.',
