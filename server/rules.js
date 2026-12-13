@@ -297,18 +297,26 @@ export function executeRoll(sys, cmd, actorData, rng = defaultRng) {
   };
 }
 
-/** Apply the effect of a roll body (damage/heal/...) to actor data. Returns { data, report }. */
-export function applyRoll(sys, data, body) {
+/** A multiplier typed next to "Apply" (pass 5 §5.2): 0 (immune), 0.5 (resistant), 1, 2 (weak spot)...; anything else is 1. */
+export const cleanMult = (v) => { const n = Number(v); return v === undefined || v === null || v === '' || !Number.isFinite(n) ? 1 : Math.min(100, Math.max(0, Math.round(n * 1000) / 1000)); };
+/**
+ * Apply the effect of a roll body (damage/heal/...) to actor data. Returns { data, report }.
+ * opts (pass 5 §5.2): mult multiplies each roll first (rounded up), then the defense comes off (never below 0); ignoreDefense: no DP / DM.
+ */
+export function applyRoll(sys, data, body, { mult = 1, ignoreDefense = false } = {}) {
   const next = structuredClone(data);
   const c = actorContext(sys, next);
   const maxhp = c.derived.maxhp, maxmp = c.derived.maxmp;
-  const amounts = body.results.map((r) => Math.max(0, r.total));
-  const report = { kind: body.kind };
+  const k = cleanMult(mult);
+  const amounts = body.results.map((r) => Math.ceil(Math.max(0, r.total) * k - 1e-9));
+  const report = { kind: body.kind, ...(k !== 1 ? { mult: k } : {}) };
+  const sum = k === 1 ? body.sum : amounts.reduce((n, a) => n + a, 0); // heals: each roll multiplied (rounded up), then added
 
   if (body.kind === 'damage') {
     // "pdmg 3 2d20" is three rolls: the armor (DP or DM) comes off each roll on its own (never below 0), then they add up.
-    const armor = body.dtype === 'physical' ? c.pdef : body.dtype === 'magical' ? c.mdef : 0;
-    const rolls = amounts.map((a) => ({ raw: a, armor: Math.min(a, armor), dealt: Math.max(0, a - armor) }));
+    const armor = ignoreDefense ? 0 : body.dtype === 'physical' ? c.pdef : body.dtype === 'magical' ? c.mdef : 0;
+    if (ignoreDefense && body.dtype !== 'true') report.noDefense = true;
+    const rolls = amounts.map((a, i) => ({ ...(k !== 1 ? { base: Math.max(0, body.results[i].total) } : {}), raw: a, armor: Math.min(a, armor), dealt: Math.max(0, a - armor) }));
     const dealt = rolls.reduce((n, r) => n + r.dealt, 0);
     report.rolls = rolls;
     const tempLost = Math.min(next.hp.temp, dealt); next.hp.temp -= tempLost;
@@ -316,12 +324,12 @@ export function applyRoll(sys, data, body) {
     next.hp.cur = Math.max(0, next.hp.cur - rest);
     Object.assign(report, { dealt, tempLost, hpLost, hp: next.hp.cur, ko: next.hp.cur <= 0 });
   } else if (body.kind === 'heal') {
-    const before = next.hp.cur; next.hp.cur = Math.min(maxhp, next.hp.cur + body.sum);
+    const before = next.hp.cur; next.hp.cur = Math.min(maxhp, next.hp.cur + sum);
     Object.assign(report, { healed: next.hp.cur - before, hp: next.hp.cur });
   } else if (body.kind === 'theal') {
-    next.hp.temp += body.sum; report.temp = next.hp.temp;
+    next.hp.temp += sum; report.temp = next.hp.temp;
   } else if (body.kind === 'mana') {
-    const before = next.mp.cur; next.mp.cur = Math.min(maxmp, next.mp.cur + body.sum);
+    const before = next.mp.cur; next.mp.cur = Math.min(maxmp, next.mp.cur + sum);
     Object.assign(report, { restored: next.mp.cur - before, mp: next.mp.cur });
   } else throw new Error('This roll has nothing to apply');
   // Exact changes made, so this one application can be undone later without touching anything else (see undoApply).

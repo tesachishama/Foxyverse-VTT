@@ -9,11 +9,15 @@ export const tierLabel = (tiers, n) => `T${n} ${signed(tiers?.[n] ?? 0)}`;
 /** Damage rolls of one application, e.g. "20−5 + 15−5". Empty when there is nothing to explain (one roll, no armor). */
 export function damageDetail(rolls) {
   if (!Array.isArray(rolls) || !rolls.length) return '';
-  if (rolls.length === 1 && !rolls[0].armor) return '';
-  return rolls.map((r) => (r.armor ? `${r.raw}−${r.armor}` : String(r.raw))).join(' + ');
+  if (rolls.length === 1 && !rolls[0].armor && rolls[0].base === undefined) return '';
+  // with a multiplier (pass 5 §5.2): "20×0.5=10−5", each roll multiplied (rounded up), then the defense
+  return rolls.map((r) => `${r.base !== undefined ? `${r.base}×${r.mult ?? ''}=`.replace('×=', '×') : ''}${r.raw}${r.armor ? `−${r.armor}` : ''}`).join(' + ');
 }
 /** "took 25 damage (20−5 + 15−5)": the total received, then how it was made. tookWord(n) gives the words around the number. */
-export const damageText = (a, tookWord) => { const d = damageDetail(a.rolls); return tookWord(a.dealt) + (d ? ` (${d})` : ''); };
+export const damageText = (a, tookWord) => {
+  const d = damageDetail(a.mult !== undefined ? (a.rolls ?? []).map((r) => ({ ...r, mult: a.mult })) : a.rolls);
+  return tookWord(a.dealt) + (d ? ` (${d})` : '');
+};
 
 /** Compendium search: entries whose name contains the query (case and accents ignored). */
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();

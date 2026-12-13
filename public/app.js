@@ -1102,7 +1102,9 @@ function buildChat() {
     await doRoll(text);
   });
   typingEl = h('div', { class: 'typing', 'aria-live': 'polite' });
-  chatEl = h('div', { class: 'chat' }, chatList, typingEl, h('div', { class: 'chat-bar' }, sugg, chatWho, chatInput));
+  // the multiplier's suggestions next to "Apply" (pass 5 §5.2)
+  const mults = h('datalist', { id: 'apply-mults' }, [['0', 'multImmune'], ['0.5', 'multResist'], ['1', 'multNormal'], ['2', 'multWeak']].map(([v, k]) => h('option', { value: v, label: t(k) })));
+  chatEl = h('div', { class: 'chat' }, mults, chatList, typingEl, h('div', { class: 'chat-bar' }, sugg, chatWho, chatInput));
   new ResizeObserver(() => clampFx()).observe(chatList); // the width and the text size decide what overflows
   applyChatScale();
 }
@@ -1293,8 +1295,8 @@ function rollCard(m, b, del, cont = false) {
     h('div', { class: 'roll-actions' },
       (mine || isGM()) && h('button', { onclick: guard(() => api('POST', `/chat/${m.id}/reroll`)) }, '↻ ' + t('reroll')),
       isGM() && h('button', { title: t('freeRerollHint'), onclick: guard(() => api('POST', `/chat/${m.id}/reroll`, { free: true })) }, '↻ ' + t('freeReroll')),
-      ['damage', 'heal', 'theal', 'mana'].includes(b.kind) && (isGM() || canTargetSelection() || (ownsActor && b.kind !== 'damage')) &&
-        h('button', { class: 'primary', onclick: applyRoll(m) }, t('apply') + (S.selected.size ? ` (${S.selected.size})` : ''))),
+      ['damage', 'heal', 'theal', 'mana'].includes(b.kind) && (isGM() || canTargetSelection() || (ownsActor && b.kind !== 'damage')) && [
+        h('button', { class: 'primary', onclick: applyRoll(m) }, t('apply') + (S.selected.size ? ` (${S.selected.size})` : '')), applyOptions(m)]),
     (b.applied ?? []).map((a) => h('div', { class: 'applied' + (a.undone ? ' undone' : '') }, `${a.name}: `, appliedText(a),
       a.id && !a.undone && actorById(a.actorId)?.perm === 'edit' && // the server checks it too: players undo on their own sheets only
         h('button', { class: 'undo', title: t('undoApply'), onclick: guard(() => api('POST', `/chat/${m.id}/undo`, { entryId: a.id })) }, '↶'))));
@@ -1308,12 +1310,29 @@ function wasResult(b, i) {
 /** Players apply to the selected tokens only when every one of them is theirs (edit right on the linked sheet). */
 const canTargetSelection = () => S.selected.size > 0 && [...S.selected].every((id) => { const tk = S.tokens.find((x) => x.id === id); return tk?.actorId && actorById(tk.actorId)?.perm === 'edit'; });
 const applyRoll = (m) => guard(async () => {
-  const tokenIds = [...S.selected];
+  const tokenIds = [...S.selected], o = applyOpts.get(m.id) ?? {};
   if (!tokenIds.length && !(m.body.kind !== 'damage' && m.actorId)) return toast(t('noTarget'), false);
-  await api('POST', `/chat/${m.id}/apply`, { tokenIds });
+  const mult = o.mult === undefined || o.mult === '' ? 1 : Number(String(o.mult).replace(',', '.'));
+  if (!Number.isFinite(mult) || mult < 0) return toast(t('badMult'));
+  await api('POST', `/chat/${m.id}/apply`, { tokenIds, mult, ignoreDefense: !!o.raw });
 });
+/**
+ * Next to "Apply" (pass 5 §5.2), one compact line: a multiplier (× 1 by default; suggestions 0 immune, 0.5 resistant, 1, 2 weak spot) and,
+ * for damage that a defense reduces, "ignores defenses". Kept per card while the page is open.
+ */
+const applyOpts = new Map(); // message id -> { mult, raw }
+function applyOptions(m) {
+  const o = applyOpts.get(m.id) ?? {}, b = m.body, save = (patch) => applyOpts.set(m.id, { ...(applyOpts.get(m.id) ?? {}), ...patch });
+  return h('span', { class: 'apply-opts' },
+    h('label', { title: t('multHint') }, '×', h('input', { type: 'text', inputmode: 'decimal', class: 'mult', list: 'apply-mults', value: o.mult ?? '1', size: 3, 'aria-label': t('multHint'), oninput: (e) => save({ mult: e.target.value.trim() }) })),
+    b.kind === 'damage' && b.dtype !== 'true' && h('label', { class: 'check', title: t('ignoreDefHint') }, h('input', { type: 'checkbox', checked: !!o.raw, onchange: (e) => save({ raw: e.target.checked }) }), t('ignoreDef')));
+}
 function appliedText(a) {
   if (a.note) return a.note;
+  const extra = `${a.mult !== undefined && a.kind !== 'damage' ? ` (×${a.mult})` : ''}${a.noDefense ? ` · ${t('ignoreDef')}` : ''}`;
+  return appliedCore(a) + extra;
+}
+function appliedCore(a) {
   if (a.kind === 'damage') {
     // "took 25 damage (20−5 + 15−5)": the total, then each roll and the armor taken off it
     return `${damageText(a, (n) => t('tookDamage').replace('{n}', n))}${a.tempLost ? ` (${a.tempLost} ${t('temp').toLowerCase()})` : ''}${a.mpLost ? `, −${a.mpLost} ${t('mp')}` : ''}${a.ko ? ' · KO' : ''}`;

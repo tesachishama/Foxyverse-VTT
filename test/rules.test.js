@@ -228,3 +228,24 @@ test('pass 5 §2.3: the token speed is part of the rules; tables saved before ha
   assert.equal(validateSystem({ ...raw, moveSpeed: 0 }).moveSpeed, 0.5);
   assert.equal(validateSystem({ ...raw, moveSpeed: 'fast' }).moveSpeed, 6);
 });
+
+test('pass 5 §5.2 apply with a multiplier: each hit multiplied (rounded up), then the defense comes off; ignoring defenses; heals too', async () => {
+  const { cleanMult } = await import('../server/rules.js');
+  const { damageText } = await import('../public/format.js');
+  const sys = validateSystem(JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8')));
+  const a = defaultActorData(sys);
+  a.items = [{ name: 'Mail', type: 'armor', pdef: 5, usedSlots: ['torso'] }];
+  const d = sanitizeActorData(a, sys);
+  const hit = { kind: 'damage', dtype: 'physical', results: [{ total: 21 }, { total: 3 }], sum: 24 };
+  const half = applyRoll(sys, d, hit, { mult: 0.5 }).report;
+  assert.deepEqual(half.rolls.map((r) => [r.base, r.raw, r.armor, r.dealt]), [[21, 11, 5, 6], [3, 2, 2, 0]]);
+  assert.equal(half.dealt, 6); assert.equal(half.mult, 0.5);
+  assert.equal(damageText(half, (n) => `took ${n}`), 'took 6 (21×0.5=11−5 + 3×0.5=2−2)');
+  assert.equal(applyRoll(sys, d, hit, { mult: 0 }).report.dealt, 0); // immune
+  assert.equal(applyRoll(sys, d, hit, { mult: 2 }).report.dealt, 37 + 1); // 42-5 + 6-5
+  const raw = applyRoll(sys, d, hit, { ignoreDefense: true }).report;
+  assert.equal(raw.dealt, 24); assert.equal(raw.noDefense, true);
+  d.hp.cur = 1;
+  assert.equal(applyRoll(sys, d, { kind: 'heal', results: [{ total: 3 }], sum: 3 }, { mult: 1.5 }).report.healed, 5);
+  assert.deepEqual([cleanMult('x'), cleanMult(''), cleanMult('0'), cleanMult(-2), cleanMult('0.5')], [1, 1, 0, 0, 0.5]);
+});

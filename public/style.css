@@ -451,3 +451,7 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 .mod-line.bonus .step { background: #1f5a33; border-color: #2e7a47; }
 .mod-line.malus .step { background: #6e1a22; border-color: #93262f; }
 .mod-line .step.on { outline: 2px solid var(--blush); outline-offset: 1px; filter: brightness(1.45); font-weight: 700; }
+/* pass 5 §5.2: the multiplier and "ignores defenses" next to Apply, one compact line */
+.apply-opts { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.apply-opts input.mult { width: 3.2em; padding: 1px 4px; font-size: 12px; text-align: center; }
+.apply-opts .check { gap: 3px; }

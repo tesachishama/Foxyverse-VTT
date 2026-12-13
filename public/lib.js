@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    multHint: "Multiplicateur : chaque coup multiplié (arrondi au supérieur), puis la défense retranchée. 0 immunisé, 0.5 résistant, 1 normal, 2 point faible", ignoreDef: "ignore les défenses", ignoreDefHint: "Sans réduction par la DP / DM", badMult: "Multiplicateur invalide (un nombre ≥ 0, ex. 0.5)", multImmune: "immunisé", multResist: "résistant", multNormal: "normal", multWeak: "point faible",
     modBonusHint: "Bonus (le d20 est sous la stat : −3 rend le test plus facile). Un seul bouton à la fois ; recliquer l'éteint.", modMalusHint: "Malus (+3 rend le test plus difficile). Un seul bouton à la fois ; recliquer l'éteint.", modFreeHint: "Modificateur libre, ajouté au bouton choisi ; remis à zéro après le jet",
     pause: "Pause", resume: "Reprendre",
     dingVolume: "Volume des notifications (à part de la musique)",
@@ -265,6 +266,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    multHint: "Multiplier: each hit multiplied (rounded up), then the defense taken off. 0 immune, 0.5 resistant, 1 normal, 2 weak spot", ignoreDef: "ignores defenses", ignoreDefHint: "No reduction by DP / DM", badMult: "Invalid multiplier (a number ≥ 0, e.g. 0.5)", multImmune: "immune", multResist: "resistant", multNormal: "normal", multWeak: "weak spot",
     modBonusHint: "Bonus (roll-under d20: −3 makes the check easier). One button at a time; click it again to turn it off.", modMalusHint: "Malus (+3 makes the check harder). One button at a time; click it again to turn it off.", modFreeHint: "Free modifier, added to the picked button; back to zero after the roll",
     pause: "Pause", resume: "Resume",
     dingVolume: "Notification volume (apart from the music)",

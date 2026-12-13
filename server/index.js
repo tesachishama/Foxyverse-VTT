@@ -1046,7 +1046,8 @@ tbl('POST', '/chat/:id/apply', 'player', ({ user, table, by, params, body }) => 
   roll.applied ??= [];
   for (const tg of targets) {
     if (!tg.actor) { roll.applied.push({ name: tg.name, note: 'no character linked' }); continue; }
-    const { data, report } = applyRoll(sys, sanitizeActorData(JSON.parse(tg.actor.data), sys), roll);
+    // pass 5 §5.2: a multiplier (each hit, rounded up, before the defense) and "ignore defenses", for anyone who may apply
+    const { data, report } = applyRoll(sys, sanitizeActorData(JSON.parse(tg.actor.data), sys), roll, { mult: body.mult, ignoreDefense: body.ignoreDefense === true && roll.kind === 'damage' });
     db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(data), now(), tg.actor.id);
     pushActor(getRow('actors', tg.actor.id), by);
     roll.applied.push({ id: randomBytes(4).toString('hex'), name: tg.name, actorId: tg.actor.id, ...report });
