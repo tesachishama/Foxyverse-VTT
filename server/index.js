@@ -875,6 +875,18 @@ tbl('PATCH', '/actors/:id', 'player', ({ user, table, by, params, body }) => {
   }
   return actorView(row, user);
 });
+// The GM's "reset favors" (pass 5 §5.4): every sheet of the table, PCs and NPCs, back to its maximum of favors.
+tbl('POST', '/actors/favors/reset', 'gm', ({ table, by }) => {
+  const sys = getSystem(table.id); let n = 0;
+  for (const row of db.prepare('SELECT * FROM actors WHERE table_id = ?').all(table.id)) {
+    const raw = jparse(row.data, {}), max = resourceMaxes(sys, sanitizeActorData(raw, sys)).fav;
+    if ((raw.fav?.cur ?? 0) === max) continue;
+    raw.fav = { ...(raw.fav ?? {}), cur: max }; n++;
+    db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(raw), now(), row.id);
+    pushActor(getRow('actors', row.id), by);
+  }
+  return { ok: true, changed: n };
+});
 tbl('PUT', '/actors/:id/perms', 'gm', ({ table, by, params, body }) => {
   const row = inTable('actors', params.id, table.id); if (!row) throw notFound();
   const slots = new Set(slotsOf(table.id).map((s) => s.id));

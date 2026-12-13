@@ -42,3 +42,11 @@ test('5.3 a favor on someone else\'s roll: taken from the selected token\'s shee
   const own = (await pip('POST', '/chat', { text: '/roll 1d20', actorId: hero.id })).body;
   assert.equal((await pip('POST', `/chat/${own.id}/reroll`, {})).status, h0 - 1 >= 1 ? 200 : 400);
 });
+
+test('5.4 the GM resets every sheet\'s favors to their maximum; players cannot', async () => {
+  for (const a of [hero, other]) { const cur = (await gm('GET', '/state')).body.actors.find((x) => x.id === a.id); await gm('PATCH', `/actors/${a.id}`, { data: { ...cur.data, fav: { cur: 0 } } }); }
+  assert.equal((await pip('POST', '/actors/favors/reset')).status, 404);
+  const r = (await gm('POST', '/actors/favors/reset')).body;
+  assert.equal(r.changed, 2);
+  for (const a of (await gm('GET', '/state')).body.actors) assert.equal(a.data.fav.cur, a.computed.derived.maxfav);
+});

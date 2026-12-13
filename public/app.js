@@ -1402,6 +1402,10 @@ function sheetsPanel() {
   if (a) return sheetView(a);
   return h('div', { class: 'pad' },
     isGM() && h('button', { class: 'primary wide', onclick: guard(async () => { const r = await api('POST', '/actors', { name: t('newChar') }); upsert(S.actors, r); S.actorId = r.id; S.sheetId = r.id; renderAll(); }) }, '+ ' + t('newChar')),
+    isGM() && S.actors.length > 0 && h('button', { class: 'wide', title: t('resetFavorsHint'), onclick: guard(async () => {
+      if (!(await ask(t('confirmResetFavors')))) return;
+      const r = await api('POST', '/actors/favors/reset'); toast(t('favorsReset').replace('{n}', r.changed), false);
+    }) }, '↺ ' + t('resetFavors')),
     !S.actors.length && h('p', { class: 'hint' }, t('empty')),
     isGM() && S.actors.length > 0 && h('input', { type: 'search', class: 'sheet-search wide', placeholder: t('searchSheets'), value: S.sheetQuery ?? '',
       oninput: (e) => { S.sheetQuery = e.target.value; refreshSheetList(); } }),
