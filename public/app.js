@@ -818,13 +818,13 @@ function gmNav() {
 }
 
 // The user's own icons (design-reference/icons) on the tabs, as in the plugin.
-const TAB_ICON = { sheets: 'bio', notes: 'edit', journal: 'notes', rules: 'stats', comp: 'inventory', table: 'tab', system: 'settings', map: 'tab' };
+const TAB_ICON = { sheets: 'bio', notes: 'edit', journal: 'notes', rules: 'stats', comp: 'inventory', table: 'tab', system: 'settings', map: 'tab', stats: 'd20' };
 // ROADMAP 3 §3.1: the journal tab is the GM's; players read the entries they may see in the compendium.
 const tabList = () => (S.mapMode ? [['map', t('mapLibrary')]] : [['sheets', t('sheets')], ['notes', t('notesTab')], ...(isGM() ? [['journal', t('journal')]] : []), ['rules', t('rules')], ['comp', t('compendium')],
-  ...(isGM() ? [['table', t('table')], ['sound', t('sound')], ['system', t('system')]] : [])]);
+  ...(isGM() ? [['table', t('table')], ['sound', t('sound')], ['system', t('system')], ['stats', t('rollStats')]] : [])]);
 const tabLabel = (id) => tabList().find(([x]) => x === id)?.[1] ?? id;
 /** What a tab needs when it comes into view. */
-function enterTab(id) { if (id === 'system') S.draft = null; if (id === 'comp') refreshComp(); }
+function enterTab(id) { if (id === 'system') S.draft = null; if (id === 'comp') refreshComp(); if (id === 'stats') loadRollStats(); }
 /** Show a tab: bring its floating window to the front, or make it the docked one. */
 function openTab(id) {
   if (floats.has(id)) { enterTab(id); renderPanel(id); raiseFloat(id); return; }
@@ -844,7 +844,7 @@ function renderDock() {
     panelEl, footEl);
   renderPanel(); renderFoot();
 }
-const PANELS = () => ({ map: mapPanel, sheets: sheetsPanel, notes: notesPanel, journal: journalPanel, rules: rulesPanel, table: tablePanel, sound: soundPanel, comp: compPanel, system: systemPanel });
+const PANELS = () => ({ stats: statsPanel, map: mapPanel, sheets: sheetsPanel, notes: notesPanel, journal: journalPanel, rules: rulesPanel, table: tablePanel, sound: soundPanel, comp: compPanel, system: systemPanel });
 /** Is this tab on screen (docked or floating)? */
 const shown = (id) => (S.tab === id && !floats.has(id)) || floats.has(id);
 /** Is this element inside the docked panel or a floating window? */
@@ -2413,6 +2413,43 @@ function globalCompendium() {
   ];
 }
 
+// ------------------------------------------------------------------ roll statistics (GM, pass 5 §5.8)
+// Recorded by the server at every roll (a roll deleted from the chat still counts); filters by dates, player, sheet and type of roll.
+const rollFilter = { from: '', to: '', user: '', actor: '', type: '' };
+let rollData = null;
+const loadRollStats = guard(async () => {
+  const q = new URLSearchParams(Object.entries(rollFilter).filter(([, v]) => v !== ''));
+  rollData = await api('GET', '/rolls/stats' + (q.size ? '?' + q : ''));
+  if (shown('stats')) renderPanel('stats', { force: true });
+});
+function statsPanel() {
+  if (!rollData) { loadRollStats(); return h('div', { class: 'pad' }, h('p', { class: 'hint' }, '…')); }
+  const d = rollData, st = d.stats;
+  const set = (k) => (e) => { rollFilter[k] = e.target.value; loadRollStats(); };
+  const pick = (k, label, opts) => { const sel = h('select', { title: label, onchange: set(k) }, h('option', { value: '' }, label), opts.map(([v, l]) => h('option', { value: v }, l))); sel.value = rollFilter[k]; return sel; };
+  const typeName = (x) => S.system?.stats.find((y) => y.id === x.id)?.label ?? S.system?.rollTypes.find((y) => y.id === x.id)?.label ?? S.system?.quickRolls.find((y) => y.id === x.id)?.label ?? x.label ?? x.id;
+  const fact = (label, value) => h('div', { class: 'stat-fact' }, h('b', {}, value), h('span', { class: 'dim' }, label));
+  const rate = (label, v, cls) => h('div', { class: 'rate ' + cls }, h('span', {}, label), h('span', { class: 'bar' }, h('i', { style: `width:${v}%` })), h('b', {}, `${v} %`));
+  return h('div', { class: 'pad roll-stats' },
+    h('section', { class: 'sec' }, h('h3', {}, t('rollStats')), h('p', { class: 'hint' }, t('rollStatsHint')),
+      h('div', { class: 'line' }, h('label', {}, t('statsFrom'), h('input', { type: 'date', value: rollFilter.from, onchange: set('from') })), h('label', {}, t('statsTo'), h('input', { type: 'date', value: rollFilter.to, onchange: set('to') }))),
+      h('div', { class: 'line' }, pick('user', t('statsAllPlayers'), d.users.map((u) => [u.id, u.name])), pick('actor', t('statsAllSheets'), d.actors.map((a) => [a.id, a.name])),
+        pick('type', t('statsAllTypes'), d.types.map((x) => [x.id, typeName(x)]))),
+      Object.values(rollFilter).some(Boolean) && h('button', { class: 'quiet', onclick: () => { for (const k of Object.keys(rollFilter)) rollFilter[k] = ''; loadRollStats(); } }, t('statsClear'))),
+    h('section', { class: 'sec' }, h('div', { class: 'stat-facts' }, fact(t('statsCount'), st.count), fact(t('statsAverage'), st.average), fact(t('statsRerolls'), st.rerolls))),
+    st.checks.count > 0 && h('section', { class: 'sec' }, h('h3', {}, `${t('statsChecks')} (${st.checks.count})`),
+      rate(t('success'), st.checks.success, 'ok'), rate(t('failure'), st.checks.failure, 'bad'), rate(t('critSuccess'), st.checks.critSuccess, 'ok crit'), rate(t('critFailure'), st.checks.critFailure, 'bad crit')),
+    st.firstDice.map((dd) => {
+      const max = Math.max(1, ...Object.values(dd.counts));
+      return h('section', { class: 'sec' }, h('h3', {}, `${t('statsFirstDie')} d${dd.faces}`, h('span', { class: 'dim' }, `\u00a0· ${dd.count} · ${t('statsAverage').toLowerCase()} ${dd.average} (${t('statsExpected')} ${dd.expected})`)),
+        dd.faces <= 100 ? h('div', { class: 'die-hist', style: `--n:${dd.faces}` }, Array.from({ length: dd.faces }, (_, i) => i + 1).map((v) => {
+          const n = dd.counts[v] ?? 0;
+          return h('div', { class: 'col', title: `${v} : ${n}` }, h('i', { style: `height:${Math.round((n / max) * 100)}%` }), dd.faces <= 20 && h('span', {}, v));
+        })) : h('p', { class: 'hint' }, t('statsTooMany')));
+    }),
+    !st.count && h('p', { class: 'hint' }, t('empty')));
+}
+
 // ------------------------------------------------------------------ saved systems: preview the differences, then apply
 const short = (v) => { const x = typeof v === 'string' ? v : JSON.stringify(v); return x.length > 80 ? x.slice(0, 77) + '…' : x; };
 function dialog(title, body, actions) {
@@ -2448,6 +2485,7 @@ function systemLibrary() {
  * system's formulas use is refused by the server on save, with where. Sheets keep the values of deleted fields in their data.
  */
 function bioEditor(draft) {
+  const txt = (obj, key, attrs = {}) => h('input', { type: 'text', ...attrs, value: obj[key] ?? '', oninput: (e) => { obj[key] = e.target.value; } });
   draft.labels ??= {}; draft.labels.bio ??= {};
   draft.bio ??= ['race', 'class', 'element', 'level'].map((id) => ({ id }));
   const idIn = h('input', { type: 'text', class: 'code idf', placeholder: 'id (age, origine...)', maxlength: 30 });

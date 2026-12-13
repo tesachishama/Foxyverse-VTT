@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { validateSystem } from './rules.js';
 import { uniqueAlias } from './narration.js';
 import { repeatedBlock, looksDoubled } from '../public/textedit.js';
+import { rollRows } from './rollstats.js';
 
 export const DATA_DIR = process.env.DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
 export const UPLOAD_DIR = join(DATA_DIR, 'uploads');
@@ -235,6 +236,50 @@ addColumn('tokens', 'hpbar', "TEXT NOT NULL DEFAULT 'gm'"); // 'gm' (GM only, an
 // pass 5 §3.3: a map of the library (a scene outside tables) can belong to one or more campaigns
 db.exec(`CREATE TABLE IF NOT EXISTS scene_campaigns (scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
   campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE, PRIMARY KEY (scene_id, campaign_id))`);
+
+// pass 5 §5.8: every roll result, recorded when rolled (server/rollstats.js); kept with the table, not with the chat message (a roll deleted
+// from the chat stays in the statistics). chat_id has no foreign key on purpose.
+db.exec(`CREATE TABLE IF NOT EXISTS rolls (id INTEGER PRIMARY KEY, table_id INTEGER NOT NULL REFERENCES game_tables(id) ON DELETE CASCADE,
+  chat_id INTEGER, ts INTEGER NOT NULL, user_id INTEGER, user_name TEXT NOT NULL DEFAULT '', actor_id INTEGER, actor_name TEXT,
+  type TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', formula TEXT NOT NULL DEFAULT '',
+  total REAL NOT NULL DEFAULT 0, first INTEGER, faces INTEGER, outcome TEXT, reroll INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS idx_rolls_table ON rolls(table_id, ts);
+CREATE INDEX IF NOT EXISTS idx_rolls_chat ON rolls(chat_id);`);
+const ROLL_COLS = ['table_id', 'chat_id', 'ts', 'user_id', 'user_name', 'actor_id', 'actor_name', 'type', 'kind', 'label', 'formula', 'total', 'first', 'faces', 'outcome', 'reroll'];
+/** Record roll rows (rollstats.rollRows). */
+export function insertRolls(database, rows) {
+  const ins = database.prepare(`INSERT INTO rolls (${ROLL_COLS.join(', ')}) VALUES (${ROLL_COLS.map(() => '?').join(',')})`);
+  for (const r of rows) ins.run(...ROLL_COLS.map((k) => r[k] ?? null));
+  return rows.length;
+}
+/** The roll rows a chat message makes, with the sheet's current name when it still exists. */
+export function rowsOfChat(database, m) {
+  let body; try { body = JSON.parse(m.body); } catch { return []; }
+  if (body?.t !== 'roll') return [];
+  const actor = m.actor_id ? database.prepare('SELECT name FROM actors WHERE id = ?').get(m.actor_id) : null;
+  return rollRows(body, { tableId: m.table_id, chatId: m.id, ts: m.ts, userId: m.user_id, userName: m.user_name, actorId: m.actor_id, actorName: actor?.name ?? body.actorName ?? null, reroll: (body.rerolls ?? 0) > 0 });
+}
+/**
+ * Once (pass 5 §5.8): the rolls already in the chats fill the statistics. Idempotent: a chat message that already has rows is skipped,
+ * so running it again adds nothing. Returns how many rows were added.
+ */
+export function fillRollsFromChat(database, { force = false } = {}) {
+  if (!force && database.prepare("SELECT 1 FROM settings WHERE key = 'r6rollStats'").get()) return 0;
+  let n = 0;
+  database.exec('BEGIN');
+  try {
+    const has = database.prepare('SELECT 1 FROM rolls WHERE chat_id = ? LIMIT 1');
+    for (const m of database.prepare("SELECT * FROM chat WHERE table_id IS NOT NULL AND body LIKE '%\"t\":\"roll\"%' ORDER BY id").all()) {
+      if (has.get(m.id)) continue;
+      n += insertRolls(database, rowsOfChat(database, m));
+    }
+    database.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('r6rollStats', '1')").run();
+    database.exec('COMMIT');
+  } catch (e) { database.exec('ROLLBACK'); throw e; }
+  if (n) console.log(`Roll statistics: ${n} rolls taken from the chat history.`);
+  return n;
+}
+fillRollsFromChat(db);
 
 const systems = new Map(); // table id -> parsed system (cache)
 export function getSystem(tableId) {

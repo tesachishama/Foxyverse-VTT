@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    rollStats: "Stats des jets", rollStatsHint: "Statistiques de tous les jets de la table, enregistrés à chaque jet (un jet supprimé du chat compte toujours).", statsFrom: "Du", statsTo: "au", statsAllPlayers: "Tous les joueurs", statsAllSheets: "Toutes les fiches", statsAllTypes: "Tous les types", statsClear: "Effacer les filtres", statsCount: "Jets", statsAverage: "Moyenne", statsRerolls: "Relances", statsChecks: "Tests de stat", statsFirstDie: "Premier dé", statsExpected: "attendu", statsTooMany: "Trop de faces pour un graphique",
     passiveHint: "Passif, en demi-points (deux entraînements = un point) ; le total est arrondi à l'inférieur",
     bioExists: "Ce champ existe déjà", bioLevelLocked: "Le niveau sert dans les formules (lvl) : il peut être renommé, pas supprimé",
     resetFavors: "Réinitialiser les faveurs", resetFavorsHint: "Remet les faveurs de tous les PJ et PNJ de la table à leur maximum", confirmResetFavors: "Remettre les faveurs de tous les PJ et PNJ de la table à leur maximum ?", favorsReset: "Faveurs remises au maximum ({n} fiches)",
@@ -270,6 +271,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    rollStats: "Roll stats", rollStatsHint: "Statistics of every roll of the table, recorded at each roll (a roll deleted from the chat still counts).", statsFrom: "From", statsTo: "to", statsAllPlayers: "All players", statsAllSheets: "All sheets", statsAllTypes: "All types", statsClear: "Clear the filters", statsCount: "Rolls", statsAverage: "Average", statsRerolls: "Rerolls", statsChecks: "Stat checks", statsFirstDie: "First die", statsExpected: "expected", statsTooMany: "Too many faces for a chart",
     passiveHint: "Passive, in half points (two trainings = one point); the total is rounded down",
     bioExists: "This field already exists", bioLevelLocked: "The level feeds the formulas (lvl): it can be renamed, not deleted",
     resetFavors: "Reset favors", resetFavorsHint: "Puts the favors of every PC and NPC of the table back to their maximum", confirmResetFavors: "Put the favors of every PC and NPC of the table back to their maximum?", favorsReset: "Favors back to their maximum ({n} sheets)",

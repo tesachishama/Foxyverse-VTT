@@ -455,3 +455,17 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 .apply-opts { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .apply-opts input.mult { width: 3.2em; padding: 1px 4px; font-size: 12px; text-align: center; }
 .apply-opts .check { gap: 3px; }
+/* pass 5 §5.8: the GM's roll statistics */
+.roll-stats .stat-facts { display: flex; gap: 10px; }
+.roll-stats .stat-fact { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 6px; border: 1px solid var(--line); border-radius: 10px; }
+.roll-stats .stat-fact b { font-size: 20px; }
+.roll-stats .rate { display: grid; grid-template-columns: 9em 1fr 4em; align-items: center; gap: 6px; margin: 3px 0; }
+.roll-stats .rate .bar { height: 10px; background: rgba(0,0,0,.35); border-radius: 5px; overflow: hidden; }
+.roll-stats .rate .bar i { display: block; height: 100%; background: var(--ok); }
+.roll-stats .rate.bad .bar i { background: var(--bad); }
+.roll-stats .rate.crit .bar i { filter: brightness(1.25) saturate(1.4); }
+.roll-stats .rate b { text-align: right; }
+.die-hist { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 2px; height: 120px; align-items: end; }
+.die-hist .col { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; text-align: center; }
+.die-hist .col i { display: block; background: var(--lilac); border-radius: 3px 3px 0 0; min-height: 1px; }
+.die-hist .col span { font-size: 9px; color: var(--lilac); }

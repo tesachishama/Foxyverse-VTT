@@ -9,7 +9,8 @@ import { existsSync, writeFileSync, createReadStream, createWriteStream, statSyn
 import { join, dirname, extname, sep, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
-import { db, UPLOAD_DIR, DATA_DIR, getSystem, setSystem, forgetSystem, loadDefaultSystem } from './db.js';
+import { db, UPLOAD_DIR, DATA_DIR, getSystem, setSystem, forgetSystem, loadDefaultSystem, insertRolls, rowsOfChat } from './db.js';
+import { rollRows, rollStats } from './rollstats.js';
 import { parseCommand, evaluate, evaluateStatic, FormulaError } from './engine.js';
 import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, tokenImage, resourceMaxes, followMax, fillResources } from './rules.js';
 import { logServerError } from './log.js';
@@ -952,7 +953,9 @@ tbl('POST', '/chat', 'player', ({ user, table, by, body }) => {
     const sp = actor && body.spellId ? sanitizeActorData(JSON.parse(actor.data), sys).spells.find((s) => s.id === String(body.spellId)) : null;
     const spell = sp ? { name: sp.name, effect: sp.effect } : undefined;
     // no name nor picture is stored for a sheet: chatView() takes them from the sheet when sending (ROADMAP 4 §4.5)
-    return chatView(postChat(table, user, actor?.id, whisper, { t: 'roll', ...(actor ? {} : { actorName: user.name }), ...result, ...(spell ? { spell } : {}) }), user);
+    const row = postChat(table, user, actor?.id, whisper, { t: 'roll', ...(actor ? {} : { actorName: user.name }), ...result, ...(spell ? { spell } : {}) });
+    insertRolls(db, rowsOfChat(db, row)); // the roll statistics (pass 5 §5.8)
+    return chatView(row, user);
   }
   const speaker = actorForRoll(user, table, body.actorId);
   if (user.role === 'gm') { // narration: "@Sheet text" lines and "@mj" narration, all in one message
@@ -1042,6 +1045,7 @@ tbl('POST', '/chat/:id/reroll', 'player', ({ user, table, by, params, body: req 
   const original = body.original ?? body.results.map((r) => ({ total: r.total, ...(r.outcome ? { outcome: r.outcome } : {}) }));
   const next = { ...body, ...result, original, rerolls: (body.rerolls ?? 0) + 1, freeRerolls: (body.freeRerolls ?? 0) + (free ? 1 : 0), history: [...(body.history ?? []), body.sum], applied: [] };
   db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(next), msg.id);
+  insertRolls(db, rollRows(next, { tableId: table.id, chatId: msg.id, ts: now(), userId: user.id, userName: whoName(user), actorId: msg.actor_id, actorName: actorRow?.name ?? body.actorName, reroll: true })); // a reroll counts as a roll of its own
   if (payer) { db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(payer.data), now(), payer.row.id); pushActor(getRow('actors', payer.row.id), by); }
   const row = getRow('chat', msg.id); pushChat(row);
   return chatView(row, user);
@@ -1101,6 +1105,27 @@ tbl('DELETE', '/chat/:id', 'gm', ({ table, params }) => {
   db.prepare('DELETE FROM chat WHERE id = ?').run(m.id);
   broadcast(table.id, { type: 'chat', op: 'delete', data: { id: m.id } });
   return { ok: true };
+});
+
+// ---- roll statistics (pass 5 §5.8), the GM's: filters by dates, player, sheet and type of roll
+const dayMs = (v, end = false) => { if (!v) return null; const t = /^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(v + (end ? 'T23:59:59.999' : 'T00:00:00')) : Number(v); return Number.isFinite(t) ? t : null; };
+tbl('GET', '/rolls/stats', 'gm', ({ table, url }) => {
+  const q = (k) => url.searchParams.get(k) || null;
+  const where = ['table_id = ?'], args = [table.id];
+  const from = dayMs(q('from')), to = dayMs(q('to'), true);
+  if (from != null) { where.push('ts >= ?'); args.push(from); }
+  if (to != null) { where.push('ts <= ?'); args.push(to); }
+  if (q('user') != null) { where.push('user_id = ?'); args.push(idOf(q('user'))); }
+  if (q('actor') != null) { where.push('actor_id = ?'); args.push(idOf(q('actor'))); }
+  if (q('type') != null) { where.push('type = ?'); args.push(String(q('type'))); }
+  const rows = db.prepare(`SELECT * FROM rolls WHERE ${where.join(' AND ')}`).all(...args);
+  const all = (sql) => db.prepare(sql).all(table.id);
+  return {
+    stats: rollStats(rows),
+    users: all('SELECT user_id AS id, max(user_name) AS name FROM rolls WHERE table_id = ? GROUP BY user_id ORDER BY name').map((u) => ({ id: u.id, name: u.id === GM.id ? GM.name : getRow('slots', u.id)?.name ?? u.name })),
+    actors: all('SELECT actor_id AS id, max(actor_name) AS name FROM rolls WHERE table_id = ? AND actor_id IS NOT NULL GROUP BY actor_id ORDER BY name').map((a) => ({ id: a.id, name: getRow('actors', a.id)?.name ?? a.name ?? '?' })),
+    types: all("SELECT type AS id, max(label) AS label, max(kind) AS kind FROM rolls WHERE table_id = ? AND type != '' GROUP BY type ORDER BY type"),
+  };
 });
 
 // ---- rules (each table has its own copy of a system)
@@ -1660,7 +1685,9 @@ function tableData(table) {
     tokens: all('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? ORDER BY t.id').map((t) => ({ id: t.id, sceneId: t.scene_id, actorId: t.actor_id, name: t.name, x: t.x, y: t.y, size: t.size,
       image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0, hpbar: t.hpbar === 'all' ? 'all' : 'gm' })),
     actors: actors.map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto, shown: !!a.shown, campaignId: a.campaign_id ?? null, perms: permsOf(a.id) })),
-    chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
+    // pass 5 §5.8: the roll statistics (they outlive the chat messages)
+    rolls: all('SELECT * FROM rolls WHERE table_id = ? ORDER BY id').map(({ id, table_id, ...r }) => r), // eslint-disable-line no-unused-vars
+    chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ id: m.id, userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
     journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
     compendium: comp.map((c) => ({ id: c.id, kind: c.kind, name: c.name, data: jparse(c.data, {}), visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, sourceId: c.source_id, sourceUpdated: c.source_updated, created: c.created, updated: c.updated })),
     sounds: all('SELECT * FROM sounds WHERE table_id = ? ORDER BY id').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created, live: !!s.live, origin: s.origin ?? null })),
@@ -1735,14 +1762,21 @@ function importTable(d, { name, slug }) {
       db.prepare('UPDATE tokens SET z = ?, hpbar = ? WHERE id = (SELECT max(id) FROM tokens)').run(num(t?.z, 0), t?.hpbar === 'all' ? 'all' : 'gm');
     }
     const remapActor = (id) => (id == null ? null : actorMap.get(id) ?? null);
+    const chatMap = new Map();
     for (const m of list(d.chat)) { // the whole history (pass 5 §4.1: no more limit of 5000)
       const body = m?.body && typeof m.body === 'object' ? structuredClone(m.body) : { t: 'info', text: '' };
       for (const p of list(body.parts)) if (p && 'actorId' in p) p.actorId = remapActor(p.actorId);
       for (const a of list(body.applied)) if (a && 'actorId' in a) a.actorId = remapActor(a.actorId);
       const text = JSON.stringify(body); if (text.length > 200_000) continue;
       const user = m?.userId === 0 ? 0 : slotMap.get(m?.userId) ?? null;
-      db.prepare('INSERT INTO chat (table_id, user_id, user_name, actor_id, whisper, body, ts) VALUES (?,?,?,?,?,?,?)').run(tableId, user, String(m?.userName ?? '?').slice(0, 60), remapActor(m?.actorId), m?.whisper === 'gm' ? 'gm' : null, text, Number(m?.ts) || now());
+      const cid = Number(db.prepare('INSERT INTO chat (table_id, user_id, user_name, actor_id, whisper, body, ts) VALUES (?,?,?,?,?,?,?)').run(tableId, user, String(m?.userName ?? '?').slice(0, 60), remapActor(m?.actorId), m?.whisper === 'gm' ? 'gm' : null, text, Number(m?.ts) || now()).lastInsertRowid);
+      if (m?.id != null) chatMap.set(m.id, cid);
     }
+    if (Array.isArray(d.rolls)) { // the roll statistics, ids remapped (a roll whose message is gone keeps no message)
+      insertRolls(db, d.rolls.filter((r) => r && typeof r === 'object').map((r) => ({ ...r, table_id: tableId, chat_id: chatMap.get(r.chat_id) ?? null,
+        user_id: r.user_id === 0 ? 0 : slotMap.get(r.user_id) ?? null, actor_id: remapActor(r.actor_id), ts: Number(r.ts) || 0, total: Number(r.total) || 0,
+        reroll: r.reroll ? 1 : 0, ...Object.fromEntries(['user_name', 'type', 'kind', 'label', 'formula'].map((k) => [k, String(r[k] ?? '').slice(0, 300)])) })));
+    } else for (const m of db.prepare('SELECT * FROM chat WHERE table_id = ? ORDER BY id').all(tableId)) insertRolls(db, rowsOfChat(db, m)); // older backups: from their chat
     const journalMap = new Map();
     for (const j of list(d.journals)) {
       const v = cleanVis(j?.visibility);
