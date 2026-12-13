@@ -305,6 +305,7 @@ function onEvent(ev) {
   }
   if (type === 'journal') {
     if (op === 'delete') { remove(S.journals, data.id); if (S.journalId === data.id) S.journalId = null; } else upsert(S.journals, data);
+    map?.redraw(); // its pins on the map (pass 5 §3.6)
     if (shown('journal') && !S.journalEdit) renderPanel('journal');
     if (shown('comp') && !compEditing()) renderPanel('comp'); return;
   }
@@ -503,7 +504,7 @@ function sceneEdit(patch, { undoable = true, undoExtra = null } = {}) {
   const sc = viewScene(); if (!sc) return Promise.resolve();
   if (undoable) {
     const prev = {};
-    for (const k of ['walls', 'lights', 'reveal', 'tps']) if (k in patch) prev[k] = structuredClone(sc[k] ?? []);
+    for (const k of ['walls', 'lights', 'reveal', 'tps', 'pins']) if (k in patch) prev[k] = structuredClone(sc[k] ?? []);
     if (Object.keys(prev).length) { S.undo.push({ sceneId: sc.id, prev, ...(undoExtra ?? {}) }); if (S.undo.length > 60) S.undo.shift(); }
   }
   Object.assign(sc, patch); sc._rev = (sc._rev || 0) + 1; map.redraw(); editsPending++;
@@ -708,6 +709,8 @@ function buildShell() {
     onPick: (item) => setSelection(new Set(), item ? [item] : []),
     onOpen: (tok) => { if (tok.actorId && actorById(tok.actorId)) { S.sheetId = tok.actorId; openTab('sheets'); } },
     onSceneEdit: sceneEdit,
+    pinInfo: (p) => { const j = S.journals.find((x) => x.id === p.journalId); return j ? { image: j.image, title: j.title } : isGM() ? { image: null, title: '?' } : null; },
+    onPinOpen: (p) => { const j = p && S.journals.find((x) => x.id === p.journalId); if (j) openPopup('journal', j); },
     onRuler: (pts, end) => (end ? rulerSend.flush(null) : rulerSend.push(pts)),
   });
   buildChat();
@@ -1758,6 +1761,18 @@ function itemInspector(sc) {
           : [row(t('blocksMove'), box(7), t('blocksMoveHint')), row(t('blocksSight'), box(8))]),
       h('button', { class: 'danger', onclick: () => { sceneEdit({ walls: sc.walls.filter((_, i) => i !== p.index) }); close(); } }, t('del'))];
   }
+  if (p.kind === 'pin') { // a journal entry on the map (pass 5 §3.6)
+    const pin = (sc.pins ?? []).find((x) => x.id === p.id); if (!pin) return null;
+    const j = S.journals.find((x) => x.id === pin.journalId);
+    const set = (patch) => { sceneEdit({ pins: sc.pins.map((x) => (x.id === pin.id ? { ...x, ...patch } : x)) }); renderInspector(); };
+    const style = h('select', { onchange: (e) => set({ style: e.target.value }) }, h('option', { value: 'pin' }, t('pinPin')), h('option', { value: 'token' }, t('pinToken')));
+    style.value = pin.style;
+    return [head(j?.title ?? t('pinTitle')), h('p', { class: 'hint' }, j ? visLabel(j) : '?'),
+      h('div', { class: 'insp-grid' }, row(t('pinStyle'), style),
+        pin.style === 'token' && row(t('size'), (() => { const sel = h('select', { onchange: (e) => set({ size: Number(e.target.value) }) }, TOKEN_SIZES.map((v) => h('option', { value: v }, v))); sel.value = pin.size; return sel; })())),
+      h('div', { class: 'line' }, j && h('button', { onclick: () => openPopup('journal', j) }, t('openEntry')),
+        h('button', { class: 'danger', onclick: () => { sceneEdit({ pins: sc.pins.filter((x) => x.id !== pin.id) }); close(); } }, t('del')))];
+  }
   if (p.kind === 'tp') {
     const c = (sc.tps ?? []).find((x) => x.id === p.id); if (!c) return null;
     const set = (group) => { sceneEdit({ tps: sc.tps.map((x) => (x.id === c.id ? { ...x, group } : x)) }); renderInspector(); map.redraw(); };
@@ -1791,6 +1806,8 @@ function wallsBoxes(sc) {
       return [h('span', { class: 'k' }, t(label), v === 'mixed' && h('span', { class: 'dim' }, ` (${t('mixed')})`)), box];
     }));
 }
+/** The token sizes offered (cells). */
+const TOKEN_SIZES = [0.5, 1, 2, 3, 4, 6];
 function renderInspector() {
   const sc = viewScene(), item = isGM() && S.picked && sc ? itemInspector(sc) : null;
   if (item) { inspectorEl.classList.remove('hidden'); return fill(inspectorEl, item); }
@@ -1817,7 +1834,7 @@ function renderInspector() {
       h('button', { class: 'x', title: t('close'), onclick: () => { S.selected = new Set(); map.redraw(); renderInspector(); } }, '×')),
     h('div', { class: 'insp-grid' },
       row(t('linked'), select(tok.actorId ?? '', [['', t('none')], ...S.actors.map((a) => [a.id, a.name])], (e) => patch({ actorId: e.target.value ? Number(e.target.value) : null }))),
-      row(t('size'), select(tok.size, [0.5, 1, 2, 3, 4, 6].map((v) => [v, v]), (e) => patch({ size: Number(e.target.value) }))),
+      row(t('size'), select(tok.size, TOKEN_SIZES.map((v) => [v, v]), (e) => patch({ size: Number(e.target.value) }))),
       row(t('vision'), cells('vision')), row(t('light'), cells('light')),
       row(t('life'), select(tok.life ?? 'auto', [['auto', t('lifeAuto')], ['dead', t('lifeDead')], ['alive', t('lifeAlive')]], (e) => patch({ life: e.target.value })), t('lifeHint')),
       row(t('hidden'), flag('hidden')), row(t('sight'), flag('sight'), t('sightHint')),
@@ -1904,11 +1921,25 @@ function journalView(j) {
       h('button', { onclick: () => { S.journalEdit = true; renderPanel(); } }, t('entrySettings')),
       eyeBtn('journal', j),
       h('button', { class: 'danger', onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await api('DELETE', '/journals/' + j.id); S.journalId = null; }) }, t('del'))),
+    isGM() && h('div', { class: 'line' }, h('span', { class: 'dim' }, t('pinOnMap')),
+      h('button', { title: t('pinHint'), onclick: () => pinJournal(j, 'pin') }, '📌 ' + t('pinPin')),
+      h('button', { title: t('pinHint'), onclick: () => pinJournal(j, 'token') }, '⊕ ' + t('pinToken'))),
     isGM() ? h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
       // the GM writes the entry in place with the shared editor (ROADMAP 4 §5.1)
       createEditor({ key: `journal:${j.id}`, value: j.body, rows: 14, rollTypes, onRoll: (c) => doRoll(c),
         onSave: async (text) => { try { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { body: text })); return true; } catch (e) { toast(e.message); return false; } } }))
       : journalBody(j));
+}
+/** GM: put a journal entry on the scene being viewed, as a pin or a token (pass 5 §3.6); it follows the pointer until a click. */
+function pinJournal(j, style) {
+  const sc = viewScene(); if (!sc) return toast(t('noScene'));
+  toast(t('pinHint'), false);
+  const size = style === 'token' ? Number(j.tokenSize) || 1 : 1;
+  map.place({ name: j.title, image: style === 'token' ? j.image : '/icons/pin.svg', color: '#3a0023', size, hidden: false }, ({ x, y }) => {
+    const id = Math.random().toString(36).slice(2, 10);
+    sceneEdit({ pins: [...(sc.pins ?? []), { id, x, y, journalId: j.id, style, size }] });
+    setSelection(new Set(), [{ kind: 'pin', id }]);
+  });
 }
 function journalForm(j) {
   const d = { title: j.title, body: j.body, image: j.image, campaignId: j.campaignId ?? null, mode: j.visibility === 'all' ? 'all' : Array.isArray(j.visibility) ? 'custom' : 'gm', users: Array.isArray(j.visibility) ? [...j.visibility] : [] };

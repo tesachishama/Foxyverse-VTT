@@ -38,3 +38,24 @@ test('3.5 the ruler: relayed live to the table only, flood-limited, nothing stor
   assert.equal(heard, 'none');
   sse.close(); far.close();
 });
+
+test('3.6 journal entries pinned on the map: a player only gets the pins of entries they may read (state and live events)', async () => {
+  const T3 = await srv.table('p5bpins'), g = T3.gm, sc = (await g('POST', '/scenes', { name: 'S' })).body;
+  await g('POST', `/scenes/${sc.id}/activate`);
+  const slot = await T3.slot('Pip'), pip = await T3.join(slot.id);
+  const open = (await g('POST', '/journals', { title: 'Open', visibility: 'all' })).body, secret = (await g('POST', '/journals', { title: 'Secret' })).body;
+  const r = await g('PATCH', `/scenes/${sc.id}`, { pins: [{ x: 50, y: 50, journalId: open.id, style: 'pin' }, { x: 150, y: 50, journalId: secret.id, style: 'token', size: 2 }, { x: 1, y: 1 }] });
+  assert.equal(r.body.pins.length, 2); assert.equal(r.body.pins[1].size, 2);
+  const mine = () => pip('GET', '/state').then((x) => x.body.scene.pins.map((p) => p.journalId));
+  assert.deepEqual(await mine(), [open.id]);
+  const sse = await srv.events(`/api/t/${T3.slug}/events`, pip.cookie);
+  await g('PATCH', `/journals/${secret.id}`, { visibility: [slot.id] }); // now Pip may read it: the scene comes again with it
+  const ev = await sse.next((e) => e.type === 'scene');
+  assert.deepEqual(ev.data.pins.map((p) => p.journalId).sort(), [open.id, secret.id].sort());
+  await g('PATCH', `/journals/${secret.id}`, { visibility: 'gm' });
+  assert.deepEqual((await sse.next((e) => e.type === 'scene')).data.pins.map((p) => p.journalId), [open.id]);
+  assert.deepEqual(await mine(), [open.id]);
+  await g('DELETE', `/journals/${open.id}`); // a deleted entry takes its pins off the map
+  assert.deepEqual((await g('GET', '/state')).body.scenes.find((x) => x.id === sc.id).pins.map((p) => p.journalId), [secret.id]);
+  sse.close();
+});

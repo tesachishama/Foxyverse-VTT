@@ -5,12 +5,13 @@
 //   { kind: 'light', id }     a light or an anti-light
 //   { kind: 'tp', id }        a teleport cell
 //   { kind: 'reveal', index } a revealed area (index in scene.reveal)
+//   { kind: 'pin', id }       a journal entry pinned on the map (pass 5 §3.6)
 // A revealed area is a rectangle [x, y, w, h] or a polygon { poly: [[x, y], ...] } (see revealPts).
 
 import { cellCenter } from './tp.js';
 
 /** What the selection checkboxes choose from (all ticked by default). */
-export const SELECT_KINDS = ['tokens', 'walls', 'doors', 'lights', 'tps', 'reveal'];
+export const SELECT_KINDS = ['tokens', 'walls', 'doors', 'lights', 'tps', 'reveal', 'pins'];
 export const defaultFilter = () => Object.fromEntries(SELECT_KINDS.map((k) => [k, true]));
 
 /** Ray casting; pts is [[x, y], ...] (closed implicitly). */
@@ -38,7 +39,7 @@ const inside = (x, y, area) => pointInPoly(x, y, area) || area.some(([px, py]) =
 /** Which kind of checkbox a map item answers to. */
 export function itemFilterKind(scene, it) {
   if (it.kind === 'wall') return scene.walls?.[it.index]?.[4] ? 'doors' : 'walls';
-  return { light: 'lights', tp: 'tps', reveal: 'reveal' }[it.kind];
+  return { light: 'lights', tp: 'tps', reveal: 'reveal', pin: 'pins' }[it.kind];
 }
 export const allowed = (scene, it, filter) => !filter || filter[itemFilterKind(scene, it)] !== false;
 
@@ -56,6 +57,7 @@ export function pickInArea(scene, tokens, area, filter = defaultFilter()) {
   });
   if (filter.lights) for (const l of scene.lights || []) if (inside(l.x, l.y, area)) out.items.push({ kind: 'light', id: l.id });
   if (filter.tps) for (const c of scene.tps || []) if (inside(c.x, c.y, area)) out.items.push({ kind: 'tp', id: c.id });
+  if (filter.pins !== false) for (const p of scene.pins || []) if (inside(p.x, p.y, area)) out.items.push({ kind: 'pin', id: p.id });
   if (filter.reveal) (scene.reveal || []).forEach((r, index) => { const p = revealPts(r); if (p.length && p.every(([x, y]) => inside(x, y, area))) out.items.push({ kind: 'reveal', index }); });
   return out;
 }
@@ -116,10 +118,11 @@ export function pastePositions(scene, tokens, at, { mode = 'grid', free = false 
 }
 /** Move the selected map items by (dx, dy): the scene patch to send. TP cells stay on cell centres. */
 export function moveItems(scene, items, dx, dy) {
-  const patch = {}, walls = new Set(), lights = new Set(), tps = new Set(), reveal = new Set();
-  for (const it of items) ({ wall: walls, reveal }[it.kind] ?? { light: lights, tp: tps }[it.kind])?.add(it.kind === 'wall' || it.kind === 'reveal' ? it.index : it.id);
+  const patch = {}, walls = new Set(), lights = new Set(), tps = new Set(), reveal = new Set(), pins = new Set();
+  for (const it of items) ({ wall: walls, reveal }[it.kind] ?? { light: lights, tp: tps, pin: pins }[it.kind])?.add(it.kind === 'wall' || it.kind === 'reveal' ? it.index : it.id);
   if (walls.size) patch.walls = (scene.walls || []).map((w, i) => (walls.has(i) ? [r10(w[0] + dx), r10(w[1] + dy), r10(w[2] + dx), r10(w[3] + dy), ...w.slice(4)] : w));
   if (lights.size) patch.lights = (scene.lights || []).map((l) => (lights.has(l.id) ? { ...l, x: Math.round(l.x + dx), y: Math.round(l.y + dy) } : l));
+  if (pins.size) patch.pins = (scene.pins || []).map((p) => (pins.has(p.id) ? { ...p, x: Math.round(p.x + dx), y: Math.round(p.y + dy) } : p));
   if (tps.size) patch.tps = (scene.tps || []).map((c) => (tps.has(c.id) ? { ...c, ...cellCenter(scene, c.x + dx, c.y + dy) } : c));
   if (reveal.size) patch.reveal = (scene.reveal || []).map((r, i) => {
     if (!reveal.has(i)) return r;
@@ -134,11 +137,12 @@ export function deleteItems(scene, items) {
   if (items.some((x) => x.kind === 'wall')) patch.walls = keep('wall', scene.walls || [], (_, i) => i);
   if (items.some((x) => x.kind === 'light')) patch.lights = keep('light', scene.lights || [], (l) => l.id);
   if (items.some((x) => x.kind === 'tp')) patch.tps = keep('tp', scene.tps || [], (c) => c.id);
+  if (items.some((x) => x.kind === 'pin')) patch.pins = keep('pin', scene.pins || [], (p) => p.id);
   if (items.some((x) => x.kind === 'reveal')) patch.reveal = keep('reveal', scene.reveal || [], (_, i) => i);
   return patch;
 }
 /** Selected items that still exist in the scene (after an edit made somewhere else). */
 export function liveItems(scene, items) {
   return items.filter((it) => (it.kind === 'wall' ? !!scene.walls?.[it.index] : it.kind === 'reveal' ? !!scene.reveal?.[it.index]
-    : it.kind === 'light' ? (scene.lights || []).some((l) => l.id === it.id) : (scene.tps || []).some((c) => c.id === it.id)));
+    : it.kind === 'light' ? (scene.lights || []).some((l) => l.id === it.id) : it.kind === 'pin' ? (scene.pins || []).some((p) => p.id === it.id) : (scene.tps || []).some((c) => c.id === it.id)));
 }

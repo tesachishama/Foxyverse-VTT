@@ -228,6 +228,10 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'r5actions'").get()) {
   db.exec('COMMIT');
 }
 
+// pass 5 §3.6-3.8: journal entries pinned on a map (scene "pins"), a default token size for journal entries, and who sees an NPC token's HP bar
+addColumn('scenes', 'pins', "TEXT NOT NULL DEFAULT '[]'");
+addColumn('journals', 'token_size', 'REAL NOT NULL DEFAULT 1');
+addColumn('tokens', 'hpbar', "TEXT NOT NULL DEFAULT 'gm'"); // 'gm' (GM only, and players who can see the sheet) | 'all'
 // pass 5 §3.3: a map of the library (a scene outside tables) can belong to one or more campaigns
 db.exec(`CREATE TABLE IF NOT EXISTS scene_campaigns (scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
   campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE, PRIMARY KEY (scene_id, campaign_id))`);

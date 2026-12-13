@@ -35,3 +35,19 @@ test('3.3 library maps of the campaign: in the backup (restored in the library o
   assert.equal(r.body.scenes, 1);
   assert.ok((await srv.call('GET', '/admin/api/t/dest/state')).body.scenes.some((s) => s.name === 'Cave'));
 });
+
+test('3.6 pins follow their journal entries into a restored table and through a pack', async () => {
+  const sc = (await gm('POST', '/scenes', { name: 'Pinned' })).body, j = (await gm('POST', '/journals', { title: 'Note' })).body;
+  await gm('PATCH', `/scenes/${sc.id}`, { pins: [{ x: 10, y: 10, journalId: j.id, style: 'token', size: 2 }] });
+  const zip = await get('/admin/api/tables/src/archive');
+  const made = (await post('/admin/api/tables/archive?slug=pinsback', zip)).body;
+  const st = (await srv.call('GET', `/admin/api/t/${made.slug}/state`)).body;
+  const pin = st.scenes.find((s) => s.name === 'Pinned').pins[0], note = st.journals.find((x) => x.title === 'Note');
+  assert.equal(pin.journalId, note.id); assert.notEqual(note.id, j.id); assert.equal(pin.size, 2);
+  const contents = (await admin('GET', `/campaigns/${camp.id}/contents`)).body;
+  const pack = await postJson('/admin/api/packs', { campaignId: camp.id, scenes: contents.scenes.filter((s) => s.name === 'Pinned' && s.table === 'src').map((s) => s.id), journals: contents.journals.filter((x) => x.name === 'Note').map((x) => x.id) });
+  await srv.table('pinsdest');
+  await post('/admin/api/t/pinsdest/packs/archive', pack);
+  const st2 = (await srv.call('GET', '/admin/api/t/pinsdest/state')).body;
+  assert.equal(st2.scenes.find((s) => s.name === 'Pinned').pins[0].journalId, st2.journals.find((x) => x.title === 'Note').id);
+});

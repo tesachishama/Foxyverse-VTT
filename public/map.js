@@ -9,7 +9,7 @@ const ICON = 0.5; // door, light and TP icons: half a cell
 const EDGE = Array.from({ length: 12 }, (_, i) => [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)]); // points round a token's edge
 const CLICK_SLOP = 5; // px: a right button that moves less than that is a click, more is a drag of the map
 /** A hit (see hitItem) as a selection item (public/select.js). */
-const asItem = (it) => (!it ? null : it.kind === 'door' || it.kind === 'wall' ? { kind: 'wall', index: it.index } : it.kind === 'light' ? { kind: 'light', id: it.light.id } : it.kind === 'tp' ? { kind: 'tp', id: it.cell.id } : null);
+const asItem = (it) => (!it ? null : it.kind === 'door' || it.kind === 'wall' ? { kind: 'wall', index: it.index } : it.kind === 'light' ? { kind: 'light', id: it.light.id } : it.kind === 'tp' ? { kind: 'tp', id: it.cell.id } : it.kind === 'pin' ? { kind: 'pin', id: it.pin.id } : null);
 
 export const DEAD_ALPHA = 0.5;
 const images = new Map();
@@ -48,7 +48,7 @@ export function createMap(canvas, hooks) {
   // step-by-step move (Ctrl, or ⌘ on a Mac where Ctrl+click is a right click): each click lays a waypoint (ROADMAP 4 §1.1)
   const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '');
   const stepKey = (e) => (MAC ? e.metaKey : e.ctrlKey);
-  let visCache = { scene: null, key: '', vis: null }, shownDoors = new Set();
+  let visCache = { scene: null, key: '', vis: null }, shownDoors = new Set(), shownPins = [], hoverPin = null;
 
   const size = (s) => ({ w: s.width || 2000, h: s.height || 1400 });
   const toWorld = (px, py) => ({ x: px / cam.z + cam.x, y: py / cam.z + cam.y });
@@ -214,6 +214,7 @@ export function createMap(canvas, hooks) {
     for (const t of tokens) if (own(t)) drawToken(scene, t, selected.has(t.id)); // a player always sees their own tokens, even in the dark (not the map around them)
     for (const g of st.ghosts || []) if (!fogged || own(g.token)) drawToken(scene, { ...g.token, x: g.x, y: g.y }, false, true);
     drawDoors(scene, st, fogOn && !godView ? vis : null);
+    drawPins(scene, st, fogOn && !godView ? vis : null);
     if (steps) drawSteps(scene);
     if (placing && hover) { const at = placeAt(scene, placing.token.size || 1, hover.x, hover.y, st.tool.snap); drawToken(scene, { ...placing.token, ...at }, true, true); }
     if (st.gm) drawGuides(scene, st);
@@ -280,6 +281,45 @@ export function createMap(canvas, hooks) {
       ctx.restore();
     });
   }
+
+  /**
+   * Journal entries pinned on the map (pass 5 §3.6): a pin icon, or a round token with the entry's picture (its size in cells). Under the
+   * fog, a player sees one only where they see the spot. hooks.pinInfo(pin) -> { image, title } | null (null: not drawn, e.g. an entry this
+   * page may not read).
+   */
+  function drawPins(scene, st, vis) {
+    shownPins = [];
+    const pinImg = image('/icons/pin.svg', redraw), sel = new Set((st.items || []).filter((x) => x.kind === 'pin').map((x) => x.id));
+    if (st.picked?.kind === 'pin') sel.add(st.picked.id);
+    for (const p of scene.pins || []) {
+      const info = hooks.pinInfo?.(p); if (!info) continue;
+      if (vis && !vis.canSee(p.x, p.y)) continue;
+      shownPins.push(p);
+      const r = pinRadius(scene, p), on = sel.has(p.id);
+      ctx.save();
+      if (p.style === 'token') {
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fillStyle = '#3a0023'; ctx.fill();
+        const im = image(info.image, redraw);
+        if (im) { ctx.save(); ctx.clip(); ctx.drawImage(im, p.x - r, p.y - r, r * 2, r * 2); ctx.restore(); }
+        else if (pinImg) ctx.drawImage(pinImg, p.x - r * 0.7, p.y - r * 0.7, r * 1.4, r * 1.4);
+        ctx.lineWidth = (on ? 4 : 2.5) / cam.z; ctx.strokeStyle = on ? '#ff9a4d' : '#ffd84d'; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.stroke();
+      } else {
+        if (pinImg) ctx.drawImage(pinImg, p.x - r, p.y - 2 * r, r * 2, r * 2); else { ctx.fillStyle = '#ff9a4d'; ctx.beginPath(); ctx.arc(p.x, p.y - r, r * 0.7, 0, Math.PI * 2); ctx.fill(); }
+        if (on) { ctx.strokeStyle = '#ff9a4d'; ctx.lineWidth = 3 / cam.z; ctx.strokeRect(p.x - r, p.y - 2 * r, r * 2, r * 2); }
+      }
+      if (cam.z > 0.35 && info.title && hoverPin === p.id) { // the title on hover
+        ctx.font = `${12 / cam.z}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        const tw = ctx.measureText(info.title).width, ty = p.y - (p.style === 'token' ? r : 2 * r) - 4 / cam.z;
+        ctx.fillStyle = 'rgba(42,0,25,0.85)'; ctx.fillRect(p.x - tw / 2 - 3 / cam.z, ty - 15 / cam.z, tw + 6 / cam.z, 15 / cam.z);
+        ctx.fillStyle = '#ffdbff'; ctx.fillText(info.title, p.x, ty);
+      }
+      ctx.restore();
+    }
+  }
+  /** A pin's radius: a token by its size in cells, a pin icon about a third of a cell. */
+  const pinRadius = (scene, p) => (p.style === 'token' ? (p.size || 1) * scene.grid * 0.46 : scene.grid * 0.3);
+  /** The pin under a world point, among those drawn for this page. */
+  const hitPin = (scene, w) => [...shownPins].reverse().find((p) => { const r = pinRadius(scene, p); return Math.hypot(w.x - p.x, w.y - (p.style === 'token' ? p.y : p.y - r)) <= r; });
 
   function drawToken(scene, t, selected, ghost = false, c = ctx) { // c: where to draw (the page, or the layer of tokens seen in part)
     const d = t.size * scene.grid * 0.92, r = d / 2;
@@ -439,6 +479,7 @@ export function createMap(canvas, hooks) {
   function hitItem(scene, w, gm, picked) {
     const g = scene.grid, half = (ICON * g) / 2 + 2 / cam.z, near = 10 / cam.z;
     for (const [i, wl] of (scene.walls || []).entries()) if (wl[WALL.door] && (gm || shownDoors.has(i))) { const c = doorCenter(wl); if (Math.abs(w.x - c.x) <= half && Math.abs(w.y - c.y) <= half) return { kind: 'door', index: i }; }
+    const pin = hitPin(scene, w); if (pin) return { kind: 'pin', pin }; // everyone clicks a pinned journal entry open
     if (!gm) return null;
     const pl = picked?.kind === 'light' && (scene.lights || []).find((l) => l.id === picked.id);
     if (pl && Math.hypot(w.x - (pl.x + pl.radius * g), w.y - pl.y) < 12 / cam.z) return { kind: 'radius', light: pl };
@@ -600,6 +641,12 @@ export function createMap(canvas, hooks) {
     const inSelReveal = !tok && !item && items.some((it) => it.kind === 'reveal' && st.scene.reveal?.[it.index] && pointInPoly(w.x, w.y, revealPts(st.scene.reveal[it.index])));
     if (st.gm && st.selected.size + items.length > 1 && ((okTok && st.selected.has(tok.id)) || (okItem && hasItem(items, mapItem)) || inSelReveal)) { startGroup(st, w); return redraw(); }
     if (item?.kind === 'door') { hooks.onDoor?.(st.scene.walls[item.index]); if (okItem) hooks.onPick?.({ kind: 'wall', index: item.index }); return redraw(); }
+    if (item?.kind === 'pin') { // a journal entry on the map: a click opens it; the GM picks it and can drag it
+      if (!st.gm || !okItem) { hooks.onPinOpen?.(item.pin); return redraw(); }
+      hooks.onPick?.({ kind: 'pin', id: item.pin.id });
+      drag = { kind: 'pin', id: item.pin.id, dx: item.pin.x - w.x, dy: item.pin.y - w.y, pins: st.scene.pins.map((x) => ({ ...x })), orig: st.scene.pins, moved: false, sx: p.x, sy: p.y };
+      return redraw();
+    }
     if (item?.kind === 'tp' && okItem) {
       hooks.onPick?.({ kind: 'tp', id: item.cell.id });
       drag = { kind: 'tp', id: item.cell.id, tps: st.scene.tps.map((c) => ({ ...c })), orig: st.scene.tps, moved: false };
@@ -657,7 +704,7 @@ export function createMap(canvas, hooks) {
       canvas.style.cursor = 'crosshair'; return redraw();
     }
     if (st.scene && st.tool.name !== 'select') { const w = toWorld(p.x, p.y); cursor = snapPoint(st.scene, w.x, w.y, e.shiftKey || e.altKey, st.tool.snap, drag?.kind !== 'vertex'); if (draft) redraw(); }
-    if (!drag) { canvas.style.cursor = (st.tool.name !== 'select' && st.gm) || st.tool.name === 'ruler' ? 'crosshair' : hitToken(p.x, p.y) || (st.scene && hitItem(st.scene, toWorld(p.x, p.y), st.gm, st.picked)?.kind?.match(/door|light|radius/)) ? 'pointer' : 'grab'; return; }
+    if (!drag) { canvas.style.cursor = (st.tool.name !== 'select' && st.gm) || st.tool.name === 'ruler' ? 'crosshair' : hitToken(p.x, p.y) || (st.scene && hitItem(st.scene, toWorld(p.x, p.y), st.gm, st.picked)?.kind?.match(/door|light|radius|pin/)) ? 'pointer' : 'grab'; if (shownPins.length && st.scene) { const hp = hitPin(st.scene, toWorld(p.x, p.y))?.id ?? null; if (hp !== hoverPin) { hoverPin = hp; redraw(); } } return; }
     if (drag.kind === 'pinch' && pointers.size >= 2) {
       const [a, b] = [...pointers.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       const before = toWorld(drag.mx, drag.my);
@@ -677,6 +724,12 @@ export function createMap(canvas, hooks) {
     } else if (drag.kind === 'tp') { // TP cells move from cell centre to cell centre
       const sc = st.scene, c = drag.tps.find((x) => x.id === drag.id), w = toWorld(p.x, p.y), to = cellCenter(sc, w.x, w.y);
       if (c && (c.x !== to.x || c.y !== to.y)) { c.x = to.x; c.y = to.y; drag.moved = true; sc.tps = drag.tps; sc._rev = (sc._rev || 0) + 1; }
+    } else if (drag.kind === 'pin') {
+      const sc = st.scene, w = toWorld(p.x, p.y), q = drag.pins.find((x) => x.id === drag.id);
+      if (q && (drag.moved || Math.hypot(p.x - drag.sx, p.y - drag.sy) > CLICK_SLOP)) {
+        const at = e.altKey || st.tool.snap === 'off' ? { x: Math.round(w.x + drag.dx), y: Math.round(w.y + drag.dy) } : q.style === 'token' ? snapTokenAt(sc, q.size || 1, w.x + drag.dx, w.y + drag.dy) : cellCenter(sc, w.x + drag.dx, w.y + drag.dy);
+        q.x = at.x; q.y = at.y; drag.moved = true; sc.pins = drag.pins; sc._rev = (sc._rev || 0) + 1;
+      }
     } else if (drag.kind === 'light' || drag.kind === 'radius') {
       const sc = st.scene, w = toWorld(p.x, p.y), l = drag.lights.find((x) => x.id === drag.id); if (!l) return;
       if (drag.kind === 'light') { l.x = Math.round(w.x + drag.dx); l.y = Math.round(w.y + drag.dy); }
@@ -767,6 +820,7 @@ export function createMap(canvas, hooks) {
       scene.walls = drag.orig;
       if (drag.moved || walls.length !== drag.orig.length) edit({ walls });
     }
+    if (drag?.kind === 'pin') { const { scene } = hooks.state(); if (drag.moved) { const pins = drag.pins; scene.pins = drag.orig; edit({ pins }); } else hooks.onPinOpen?.(scene.pins.find((x) => x.id === drag.id)); }
     if (drag?.kind === 'tp' && drag.moved) { const { scene } = hooks.state(); const tps = drag.tps; scene.tps = drag.orig; edit({ tps }); }
     if ((drag?.kind === 'light' || drag?.kind === 'radius') && drag.moved) { const { scene } = hooks.state(); const lights = drag.lights; scene.lights = drag.orig; edit({ lights }); }
     if (drag?.kind === 'pan' && drag.right && !drag.moved) {
