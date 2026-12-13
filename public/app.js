@@ -251,7 +251,7 @@ async function loadState() {
   if (S.draft && JSON.stringify(S.draft) === S.draftBase) S.draft = null;
   const mine = S.actors.filter((a) => a.perm === 'edit'); // the characters this page can speak and roll as
   if (S.actorId && !mine.some((a) => a.id === S.actorId)) S.actorId = null;
-  if (!S.actorId && mine.length === 1) S.actorId = mine[0].id;
+  if (!S.actorId && mine.length === 1 && st.me.role !== 'gm') S.actorId = mine[0].id; // a player with one sheet speaks as it; the GM picks
   if (S.sheetId && !actorById(S.sheetId)) S.sheetId = null;
 }
 
@@ -330,7 +330,7 @@ function onEvent(ev) {
       had.computed = data.computed; patchComputed(had); map.redraw(); renderChatWho(); return;
     }
     upsert(S.actors, data);
-    if (!had) { if (!S.actorId) S.actorId = data.id; renderAll(); return; }
+    if (!had) { if (!S.actorId && !isGM()) S.actorId = data.id; renderAll(); return; } // a player's first sheet speaks; the GM's speaker never changes by itself
     map.redraw(); renderChatWho();
     if (shown('sheets') && S.sheetId === data.id) renderPanel('sheets');
     else if (shown('sheets') && !S.sheetId) refreshSheetList(); // the list: its HP column (the search keeps its focus)
@@ -1401,7 +1401,7 @@ function sheetsPanel() {
   const a = S.sheetId && actorById(S.sheetId);
   if (a) return sheetView(a);
   return h('div', { class: 'pad' },
-    isGM() && h('button', { class: 'primary wide', onclick: guard(async () => { const r = await api('POST', '/actors', { name: t('newChar') }); upsert(S.actors, r); S.actorId = r.id; S.sheetId = r.id; renderAll(); }) }, '+ ' + t('newChar')),
+    isGM() && h('button', { class: 'primary wide', onclick: guard(async () => { const r = await api('POST', '/actors', { name: t('newChar') }); upsert(S.actors, r); S.sheetId = r.id; renderAll(); /* who speaks in the chat stays as it was (pass 5 §6.1) */ }) }, '+ ' + t('newChar')),
     isGM() && S.actors.length > 0 && h('button', { class: 'wide', title: t('resetFavorsHint'), onclick: guard(async () => {
       if (!(await ask(t('confirmResetFavors')))) return;
       const r = await api('POST', '/actors/favors/reset'); toast(t('favorsReset').replace('{n}', r.changed), false);
