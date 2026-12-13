@@ -91,3 +91,49 @@ export function mergeText(base, mine, theirs) {
   chunk(B.length, A.length, T.length);
   return { text: out.join('\n'), conflicts };
 }
+
+/**
+ * An editor in edit mode is drawn again with a newer saved text (somebody saved meanwhile, the page caught up). st: { base, draft, auto }
+ * (base: the text editing started from; draft: what is typed, null when nothing yet; auto: it opened by itself on an empty text).
+ *  - 'keep': something was typed: the draft and its base stay (saving then merges with the newer text);
+ *  - 'rebase': nothing typed: editing goes on from the newer text (new base, and the caller's revision with it);
+ *  - 'read': nothing typed in an editor that only opened because the text was empty, and it is not empty any more: back to reading.
+ * Without this, an untouched editor showed the newer text over the old (empty) base, and saving "merged" the text with itself: it doubled.
+ */
+export function editorFollow(st, value) {
+  if (value === st.base) return 'keep';
+  if (st.draft != null && st.draft !== st.base) return 'keep';
+  return st.auto && String(value).trim() ? 'read' : 'rebase';
+}
+
+/**
+ * A text that is the very same block repeated whole N times (N >= 2), as the doubled notes were: { block, times }, else null.
+ * The block must hold at least two lines: one line said twice may be meant ("- potion" twice), so it is not "repaired".
+ * The copies were put together with "\n" (lines), so a text is cut into lines and every copy must match exactly.
+ */
+export function repeatedBlock(text) {
+  const lines = String(text ?? '').split('\n'), n = lines.length;
+  for (let p = 2; p <= n / 2; p++) {
+    if (n % p) continue;
+    let ok = true;
+    for (let i = p; i < n && ok; i++) ok = lines[i] === lines[i - p];
+    if (ok && lines.slice(0, p).some((l) => l.trim())) return { block: lines.slice(0, p).join('\n'), times: n / p };
+  }
+  return null;
+}
+
+/**
+ * Worth a look by hand (never changed by itself): a text that starts with a block of 2+ lines (not all blank) said again right after it
+ * without being only copies of it, or one non-blank line said again and again (a doubled one-line note, or meant so).
+ */
+export function looksDoubled(text) {
+  if (repeatedBlock(text)) return false;
+  const lines = String(text ?? '').split('\n');
+  if (lines.length > 1 && lines[0].trim() && lines.every((l) => l === lines[0])) return true;
+  for (let p = 2; p * 2 <= lines.length; p++) {
+    let ok = true;
+    for (let i = 0; i < p && ok; i++) ok = lines[i] === lines[i + p];
+    if (ok && lines.slice(0, p).some((l) => l.trim())) return true;
+  }
+  return false;
+}

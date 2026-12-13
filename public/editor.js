@@ -2,7 +2,7 @@
 // Read mode shows the text rendered (lib.js markdown(), roll buttons clickable); "✎ Edit" opens raw Markdown with a toolbar, "🔒 Save" saves
 // and goes back to reading. An empty text opens straight in edit mode. The editing rules themselves are pure, in textedit.js.
 import { h, t, markdown, inline } from './lib.js';
-import { surround, prefixLines, enterInList, rollTag, insertAt } from './textedit.js';
+import { surround, prefixLines, enterInList, rollTag, insertAt, editorFollow } from './textedit.js';
 
 // Editors are drawn again with their panel (live updates): what is being typed lives here, by key, so a redraw never loses it.
 const states = new Map(); // key -> { editing, draft, base }
@@ -17,7 +17,13 @@ export const dropEditor = (key) => states.delete(key);
 export function createEditor(o) {
   let value = String(o.value ?? '');
   let st = states.get(o.key);
-  if (!st) { st = { editing: !o.readOnly && !value.trim(), draft: null, base: null, meta: {} }; states.set(o.key, st); if (st.editing) { st.base = value; o.onEdit?.(st.meta); } }
+  if (!st) { st = { editing: !o.readOnly && !value.trim(), draft: null, base: null, meta: {}, auto: false }; states.set(o.key, st); if (st.editing) { st.base = value; st.auto = true; o.onEdit?.(st.meta); } }
+  else if (st.editing && !o.form && !o.readOnly) {
+    // drawn again while editing, with a newer saved text: follow it unless something was typed (see editorFollow)
+    const next = editorFollow(st, value);
+    if (next === 'read') Object.assign(st, { editing: false, draft: null, base: null, auto: false });
+    else if (next === 'rebase') { st.base = value; st.draft = null; o.onEdit?.(st.meta); }
+  }
   if (o.readOnly) st.editing = false;
   const root = h('div', { class: 'tx' + (o.form ? ' tx-form' : ''), 'data-key': o.key });
   const draw = () => root.replaceChildren(st.editing || o.form ? editView() : readView());
@@ -25,7 +31,7 @@ export function createEditor(o) {
   function readView() {
     return h('div', { class: 'tx-read' },
       value.trim() ? markdown(value, o.onRoll ?? (() => {})) : h('p', { class: 'hint' }, o.readOnly ? '—' : t('emptyText')),
-      !o.readOnly && h('button', { type: 'button', class: 'quiet tx-toggle', onclick: () => { st.editing = true; st.base = value; st.draft = value; o.onEdit?.(st.meta); draw(); focusSoon(); } }, '✎ ' + t('edit')));
+      !o.readOnly && h('button', { type: 'button', class: 'quiet tx-toggle', onclick: () => { st.editing = true; st.auto = false; st.base = value; st.draft = value; o.onEdit?.(st.meta); draw(); focusSoon(); } }, '✎ ' + t('edit')));
   }
 
   let ta;
@@ -92,10 +98,10 @@ export function createEditor(o) {
     const text = ta.value;
     const ok = await o.onSave?.(text, st.base ?? value, st.meta);
     if (ok === false) return; // the caller kept it open (a conflict to look at, an error)
-    value = text; st.editing = false; st.draft = null; st.base = null; draw();
+    value = text; st.editing = false; st.draft = null; st.base = null; st.auto = false; draw();
   }
   /** Put a text in the editor and keep editing (a merge to read again before saving); base: the version it is now based on. */
-  root.setDraft = (text, base) => { st.editing = true; st.draft = text; st.base = base; draw(); focusSoon(); };
+  root.setDraft = (text, base) => { st.editing = true; st.auto = false; st.draft = text; st.base = base; draw(); focusSoon(); };
   draw();
   return root;
 }

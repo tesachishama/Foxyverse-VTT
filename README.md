@@ -433,6 +433,7 @@ The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are 
 | A player cannot move their token somewhere | a tangible wall or a closed door is in the way (the GM can pass) |
 | No sound | click anywhere on the page (browser autoplay rule) or press *Enable sound*; check the mute switch |
 | A YouTube link fails, or a radio stays silent | press **Update yt-dlp** in the Sound tab (YouTube changed something); the error under the link says why; `docker logs` shows the radio's retries |
+| Shared notes written twice (`A B A B`) | a bug before 0.6.0: a page that had opened the notes while they were empty saved them "merged" with themselves. Fixed; at the first start of 0.6.0 the server keeps one copy of every note that is **only** the same block (2+ lines) said N times, once, and logs how many (`Notes repaired ...`). Notes that only *may* be doubled (copies plus more text, one line said twice) are listed in the log (`check them by hand`) and left as they are: edit them in the Notes tab |
 | Cannot find my data | see [Where your data lives](#where-your-data-lives) |
 
 ---

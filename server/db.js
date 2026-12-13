@@ -4,6 +4,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateSystem } from './rules.js';
 import { uniqueAlias } from './narration.js';
+import { repeatedBlock, looksDoubled } from '../public/textedit.js';
 
 export const DATA_DIR = process.env.DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
 export const UPLOAD_DIR = join(DATA_DIR, 'uploads');
@@ -145,6 +146,24 @@ addColumn('explored', 'color', 'BLOB'); // the half cells seen in colour (the ot
 // rev goes up on every save: the shared notes are only saved over the version the page started from (no silent overwrite).
 db.exec(`CREATE TABLE IF NOT EXISTS notes (table_id INTEGER NOT NULL REFERENCES game_tables(id) ON DELETE CASCADE, owner TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0, by_name TEXT, PRIMARY KEY (table_id, owner))`);
+// 0.6.0: a bug doubled the shared notes (an editor that had opened on an empty text "merged" the text with itself on save). Repair, once:
+// a note that is only the same block (2+ lines) said N times keeps one copy. Anything less certain is only listed in the log, never changed.
+export function repairDoubledNotes(database) {
+  if (database.prepare("SELECT 1 FROM settings WHERE key = 'r5notesDedup'").get()) return null;
+  let repaired = 0; const doubtful = [];
+  database.exec('BEGIN');
+  for (const n of database.prepare('SELECT n.table_id, n.owner, n.body, t.slug FROM notes n LEFT JOIN game_tables t ON t.id = n.table_id').all()) {
+    const r = repeatedBlock(n.body);
+    if (r) { database.prepare('UPDATE notes SET body = ? WHERE table_id = ? AND owner = ?').run(r.block, n.table_id, n.owner); repaired++; }
+    else if (looksDoubled(n.body)) doubtful.push(`table "${n.slug}", ${n.owner === 'shared' ? 'shared notes' : n.owner === 'gm' ? "GM's notes" : `notes of player slot ${n.owner.slice(5)}`}`);
+  }
+  database.prepare("INSERT INTO settings (key, value) VALUES ('r5notesDedup', '1')").run();
+  database.exec('COMMIT');
+  console.log(`Notes repaired (doubled by the 0.5 notes bug): ${repaired}.`);
+  if (doubtful.length) console.log(`Notes that may have been doubled but were left as they are (check them by hand): ${doubtful.join('; ')}.`);
+  return { repaired, doubtful };
+}
+repairDoubledNotes(db);
 // ROADMAP 4 §6: a scene without a drawn grid (it still works the same), several background images (switched by the GM), the tokens' order
 // (front / back), and the GM's freeze (players cannot move their tokens)
 addColumn('scenes', 'nogrid', 'INTEGER NOT NULL DEFAULT 0');
