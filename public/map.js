@@ -2,7 +2,7 @@
 import { computeVision, inReveal, distToSeg } from './vision.js';
 import { cellCenter } from './tp.js';
 import { W as WALL, makeWall, blocksSight, blocksMove, moveBlocked, extendPath, pathCells, doorCenter, splitWall, nodesAt, moveNodes, mergeOnRelease, radiusStep } from './walls.js';
-import { pickInArea, rectPoly, revealPts, pointInPoly, allowed, toggleItem, hasItem, mergeSelection, snapDelta, moveItems, placeAt } from './select.js';
+import { pickInArea, rectPoly, revealPts, pointInPoly, allowed, toggleItem, hasItem, mergeSelection, snapDelta, moveItems, placeAt, snapToken as snapTokenAt } from './select.js';
 import { wallToolFlags } from './tools.js';
 const ICON = 0.5; // door, light and TP icons: half a cell
 const CLICK_SLOP = 5; // px: a right button that moves less than that is a click, more is a drag of the map
@@ -68,10 +68,7 @@ export function createMap(canvas, hooks) {
   }
   const viewCenter = () => toWorld(W / 2, H / 2);
 
-  function snapToken(scene, t, x, y) {
-    const g = scene.grid, s = t.size;
-    return { x: scene.ox + (Math.round((x - scene.ox) / g - s / 2) + s / 2) * g, y: scene.oy + (Math.round((y - scene.oy) / g - s / 2) + s / 2) * g };
-  }
+  const snapToken = (scene, t, x, y) => snapTokenAt(scene, t.size, x, y); // small tokens: on half cells (public/select.js)
   /** mode: 'grid' (cell corners) | 'half' (half cells) | 'off' (free, but still magnetic to wall ends). `free` (Shift/Alt held) ignores everything. */
   function snapPoint(scene, x, y, free, mode = 'grid', magnet = true) {
     if (free) return { x: Math.round(x), y: Math.round(y) };
@@ -662,7 +659,7 @@ export function createMap(canvas, hooks) {
     if (drag?.kind === 'token' && drag.home && !drag.moved) { hooks.onMove(drag.t, drag.t.x, drag.t.y, { via: drag.via, path: [], from: drag.home }); drag = null; return redraw(); }
     if (drag?.kind === 'token') {
       const { scene } = hooks.state(), t = drag.t;
-      let s = scene ? snapToken(scene, t, t.x, t.y) : { x: t.x, y: t.y };
+      let s = !scene || e.altKey ? { x: Math.round(t.x), y: Math.round(t.y) } : snapToken(scene, t, t.x, t.y); // Alt: put down anywhere
       if (!drag.free && scene && moveBlocked(scene.walls, drag.ok.x, drag.ok.y, s.x, s.y)) s = { ...drag.ok }; // that cell is behind a wall: stay where the drag went
       if (scene) extendPath(scene.walls, drag.path, drag.ok, s);
       t.x = s.x; t.y = s.y;

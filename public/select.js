@@ -82,8 +82,18 @@ const r10 = (v) => Math.round(v * 10) / 10;
  * Where a token being placed lands (ROADMAP 3 §2.5): its centre, by the snapping mode. "grid": centred on whole cells (a size-2 token
  * on a cell corner), "half": on half cells, "off": where the pointer is.
  */
+/**
+ * Where a token's centre snaps (pass 5 §2.7): on the grid by its size (a 1-cell token in a cell's middle, a 2-cell one on a corner), and a
+ * small token (half a cell or less) on the half-cell grid, as the drawing tools' "Half cell" mode: four of them fit in a cell.
+ */
+export function snapToken(scene, size, x, y) {
+  const small = (Number(size) || 1) <= 0.5, g = small ? scene.grid / 2 : scene.grid, s = small ? (Number(size) || 1) * 2 : (Number(size) || 1);
+  const ox = scene.ox || 0, oy = scene.oy || 0;
+  return { x: ox + (Math.round((x - ox) / g - s / 2) + s / 2) * g, y: oy + (Math.round((y - oy) / g - s / 2) + s / 2) * g };
+}
 export function placeAt(scene, size, x, y, mode = 'grid') {
   if (mode === 'off') return { x: Math.round(x), y: Math.round(y) };
+  if (mode === 'grid') return snapToken(scene, size, x, y);
   const g = mode === 'half' ? scene.grid / 2 : scene.grid, s = mode === 'half' ? 0 : size, ox = scene.ox || 0, oy = scene.oy || 0;
   return { x: ox + (Math.round((x - ox) / g - s / 2) + s / 2) * g, y: oy + (Math.round((y - oy) / g - s / 2) + s / 2) * g };
 }

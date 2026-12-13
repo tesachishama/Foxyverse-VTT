@@ -24,3 +24,17 @@ test('§1.7 paste with Alt (or snapping off): free, the centre of the group unde
   assert.deepEqual(pastePositions(sc, group, { x: 333, y: 444 }, { mode: 'off' }), [{ x: 283, y: 444 }, { x: 383, y: 444 }]);
   assert.deepEqual(pastePositions(sc, [], { x: 0, y: 0 }), []);
 });
+
+test('§2.7 a small token (half a cell) snaps to the half-cell grid; other sizes as before', async () => {
+  const { snapToken, placeAt } = await import('../public/select.js');
+  const g = { grid: 100, ox: 0, oy: 0 };
+  assert.deepEqual(snapToken(g, 0.5, 10, 10), { x: 25, y: 25 });     // the four half-cell centres of a cell
+  assert.deepEqual(snapToken(g, 0.5, 80, 30), { x: 75, y: 25 });
+  assert.deepEqual(snapToken(g, 0.5, 60, 90), { x: 75, y: 75 });
+  assert.deepEqual(snapToken(g, 0.5, 149, 151), { x: 125, y: 175 });
+  assert.deepEqual(snapToken(g, 1, 80, 30), { x: 50, y: 50 });        // a 1-cell token: the middle of its cell
+  assert.deepEqual(snapToken(g, 2, 80, 30), { x: 100, y: 0 });        // a 2-cell token: a corner
+  assert.deepEqual(snapToken({ grid: 100, ox: 10, oy: 20 }, 0.5, 40, 50), { x: 35, y: 45 }); // the grid's offset counts
+  assert.deepEqual(placeAt(g, 0.5, 80, 30, 'grid'), { x: 75, y: 25 }); // placing and pasting use it too
+  assert.deepEqual(placeAt(g, 0.5, 80.4, 30.6, 'off'), { x: 80, y: 31 });
+});
