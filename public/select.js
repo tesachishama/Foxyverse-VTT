@@ -87,6 +87,23 @@ export function placeAt(scene, size, x, y, mode = 'grid') {
   const g = mode === 'half' ? scene.grid / 2 : scene.grid, s = mode === 'half' ? 0 : size, ox = scene.ox || 0, oy = scene.oy || 0;
   return { x: ox + (Math.round((x - ox) / g - s / 2) + s / 2) * g, y: oy + (Math.round((y - oy) / g - s / 2) + s / 2) * g };
 }
+/**
+ * Where pasted tokens go (pass 5 §1.7): the group keeps exactly its layout. The token nearest the group's centre is the anchor: it lands on
+ * the cell under the pointer (snapped like a placed token), and every other token moves by the same amount. Snapping each token on its
+ * own made their gaps change with where the pointer was in the cell. free (Alt, or snapping off): the group's centre goes to the pointer.
+ * tokens: [{ x, y, size }]; returns [{ x, y }] in the same order.
+ */
+export function pastePositions(scene, tokens, at, { mode = 'grid', free = false } = {}) {
+  if (!tokens.length) return [];
+  const cx = tokens.reduce((s, x) => s + x.x, 0) / tokens.length, cy = tokens.reduce((s, x) => s + x.y, 0) / tokens.length;
+  let dx = at.x - cx, dy = at.y - cy;
+  if (!free && mode !== 'off') {
+    const anchor = tokens.reduce((best, x) => (Math.hypot(x.x - cx, x.y - cy) < Math.hypot(best.x - cx, best.y - cy) ? x : best));
+    const p = placeAt(scene, anchor.size || 1, at.x, at.y, mode);
+    dx = p.x - anchor.x; dy = p.y - anchor.y;
+  }
+  return tokens.map((x) => ({ x: Math.round(x.x + dx), y: Math.round(x.y + dy) }));
+}
 /** Move the selected map items by (dx, dy): the scene patch to send. TP cells stay on cell centres. */
 export function moveItems(scene, items, dx, dy) {
   const patch = {}, walls = new Set(), lights = new Set(), tps = new Set(), reveal = new Set();

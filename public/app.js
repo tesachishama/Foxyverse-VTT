@@ -11,7 +11,7 @@ import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDurat
 import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
 import { dingStart, tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
-import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt } from './select.js';
+import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt, pastePositions } from './select.js';
 import { splitSheets } from './sheets.js';
 import { headerImageSize, mapTooBig, MAP_ADVISED_SIDE } from './imagesize.js';
 import { searchSounds, sortSounds, groupSounds } from './sounds.js';
@@ -490,8 +490,9 @@ function moveByKey(e) {
  */
 let tokenClip = null;
 function copyPasteTokens(e) {
-  if (!isGM() || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
-  const k = e.key.toLowerCase();
+  if (!isGM() || !(e.ctrlKey || e.metaKey) || e.shiftKey || typingTarget(document.activeElement) || document.querySelector('.modal, .add-menu')) return;
+  const k = (e.code === 'KeyC' ? 'c' : e.code === 'KeyV' ? 'v' : e.key.toLowerCase()); // by place too: Alt changes the key on a Mac
+  if (e.altKey && k !== 'v') return; // Ctrl+Alt+V: paste off the grid
   if (k === 'c') {
     if (String(globalThis.getSelection?.() ?? '').trim()) return;
     const toks = viewTokens().filter((x) => S.selected.has(x.id)); if (!toks.length) return;
@@ -499,14 +500,14 @@ function copyPasteTokens(e) {
     toast(t('tokensCopied').replace('{n}', toks.length), false);
   } else if (k === 'v' && tokenClip?.length && viewScene()) {
     e.preventDefault();
-    pasteTokens(viewScene(), map.pointer() ?? map.viewCenter());
+    pasteTokens(viewScene(), map.pointer() ?? map.viewCenter(), e.altKey);
   }
 }
-const pasteTokens = guard(async (sc, at) => {
-  const cx = tokenClip.reduce((s, x) => s + x.x, 0) / tokenClip.length, cy = tokenClip.reduce((s, x) => s + x.y, 0) / tokenClip.length, made = new Set();
-  for (const tk of tokenClip) {
+const pasteTokens = guard(async (sc, at, free = false) => {
+  const made = new Set(), spots = pastePositions(sc, tokenClip, at, { mode: S.tool.snap, free }); // the exact layout, its anchor on the cell under the pointer
+  for (const [i, tk] of tokenClip.entries()) {
     const { id, sceneId, dead, pc, darkvision, z, path, actorId, ...rest } = tk;
-    const pos = placeAt(sc, tk.size || 1, tk.x - cx + at.x, tk.y - cy + at.y, S.tool.snap); // same layout, around the pointer, on the grid
+    const pos = spots[i];
     const r = await api('POST', '/tokens', { ...rest, ...pos, sceneId: sc.id, actorId: S.actors.some((a) => a.id === actorId) ? actorId : null });
     upsert(S.tokens, r); made.add(r.id);
   }
