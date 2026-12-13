@@ -39,3 +39,20 @@ export function sortEntries(list, mode = 'az') {
   else out.sort((a, b) => (mode === 'za' ? -1 : 1) * key(a).localeCompare(key(b)));
   return out;
 }
+
+/**
+ * A chat message that is only "@alias" mentions (who speaks) and says nothing: not sent (pass 5 §1.12). aliases: the sheets' aliases;
+ * "mj" and "gm" (narration) count too. Same reading as the server's narration (an alias ends at a space or punctuation).
+ */
+export function onlyMentions(text, aliases) {
+  const names = [...aliases.filter(Boolean).map((a) => String(a).trim().toLowerCase()), 'mj', 'gm'].sort((a, b) => b.length - a.length);
+  let rest = String(text ?? '').trim(), found = false;
+  for (;;) {
+    rest = rest.replace(/^[\s:]+/, '');
+    if (!rest.startsWith('@')) break;
+    const low = rest.toLowerCase(), hit = names.find((n) => low.startsWith(n, 1) && (rest.length === n.length + 1 || /[\s,.:;!?)]/.test(rest[n.length + 1])));
+    if (!hit) break;
+    rest = rest.slice(hit.length + 1); found = true;
+  }
+  return found && !rest.replace(/[\s:,.;!?)]+/g, '');
+}

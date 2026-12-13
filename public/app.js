@@ -5,7 +5,7 @@ import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
 import { openTokenCropper } from './tokencrop.js';
-import { signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
+import { onlyMentions, signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
@@ -993,6 +993,7 @@ function buildChat() {
     if (e.key !== 'Enter' || e.shiftKey) return; // Shift+Enter: new line (a whole scene in one message)
     e.preventDefault();
     const text = chatInput.value.trim(); if (!text) return;
+    if (isGM() && onlyMentions(text, S.actors.map((a) => a.alias))) return toast(t('onlyMention'), false); // who speaks, but nothing said: kept, not sent
     hist.push(text); hi = hist.length; chatInput.value = ''; grow();
     typingNow(false, true); // the server ends it when the message arrives
     await doRoll(text);

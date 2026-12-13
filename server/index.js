@@ -860,6 +860,7 @@ tbl('POST', '/chat', 'player', ({ user, table, by, body }) => {
   if (user.role === 'gm') { // narration: "@Sheet text" lines and "@mj" narration, all in one message
     const actors = db.prepare('SELECT id, name, alias, data FROM actors WHERE table_id = ?').all(table.id);
     const parts = parseNarration(text, actors);
+    if (parts && !parts.length) throw bad('Empty message'); // only "@Someone": nothing is said
     if (parts) {
       return chatView(postChat(table, user, speaker?.id, whisper, { t: 'narration', parts: parts.map((p) =>
         p.kind === 'narration' ? { narration: true, text: p.text }

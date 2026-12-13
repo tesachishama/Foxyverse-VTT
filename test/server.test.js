@@ -134,6 +134,18 @@ test('chat: avatars next to names; GM narration with @mentions in one message; p
     { actorId: dawn.id, name: 'Dawn Upper', avatar: null, text: 'Hello back' },
     { narration: true, text: 'Silence falls.' },
   ]);
-  assert.equal((await gm('POST', '/chat', { text: '@mj   ' })).status, 200); // nothing left to say: still one message
+  assert.equal((await gm('POST', '/chat', { text: '@mj   ' })).status, 400); // nothing left to say: not sent (pass 5 §1.12)
   assert.equal((await gm('POST', '/chat', { text: 'x'.repeat(5000) })).body.body.text.length, 5000); // long scenes fit
+});
+
+test('pass 5 §1.12: the GM sending only "@alias" is refused, nothing is posted', async () => {
+  const srv = await startServer();
+  try {
+    const T = await srv.table('alias-only');
+    await T.gm('POST', '/actors', { name: 'Gwen' });
+    assert.equal((await T.gm('POST', '/chat', { text: '@Gwen' })).status, 400);
+    assert.equal((await T.gm('POST', '/chat', { text: '@mj' })).status, 400);
+    assert.equal((await T.gm('POST', '/chat', { text: '@Gwen Hello' })).status, 200);
+    assert.equal((await T.gm('GET', '/state')).body.chat.length, 1);
+  } finally { await srv.stop(); }
 });
