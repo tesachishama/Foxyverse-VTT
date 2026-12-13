@@ -4,7 +4,7 @@
 // ROADMAP 4 §8: YouTube is handled by the server (yt-dlp): a video is downloaded once and is an ordinary file here; a live stream is a
 // "radio" the server relays as continuous MP3 (radioUrl(id)), played by a plain <audio> with no position to sync. Nothing comes from
 // YouTube in the browser.
-export function createAudio({ getOffset, onBlocked, radioUrl }) {
+export function createAudio({ getOffset, onBlocked, radioUrl, onEnded = () => {} }) {
   const playing = new Map(); // sound id -> { el, sound, startedAt }
   const store = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
   const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* not kept */ } };
@@ -40,7 +40,7 @@ export function createAudio({ getOffset, onBlocked, radioUrl }) {
       try { el.currentTime = sound.loop && el.duration ? elapsed % el.duration : elapsed; } catch { /* not seekable yet */ }
       tryPlay(el);
     });
-    el.addEventListener('ended', () => { if (!sound.loop) playing.delete(sound.id); });
+    el.addEventListener('ended', () => { if (!sound.loop && playing.get(sound.id) === rec) { playing.delete(sound.id); onEnded(sound.id); } }); // done: its ▶ comes back (pass 5 §4.9)
     el.src = sound.url;
   }
   const setLevel = (r) => { r.el.volume = level(r.sound); };
@@ -52,7 +52,7 @@ export function createAudio({ getOffset, onBlocked, radioUrl }) {
     update(sound) { const r = playing.get(sound.id); if (r) { r.sound = sound; if (!r.radio) r.el.loop = sound.loop; setLevel(r); } },
     apply(ev, sounds) {
       if (ev.op === 'play') { const s = sounds.find((x) => x.id === ev.id); if (s) start(s, ev.startedAt); }
-      else if (ev.op === 'stop') stop(ev.id);
+      else if (ev.op === 'stop' || ev.op === 'pause') stop(ev.id);
       else [...playing.keys()].forEach(stop);
     },
     sync(list, sounds) { for (const p of list) { const s = sounds.find((x) => x.id === p.id); if (s && !playing.has(s.id)) start(s, p.startedAt); } },

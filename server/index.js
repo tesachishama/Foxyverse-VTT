@@ -253,6 +253,8 @@ const pushNpcs = (tableId) => broadcast(tableId, (u) => ({ type: 'npcs', data: n
 const pushChat = (row) => broadcast(row.table_id, (u) => ({ type: 'chat', op: 'upsert', data: chatView(row, u) }), (u) => canSeeChat(u, row));
 const playingByTable = new Map(); // table id -> Map(sound id -> { startedAt })
 const playingOf = (tableId) => { if (!playingByTable.has(tableId)) playingByTable.set(tableId, new Map()); return playingByTable.get(tableId); };
+const pausedByTable = new Map(); // table id -> Map(sound id -> ms already played): a paused sound starts again from there (pass 5 §4.9)
+const pausedOf = (tableId) => { if (!pausedByTable.has(tableId)) pausedByTable.set(tableId, new Map()); return pausedByTable.get(tableId); };
 
 // ------------------------------------------------------------------ http helpers
 const json = (res, status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
@@ -372,7 +374,7 @@ admin('DELETE', '/tables/:slug', ({ params }) => {
   const cur = tableBySlug(params.slug); if (!cur) throw notFound();
   for (const s of slotsOf(cur.id)) dropPlayer(s.id, 'gone');
   db.prepare('DELETE FROM game_tables WHERE id = ?').run(cur.id); // everything in it goes too (ON DELETE CASCADE)
-  forgetSystem(cur.id); playingByTable.delete(cur.id);
+  forgetSystem(cur.id); playingByTable.delete(cur.id); pausedByTable.delete(cur.id);
   for (const c of [...clients]) if (c.tableId === cur.id) hangUp(c, { type: 'gone' });
   return { ok: true };
 });
@@ -447,7 +449,7 @@ tbl('GET', '/state', 'player', ({ user, table }) => {
     tokens: gm ? db.prepare('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? ORDER BY t.z, t.id').all(table.id).map((t) => tokenView(t))
       : scene ? db.prepare('SELECT * FROM tokens WHERE scene_id = ? ORDER BY z, id').all(scene.id).filter((t) => !t.hidden).map((t) => tokenView(t, user)) : [],
     sounds: db.prepare('SELECT * FROM sounds WHERE table_id = ? ORDER BY name').all(table.id).map(soundView),
-    playing: [...playingOf(table.id)].map(([id, v]) => ({ id, startedAt: v.startedAt })),
+    playing: [...playingOf(table.id)].map(([id, v]) => ({ id, startedAt: v.startedAt })), paused: [...pausedOf(table.id).keys()],
     serverTime: now(),
     journals: db.prepare('SELECT * FROM journals WHERE table_id = ? ORDER BY title').all(table.id).filter((j) => canSeeJournal(user, j)).map((j) => journalView(j, user)),
     compendium: (() => { const names = gm ? null : namesSeenBy(user, table.id); return db.prepare('SELECT * FROM compendium WHERE table_id = ? ORDER BY kind, name COLLATE NOCASE').all(table.id).filter((c) => canSeeComp(user, c, names)).map((c) => compView(c, user)); })(),
@@ -1217,13 +1219,23 @@ tbl('DELETE', '/sounds/:id', 'gm', ({ table, params }) => {
 tbl('POST', '/sounds/:id/play', 'gm', ({ table, params }) => {
   const s = soundIn(table, params.id), playing = playingOf(table.id);
   if (!s.live && youtubeId(s.url)) throw new HttpError(409, 'Download this YouTube sound first (⤓)');
-  const startedAt = now(); playing.set(s.id, { startedAt });
+  const startedAt = now() - (s.live ? 0 : pausedOf(table.id).get(s.id) ?? 0); playing.set(s.id, { startedAt }); pausedOf(table.id).delete(s.id); // a paused sound goes on
   if (!s.loop && !s.live) setTimeout(() => { if (playing.get(s.id)?.startedAt === startedAt) playing.delete(s.id); }, 15 * 60_000).unref();
   broadcast(table.id, { type: 'audio', op: 'play', id: s.id, startedAt });
   return { ok: true, startedAt };
 });
-tbl('POST', '/sounds/:id/stop', 'gm', ({ table, params }) => { const id = idOf(params.id); playingOf(table.id).delete(id); yt.stopRadio(id); broadcast(table.id, { type: 'audio', op: 'stop', id }); return { ok: true }; });
-tbl('POST', '/audio/stop', 'gm', ({ table }) => { for (const id of playingOf(table.id).keys()) yt.stopRadio(id); playingOf(table.id).clear(); broadcast(table.id, { type: 'audio', op: 'stopall' }); return { ok: true }; });
+// Pause (pass 5 §4.9): the sound stops everywhere and remembers where it was; "play" goes on from there, "stop" forgets it. Radios only stop.
+tbl('POST', '/sounds/:id/pause', 'gm', ({ table, params }) => {
+  const s = soundIn(table, params.id), cur = playingOf(table.id).get(s.id);
+  if (!cur) return { ok: true, paused: pausedOf(table.id).has(s.id) };
+  playingOf(table.id).delete(s.id);
+  if (s.live) { yt.stopRadio(s.id); broadcast(table.id, { type: 'audio', op: 'stop', id: s.id }); return { ok: true, paused: false }; }
+  const offset = Math.max(0, now() - cur.startedAt); pausedOf(table.id).set(s.id, offset);
+  broadcast(table.id, { type: 'audio', op: 'pause', id: s.id, offset });
+  return { ok: true, paused: true, offset };
+});
+tbl('POST', '/sounds/:id/stop', 'gm', ({ table, params }) => { const id = idOf(params.id); playingOf(table.id).delete(id); pausedOf(table.id).delete(id); yt.stopRadio(id); broadcast(table.id, { type: 'audio', op: 'stop', id }); return { ok: true }; });
+tbl('POST', '/audio/stop', 'gm', ({ table }) => { for (const id of playingOf(table.id).keys()) yt.stopRadio(id); playingOf(table.id).clear(); pausedOf(table.id).clear(); broadcast(table.id, { type: 'audio', op: 'stopall' }); return { ok: true }; });
 
 // ---- journal & handouts
 const cleanVis = (v) => (v === 'all' ? 'all' : Array.isArray(v) ? v.map(Number).filter(Number.isInteger).slice(0, 100) : 'gm');

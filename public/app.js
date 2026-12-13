@@ -243,7 +243,7 @@ async function mapEditor(id) {
 async function loadState() {
   const st = await api('GET', '/state');
   Object.assign(S, { me: st.me, table: st.table, users: st.users, system: st.system, scene: st.scene, scenes: st.scenes, tokens: st.tokens, actors: st.actors, chat: st.chat,
-    chatMore: !!st.chatMore, sounds: st.sounds, playing: st.playing, journals: st.journals, compendium: st.compendium, npcs: st.npcs ?? [], timeOffset: st.serverTime - Date.now() });
+    chatMore: !!st.chatMore, sounds: st.sounds, playing: st.playing, paused: new Set(st.paused ?? []), journals: st.journals, compendium: st.compendium, npcs: st.npcs ?? [], timeOffset: st.serverTime - Date.now() });
   if (st.me.role === 'gm' && !S.scenes.some((x) => x.id === S.viewId)) S.viewId = st.scene?.id ?? S.scenes[0]?.id ?? null;
   if (audio) { audio.stopAll(); audio.sync(S.playing, S.sounds); }
   setKnownRollTypes(S.system);
@@ -300,7 +300,9 @@ function onEvent(ev) {
   }
   if (type === 'audio') {
     audio.apply(ev, S.sounds);
-    if (op === 'play') { remove(S.playing, ev.id); S.playing.push({ id: ev.id, startedAt: ev.startedAt }); } else if (op === 'stop') remove(S.playing, ev.id); else S.playing = [];
+    if (op === 'play') { remove(S.playing, ev.id); S.playing.push({ id: ev.id, startedAt: ev.startedAt }); S.paused?.delete(ev.id); }
+    else if (op === 'stop' || op === 'pause') { remove(S.playing, ev.id); if (op === 'pause') S.paused?.add(ev.id); else S.paused?.delete(ev.id); }
+    else { S.playing = []; S.paused?.clear(); }
     if (shown('sound')) renderPanel('sound'); return;
   }
   if (type === 'journal') {
@@ -659,6 +661,7 @@ function buildShell() {
   app.replaceChildren(h('div', { id: 'layout', class: S.mapMode ? 'no-chat' : '' }, dockPane, stage, chatPane));
   mountSide('dock');
   audio = createAudio({ getOffset: () => S.timeOffset, onBlocked: () => { if (!S.audioBlocked) { S.audioBlocked = true; renderFoot(); } },
+    onEnded: () => { if (shown('sound')) renderPanel('sound'); },
     radioUrl: (id) => `${ROUTE.gm ? '/admin/api/t/' : '/api/t/'}${ROUTE.slug}/radio/${id}` }); // a live radio, relayed by the server
   // GM map shortcuts, at a table and in the map library editor: Delete removes the selection, Ctrl+Z undoes (not while typing or in a dialog)
   document.addEventListener('keydown', (e) => {
@@ -2149,7 +2152,8 @@ function ytdlpLine() {
     h('button', { class: 'quiet', disabled: !!i.busy, onclick: guard(async () => { ytdlpInfo = { ...i, busy: 'updating' }; renderPanel('sound'); ytdlpInfo = await api('POST', '/ytdlp/update'); renderPanel('sound'); toast(ytdlpInfo.version ? `yt-dlp ${ytdlpInfo.version}` : ytdlpInfo.error, !ytdlpInfo.version); }) }, '↻ ' + t('ytdlpUpdate')));
 }
 function soundRow(s) {
-  const isOn = S.playing.some((p) => p.id === s.id), editing = soundEdit.has(s.id);
+  // ▶ while stopped, ⏸ (a sound: pause) or ⏹ (a radio: stop) while it plays, ▶ again once it ended (pass 5 §4.9)
+  const isOn = S.playing.some((p) => p.id === s.id) && (s.kind === 'radio' || audio.isPlaying(s.id)), paused = !isOn && !!S.paused?.has(s.id), editing = soundEdit.has(s.id);
   const patch = (body) => guard(() => api('PATCH', '/sounds/' + s.id, body));
   return h('div', { class: 'sound' + (isOn ? ' on' : '') },
       h('div', { class: 'line' }, s.kind === 'radio' && h('span', { class: 'badge live', title: s.url }, '● ' + t('live')), s.origin && h('span', { class: 'badge yt', title: s.origin }, 'YT'),
@@ -2163,7 +2167,8 @@ function soundRow(s) {
         h('label', {}, t('soundSubgroup'), h('input', { type: 'text', maxlength: 40, value: s.subgroup, disabled: !s.group, onchange: (e) => patch({ subgroup: e.target.value })() })),
         h('label', {}, t('soundTags'), h('input', { type: 'text', value: (s.tags ?? []).join(', '), placeholder: t('soundTagsHint'), onchange: (e) => patch({ tags: e.target.value })() }))),
       h('div', { class: 'line' },
-        h('button', { class: 'primary', disabled: s.kind === 'youtube', onclick: guard(() => api('POST', `/sounds/${s.id}/play`)) }, '▶ ' + t('play')),
+        isOn ? h('button', { class: 'primary', title: t(s.kind === 'radio' ? 'stop' : 'pause'), onclick: guard(() => api('POST', `/sounds/${s.id}/${s.kind === 'radio' ? 'stop' : 'pause'}`)) }, s.kind === 'radio' ? '⏹ ' + t('stop') : '⏸ ' + t('pause'))
+          : h('button', { class: 'primary', disabled: s.kind === 'youtube', title: paused ? t('resume') : t('play'), onclick: guard(() => api('POST', `/sounds/${s.id}/play`)) }, '▶ ' + (paused ? t('resume') : t('play'))),
         h('button', { onclick: guard(() => api('POST', `/sounds/${s.id}/stop`)) }, t('stop')),
         s.kind !== 'radio' && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.loop, onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { loop: e.target.checked })) }), t('loop')),
         h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: s.volume, title: t('volume'), onchange: guard((e) => api('PATCH', '/sounds/' + s.id, { volume: Number(e.target.value) })) })));

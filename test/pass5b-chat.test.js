@@ -69,3 +69,23 @@ test('4.6 a roll card shows the value of each variable of its formula', async ()
   const r = (await gm('POST', '/chat', { text: '/pdmg 1d6 + str', actorId: a.id })).body;
   assert.equal(r.body.annotated, `1d6 + str (${a.computed.stats.strength.total})`);
 });
+
+test('4.9 pause: the sound stops everywhere and goes on from where it was; stop forgets it', async () => {
+  const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(3000, 9)]);
+  const url = (await (await fetch(`${srv.base}/admin/api/t/${T.slug}/upload`, { method: 'POST', headers: { 'Content-Type': 'audio/mpeg' }, body: MP3 })).json()).url;
+  const snd = (await gm('POST', '/sounds', { name: 'Song', url })).body;
+  const sse = await srv.events(`/api/t/${T.slug}/events`, pip.cookie);
+  const started = (await gm('POST', `/sounds/${snd.id}/play`)).body.startedAt;
+  await new Promise((r) => setTimeout(r, 120));
+  const p = (await gm('POST', `/sounds/${snd.id}/pause`)).body;
+  assert.equal(p.paused, true); assert.ok(p.offset >= 100);
+  assert.deepEqual((await sse.next((e) => e.type === 'audio' && e.op !== 'play')).op, 'pause');
+  const st = (await gm('GET', '/state')).body;
+  assert.deepEqual(st.paused, [snd.id]); assert.ok(!st.playing.some((x) => x.id === snd.id));
+  const again = (await gm('POST', `/sounds/${snd.id}/play`)).body.startedAt;
+  assert.ok(Date.now() - again >= p.offset && again > started, 'it goes on from where it was');
+  await gm('POST', `/sounds/${snd.id}/stop`);
+  assert.deepEqual((await gm('GET', '/state')).body.paused, []);
+  assert.equal((await pip('POST', `/sounds/${snd.id}/pause`)).status, 404); // the GM's
+  sse.close();
+});
