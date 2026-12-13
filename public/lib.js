@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    bubblePin: "Clic : réépingler le chat",
     chatTimeHint: "Afficher l'heure des messages",
     olderMessages: "↑ Messages plus anciens", chatStart: "— début de la discussion —", chatExportHint: "Télécharger tout l'historique du chat (.json, avec les vrais noms)",
     hpBar: "Barre de vie", hpBarGm: "MJ seul", hpBarAll: "Tout le monde", hpBarHint: "Qui voit la barre de vie sous le token. « MJ seul » : le MJ et les joueurs qui peuvent voir la fiche.",
@@ -259,6 +260,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    bubblePin: "Click: pin the chat again",
     chatTimeHint: "Show when each message was sent",
     olderMessages: "↑ Older messages", chatStart: "— start of the chat —", chatExportHint: "Download the whole chat history (.json, with the real names)",
     hpBar: "HP bar", hpBarGm: "GM only", hpBarAll: "Everyone", hpBarHint: "Who sees the HP bar under the token. \"GM only\": the GM and the players who can see the sheet.",

@@ -1035,8 +1035,16 @@ function bubble(m) {
   if (sideModes.chat !== 'dynamic' || !chatPane || chatPane.classList.contains('open')) return;
   chatPane.querySelector('.unread')?.classList.remove('hidden');
   bubblesEl.querySelector(`[data-msg="${m.id}"]`)?.remove();
-  add(bubblesEl, h('div', { class: 'bubble', 'data-msg': m.id, onmouseenter: peekChat }, msgNode(m)));
+  add(bubblesEl, h('div', { class: 'bubble', 'data-msg': m.id, title: t('bubblePin'), onmouseenter: peekChat, onclick: (e) => { if (!e.target.closest('button, a')) pinChat(); } }, msgNode(m)));
   bubbles.add(m.id);
+}
+/** A click on a bubble of the folded chat pins the chat again (pass 5 §4.3). */
+function pinChat() {
+  sideModes.chat = 'pinned';
+  try { localStorage.setItem('chatMode', 'pinned'); } catch { /* private window */ }
+  bubbles.clear(); bubblesEl.replaceChildren();
+  mountSide('chat');
+  if (chatList) chatList.scrollTop = chatList.scrollHeight;
 }
 /** Open the folded chat for as long as the pointer (or the focus) stays on it. Bubbles sit where the opened chat covers the map. */
 function peekChat() {
