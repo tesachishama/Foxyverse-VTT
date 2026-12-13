@@ -1479,7 +1479,8 @@ function sheetView(a, { floating = false } = {}) {
     !floating && h('div', { class: 'line' }, h('button', { class: 'quiet grow', onclick: () => { saveNow(a); S.sheetId = null; renderPanel(); } }, '← ' + t('back')),
       h('button', { class: 'quiet', title: t('popOutSheet'), onclick: () => popOut(sheetFloatId(a.id)) }, '⧉')),
     h('div', { class: 'namerow' },
-      h('button', { class: 'avatar', title: t('picture'), onclick: () => pictureDialog(a) }, (d.token || d.portrait) ? h('img', { src: d.token || d.portrait, alt: '' }) : '+'),
+      // the whole picture, not the round token (pass 5 §6.3); the map and the chat keep the token
+      h('button', { class: 'avatar full' + (d.portrait || d.token ? '' : ' empty'), title: t('picture'), onclick: () => pictureDialog(a) }, (d.portrait || d.token) ? h('img', { src: d.portrait || d.token, alt: '' }) : '+'),
       field(a, a, 'name', 'text', { class: 'title grow' })),
     h('div', { class: 'grid2' },
       // the bio fields the system defines (pass 5 §5.5); values of fields deleted since stay in the data, not shown

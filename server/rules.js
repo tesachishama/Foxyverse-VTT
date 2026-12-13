@@ -83,6 +83,8 @@ function dedupeSlots(items) {
 }
 /** The picture of a character on the map, in the chat and the NPC list: its token, else its portrait. */
 export const tokenImage = (data) => data?.token || data?.portrait || null;
+/** The whole picture (the sheet, the compendium, the pop-ups: pass 5 §6.3): its portrait, else its token. */
+export const fullImage = (data) => data?.portrait || data?.token || null;
 export const isEquipped = (it) => (it.usedSlots?.length ?? 0) > 0;
 const setAll = (vars, names, v) => names.forEach((n) => { vars[n] = v; });
 

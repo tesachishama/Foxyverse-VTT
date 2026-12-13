@@ -83,7 +83,7 @@ test('a sheet has a full portrait and a separate round token; the token is what 
   const r = await gm('PATCH', `/actors/${hero.body.id}`, { data: d, shown: true });
   assert.equal(r.body.data.token, token.body.url); assert.equal(r.body.data.portrait, portrait.body.url);
   assert.equal(await imageOf(), token.body.url);
-  assert.equal((await gm('GET', '/state')).body.npcs.find((n) => n.id === hero.body.id).portrait, token.body.url);
+  assert.equal((await gm('GET', '/state')).body.npcs.find((n) => n.id === hero.body.id).portrait, portrait.body.url); // the compendium shows the whole picture (pass 5 §6.3)
   const fresh = await gm('POST', '/tokens', { sceneId: scene.id, actorId: hero.body.id });
   assert.equal(fresh.body.image, token.body.url);
   d.token = '/uploads/evil.png';
