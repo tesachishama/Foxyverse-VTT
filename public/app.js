@@ -783,7 +783,15 @@ let floatZ = 15;
 const storage = () => { try { return window.localStorage; } catch { return null; } };
 const floatStore = () => readJSON(storage(), 'floatTabs', {});
 function saveFloat(id, patch) { const all = floatStore(); all[id] = { ...(all[id] ?? {}), ...patch }; writeJSON(storage(), 'floatTabs', all); }
-function raiseFloat(id) { const f = floats.get(id); if (f) f.win.style.zIndex = String(++floatZ); }
+function raiseFloat(id) { const f = floats.get(id); if (f) f.win.style.zIndex = String(nextFloatZ()); }
+/** The z-index for the window brought to the front. Windows stay under menus, dialogs and messages (1000+): past 900 they are renumbered in order. */
+function nextFloatZ() {
+  if (floatZ >= 900) {
+    const wins = [...document.querySelectorAll('.float-win')].sort((a, b) => Number(a.style.zIndex) - Number(b.style.zIndex));
+    floatZ = 15; for (const w of wins) w.style.zIndex = String(++floatZ);
+  }
+  return ++floatZ;
+}
 function placeFloat(win, r) { Object.assign(win.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' }); }
 function popOut(id, { remember = true } = {}) {
   const target = floatTarget(id), sheet = target.kind === 'sheet' ? actorById(target.actorId) : null;
@@ -1831,8 +1839,8 @@ function openPopup(kind, data) {
   placeFloat(win, clampRect({ x: Math.round(innerWidth / 2 - w / 2) + n * 26, y: 70 + n * 26, w, h: Math.min(560, innerHeight - 100) }, innerWidth, innerHeight));
   win.style.height = 'auto'; win.style.maxHeight = Math.min(620, innerHeight - 60) + 'px';
   document.body.append(win);
-  win.style.zIndex = String(++floatZ);
-  win.addEventListener('pointerdown', () => { win.style.zIndex = String(++floatZ); });
+  win.style.zIndex = String(nextFloatZ());
+  win.addEventListener('pointerdown', () => { win.style.zIndex = String(nextFloatZ()); });
   dragByHead(head, win);
   popups.set(key, win);
 }

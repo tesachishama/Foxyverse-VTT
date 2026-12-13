@@ -125,7 +125,7 @@ table.stats td { padding: 2px 4px 2px 0; } table.stats button.roll { width: 100%
 details { border-bottom: 1px solid var(--line); padding: 6px 0; } summary { cursor: pointer; font: 600 16px var(--serif); }
 .md p, .md ul { margin: 6px 0; } .md h4 { margin: 10px 0 2px; color: var(--lilac); } .md ul { padding-left: 18px; }
 .formula-row { display: grid; gap: 3px; margin-bottom: 8px; } .result { font-size: 12px; } .result.ok { color: var(--ok); } .result.err { color: var(--bad); }
-.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--ok); padding: 8px 14px; border-radius: 8px; z-index: 9; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--ok); padding: 8px 14px; border-radius: 8px; z-index: 1002; }
 .toast.bad { border-color: var(--bad); }
 
 @media (max-width: 760px) {
@@ -150,7 +150,7 @@ button:disabled { opacity: .35; cursor: not-allowed; }
 .sound { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; margin: 6px 0; } .sound.on { border-color: var(--ember); box-shadow: inset 3px 0 0 var(--ember); }
 .sound input[type=range] { width: 110px; accent-color: var(--ember); }
 .handout { max-width: 100%; border-radius: 6px; border: 1px solid var(--line); margin-bottom: 8px; display: block; }
-.modal { position: fixed; inset: 0; background: rgba(31, 0, 19, .8); display: grid; place-items: center; z-index: 20; padding: 16px; }
+.modal { position: fixed; inset: 0; background: rgba(31, 0, 19, .8); display: grid; place-items: center; z-index: 1000; padding: 16px; }
 .modal-card { position: relative; background: var(--plum); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: 640px; max-height: 88dvh; overflow-y: auto; width: 100%; }
 .modal-card .close { position: absolute; right: 10px; top: 8px; font-size: 22px; } .modal-card h3 { font-size: 22px; margin-bottom: 10px; color: var(--ember); }
 
@@ -169,8 +169,8 @@ button:disabled { opacity: .35; cursor: not-allowed; }
 .slot-part { color: var(--lilac); opacity: .35; cursor: pointer; transition: opacity .12s; } .slot-part:hover { opacity: .9; } .slot-part.equipped { color: var(--ember); opacity: 1; }
 .other-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .chip { background: var(--raised); border: 1px solid var(--ember); border-radius: 12px; padding: 0 9px; cursor: pointer; font-size: 12px; }
-.slot-tip { position: fixed; z-index: 30; background: var(--void); border: 1px solid var(--ember); border-radius: 6px; padding: 3px 8px; font-size: 12px; pointer-events: none; display: none; }
-.slot-menu { position: fixed; z-index: 31; background: var(--plum); border: 1px solid var(--ember); border-radius: 8px; padding: 6px; display: grid; gap: 4px; max-width: 280px; max-height: 50vh; overflow-y: auto; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.slot-tip { position: fixed; z-index: 1010; background: var(--void); border: 1px solid var(--ember); border-radius: 6px; padding: 3px 8px; font-size: 12px; pointer-events: none; display: none; }
+.slot-menu { position: fixed; z-index: 1011; background: var(--plum); border: 1px solid var(--ember); border-radius: 8px; padding: 6px; display: grid; gap: 4px; max-width: 280px; max-height: 50vh; overflow-y: auto; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 .slot-menu-title { font: 600 14px var(--serif); color: var(--ember); padding: 0 4px; } .slot-menu button { text-align: left; } .pad-s { padding: 4px 6px; }
 .inv-item { border: 1px solid var(--line); border-radius: 8px; padding: 5px 7px; margin-bottom: 6px; } .inv-item.on { border-color: var(--ember); box-shadow: inset 3px 0 0 var(--ember); }
 .inv-head { display: flex; gap: 6px; align-items: center; } .inv-head select.slotpick { max-width: 42%; }
@@ -289,7 +289,7 @@ button.on { outline: 0; background: var(--blush); border-color: var(--blush); co
 .suggest button.on { background: var(--raised); color: var(--blush); border: 0; }
 
 /* ROADMAP 2 — sheet "+" window, compendium search, weapon damage line */
-.add-menu { position: fixed; z-index: 31; width: 290px; max-height: 60vh; overflow-y: auto; background: var(--plum); border: 2px solid var(--lilac); border-radius: 16px;
+.add-menu { position: fixed; z-index: 1011; width: 290px; max-height: 60vh; overflow-y: auto; background: var(--plum); border: 2px solid var(--lilac); border-radius: 16px;
   padding: 8px; display: grid; gap: 6px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
 .add-menu-title { font: 600 14px var(--serif); color: var(--lilac); text-align: center; margin-top: 2px; }
 .add-results { display: grid; gap: 4px; } .add-results button { text-align: left; border-radius: 12px; font-weight: 400; overflow-wrap: anywhere; }
@@ -311,6 +311,7 @@ input.search { width: 100%; margin: 0 0 8px; }
 .dock-foot .side-toggle, .chat-head .side-toggle { padding: 0 8px; font-size: 15px; }
 
 /* floating tab windows: drag by the title bar, resize from the corner */
+/* windows stack from 15 up to below 1000 (public/app.js renumbers them); menus, dialogs and messages sit above every window */
 .float-win { position: fixed; z-index: 15; display: flex; flex-direction: column; min-width: 260px; min-height: 180px; background: var(--plum);
   border: 2px solid var(--lilac); border-radius: 16px; box-shadow: 0 10px 32px rgba(0, 0, 0, .55); resize: both; overflow: hidden; }
 .float-head { display: flex; align-items: center; gap: 6px; padding: 5px 8px 5px 12px; border-bottom: 2px solid var(--lilac); cursor: move; user-select: none; touch-action: none; color: var(--blush); }
@@ -359,7 +360,7 @@ h4.fold-head { display: flex; }
 .eye-dialog { display: grid; gap: 6px; } .reveal-box { margin-top: 6px; }
 .npc-show { display: flex; justify-content: center; }
 .npc-portrait { max-width: 100%; max-height: 50vh; border-radius: 10px; cursor: zoom-in; }
-.npc-portrait.big { position: fixed; inset: 2vh 2vw; width: 96vw; height: 96vh; max-height: none; object-fit: contain; background: rgba(31, 0, 19, .95); z-index: 60; cursor: zoom-out; }
+.npc-portrait.big { position: fixed; inset: 2vh 2vw; width: 96vw; height: 96vh; max-height: none; object-fit: contain; background: rgba(31, 0, 19, .95); z-index: 1020; cursor: zoom-out; }
 /* a downloaded sound that came from YouTube */
 .badge.yt { color: #ff8a8a; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; font-size: 11px; }
 /* ROADMAP 3 §4.2: sound groups and tags */
