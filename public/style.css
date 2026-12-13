@@ -373,11 +373,13 @@ h4.fold-head { display: flex; }
 .chat-list, .bubbles { zoom: var(--chat-scale, 1); }
 .chat-tools { display: inline-flex; gap: 2px; margin-left: auto; margin-right: 4px; } .chat-tools button { padding: 0 6px; font-size: 13px; }
 /* the speaker's token: about 48 px, ringed with the player's colour; a grouped message keeps the column, not the picture */
-.msg .chat-avatar, .bubble .chat-avatar { width: 48px; height: 48px; box-shadow: 0 0 0 2px var(--ring, var(--lilac)); }
-.msg .chat-avatar.none { width: 0; height: 0; box-shadow: none; }
+/* the player's ring sits over the picture's own edge (outline drawn above the image, 1 px inside it): no gap between the two, whatever
+   the edge of the picture (soft, antialiased, a thin transparent rim) */
+.msg .chat-avatar, .bubble .chat-avatar { width: 48px; height: 48px; outline: 3px solid var(--ring, var(--lilac)); outline-offset: -1px; }
+.msg .chat-avatar.none { width: 0; height: 0; outline: none; }
 .msg .chat-avatar.gap { height: 0; visibility: hidden; }
 .msg.said.cont { padding-top: 3px; padding-bottom: 3px; }
-.suggest .chat-avatar { width: 28px; height: 28px; box-shadow: none; }
+.suggest .chat-avatar { width: 28px; height: 28px; outline: none; }
 .roll-head .msg-head .chat-avatar { margin-right: 2px; }
 /* a spell's effect on its card: 5 lines at most, a soft fade at the bottom, "See more" opens it */
 .spell-box { border-top: 1px dashed var(--line); padding-top: 4px; display: grid; gap: 2px; }
