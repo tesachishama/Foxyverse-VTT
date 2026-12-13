@@ -441,3 +441,5 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 .chat-tools button.on { color: var(--ember); }
 /* pass 5 §4.4: a rerolled card keeps its first result, struck through */
 .res .was { font-size: .78em; opacity: .65; margin: 0 4px; }
+/* pass 5 §4.7: the GM's sign that a name or a picture is hidden from players */
+.mask-sign { width: 14px; height: 14px; vertical-align: middle; opacity: .9; flex: none; }
