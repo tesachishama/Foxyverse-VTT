@@ -204,6 +204,30 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'r3noElemental'").get()) {
   db.exec('COMMIT');
 }
 
+// ---- 0.6.0: the default actions formula becomes max(1, lvl\5) + agi\10 + bonact (the minimum of 1 is on the level part only). Each table
+// has its own copy of the rules: the formula changes only where it is still exactly the old default (an edited formula is never touched). Once.
+export const OLD_ACT = 'max(1, lvl\\5 + agi\\10) + bonact', NEW_ACT = 'max(1, lvl\\5) + agi\\10 + bonact';
+/** The system with the old default actions formula replaced (a new object), or null when nothing changes. */
+export function withNewActions(sys) {
+  if (!(sys?.derived ?? []).some((d) => d.id === 'act' && d.formula === OLD_ACT)) return null;
+  return { ...sys, derived: sys.derived.map((d) => (d.id === 'act' && d.formula === OLD_ACT ? { ...d, formula: NEW_ACT } : d)) };
+}
+if (!db.prepare("SELECT 1 FROM settings WHERE key = 'r5actions'").get()) {
+  db.exec('BEGIN');
+  for (const t of db.prepare('SELECT id, slug, system FROM game_tables').all()) {
+    let sys; try { sys = JSON.parse(t.system); } catch { continue; }
+    const next = withNewActions(sys); if (!next) continue;
+    db.prepare('UPDATE game_tables SET system = ? WHERE id = ?').run(JSON.stringify(next), t.id);
+    console.log(`Table "${t.slug}": default actions formula updated to ${NEW_ACT}.`);
+  }
+  for (const s of db.prepare('SELECT id, data FROM systems').all()) { // saved systems (library) too
+    let sys; try { sys = JSON.parse(s.data); } catch { continue; }
+    const next = withNewActions(sys); if (next) db.prepare('UPDATE systems SET data = ? WHERE id = ?').run(JSON.stringify(next), s.id);
+  }
+  db.prepare("INSERT INTO settings (key, value) VALUES ('r5actions', '1')").run();
+  db.exec('COMMIT');
+}
+
 const systems = new Map(); // table id -> parsed system (cache)
 export function getSystem(tableId) {
   if (!systems.has(tableId)) {

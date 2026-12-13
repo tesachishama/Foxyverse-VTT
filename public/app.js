@@ -224,6 +224,8 @@ async function loadState() {
   if (st.me.role === 'gm' && !S.scenes.some((x) => x.id === S.viewId)) S.viewId = st.scene?.id ?? S.scenes[0]?.id ?? null;
   if (audio) { audio.stopAll(); audio.sync(S.playing, S.sounds); }
   setKnownRollTypes(S.system);
+  // the System editor's draft: untouched, it follows the rules as they are now (another page, a saved system applied, a floating window)
+  if (S.draft && JSON.stringify(S.draft) === S.draftBase) S.draft = null;
   const mine = S.actors.filter((a) => a.perm === 'edit'); // the characters this page can speak and roll as
   if (S.actorId && !mine.some((a) => a.id === S.actorId)) S.actorId = null;
   if (!S.actorId && mine.length === 1) S.actorId = mine[0].id;
@@ -723,7 +725,7 @@ const tabList = () => (S.mapMode ? [['map', t('mapLibrary')]] : [['sheets', t('s
   ...(isGM() ? [['table', t('table')], ['sound', t('sound')], ['system', t('system')]] : [])]);
 const tabLabel = (id) => tabList().find(([x]) => x === id)?.[1] ?? id;
 /** What a tab needs when it comes into view. */
-function enterTab(id) { if (id === 'system') S.draft = structuredClone(S.system); if (id === 'comp') refreshComp(); }
+function enterTab(id) { if (id === 'system') S.draft = null; if (id === 'comp') refreshComp(); }
 /** Show a tab: bring its floating window to the front, or make it the docked one. */
 function openTab(id) {
   if (floats.has(id)) { enterTab(id); renderPanel(id); raiseFloat(id); return; }
@@ -2118,7 +2120,8 @@ function systemLibrary() {
 
 // ------------------------------------------------------------------ system editor (GM)
 function systemPanel() {
-  const draft = S.draft ??= structuredClone(S.system);
+  if (!S.draft) { S.draft = structuredClone(S.system); S.draft.spells ??= { armedStat: 'foc', unarmedStat: 'int' }; S.draftBase = JSON.stringify(S.draft); }
+  const draft = S.draft;
   draft.spells ??= { armedStat: 'foc', unarmedStat: 'int' };
   const REQUIRED = ['maxhp', 'maxmp', 'maxfav', 'act'];
   const status = (el, r) => { el.textContent = r.ok ? `= ${r.total}${r.dice?.length ? ' ' + JSON.stringify(r.dice.map((d) => d.results)) : ''}${r.actor ? ` (${r.actor})` : ''}` : r.error; el.className = 'result ' + (r.ok ? 'ok' : 'err'); };
@@ -2140,8 +2143,17 @@ function systemPanel() {
   };
   const tester = (() => { const f = h('input', { type: 'text', class: 'code grow', placeholder: 'con*(lvl+1)' }), o = h('span', { class: 'result' }), dice = h('input', { type: 'checkbox' });
     return h('div', { class: 'line' }, f, h('label', { class: 'check' }, dice, 'dice'), h('button', { onclick: () => test(f.value, o, dice.checked) }, t('validate')), o); })();
-  const raw = h('textarea', { class: 'code', rows: 12, spellcheck: 'false' }, JSON.stringify(draft, null, 2));
-  const save = guard(async () => { const r = await api('PUT', '/system', draft); S.system = r; S.draft = structuredClone(r); toast(t('saved'), false); await loadState(); renderAll(); });
+  // the raw JSON is a second copy of the draft: typed in, it is what Save sends (it used to be ignored unless "Test" was pressed first)
+  const rawText = JSON.stringify(draft, null, 2);
+  const raw = h('textarea', { class: 'code', rows: 12, spellcheck: 'false' }, rawText);
+  const save = guard(async () => {
+    let body = draft;
+    if (raw.value !== rawText) { try { body = JSON.parse(raw.value); } catch (e) { throw new Error(t('rawJsonBad') + ' ' + e.message); } }
+    const r = await api('PUT', '/system', body); S.system = r; S.draft = null; toast(t('saved'), false); await loadState(); renderAll();
+  });
+  // sheets in manual mode: their typed value wins over a derived formula, whatever the formula says
+  const manualSheets = S.actors.filter((a) => a.data?.manual?.on && Object.entries(a.data.manual).some(([k, v]) => k !== 'on' && v != null && draft.derived.some((d) => d.id === k)))
+    .map((a) => `${a.name} (${Object.entries(a.data.manual).filter(([k, v]) => k !== 'on' && v != null && draft.derived.some((d) => d.id === k)).map(([k]) => k).join(', ')})`);
   const tierRows = Object.entries(draft.knowledgeTiers).map(([k, v]) => h('div', { class: 'line' }, t('tier'),
     h('input', { type: 'number', class: 'n', value: k, onchange: (e) => { delete draft.knowledgeTiers[k]; draft.knowledgeTiers[Number(e.target.value) || 1] = v; renderPanel(); } }), '→',
     h('input', { type: 'number', class: 'n', value: v, onchange: (e) => { draft.knowledgeTiers[k] = Number(e.target.value) || 0; } }),
@@ -2161,7 +2173,7 @@ function systemPanel() {
           return [h('span', { class: 'dim' }, t(BIO_KEYS[f])), txt(lb, 'fr', { maxlength: 40, placeholder: t(BIO_KEYS[f]) }), txt(lb, 'en', { maxlength: 40 })]; }))),
     sec(t('charRules'), h('div', { class: 'line' }, h('label', {}, t('baseStat'), numf(draft.character, 'baseStat')), h('label', {}, t('startPoints'), numf(draft.character, 'startPoints')), h('label', {}, t('startMax'), numf(draft.character, 'startMaxStat'))),
       h('div', { class: 'line' }, t('spellStats'), txt(draft.spells, 'armedStat', { class: 'code idf' }), txt(draft.spells, 'unarmedStat', { class: 'code idf' }))),
-    sec(t('derived'), draft.derived.map((d, i) => formulaRow(draft.derived, d, i, false, REQUIRED.includes(d.id))), addBtn(draft.derived, { id: 'new_value', label: 'Value', aliases: [], formula: '0' })),
+    sec(t('derived'), manualSheets.length > 0 && h('p', { class: 'hint' }, t('manualSheets') + ' ' + manualSheets.join(', ')), draft.derived.map((d, i) => formulaRow(draft.derived, d, i, false, REQUIRED.includes(d.id))), addBtn(draft.derived, { id: 'new_value', label: 'Value', aliases: [], formula: '0' })),
     sec(t('quick'), draft.quickRolls.map((q, i) => formulaRow(draft.quickRolls, q, i, true, false)), addBtn(draft.quickRolls, { id: 'new_roll', label: 'Roll', formula: '1d20' })),
     sec(t('rollTypes'), draft.rollTypes.map((r, i) => h('div', { class: 'formula-row' },
       h('div', { class: 'line' }, txt(r, 'label', { class: 'grow' }), txt(r, 'id', { class: 'code idf' }), delBtn(draft.rollTypes, i, false)),

@@ -101,7 +101,7 @@
       "aliases": [
         "actions"
       ],
-      "formula": "max(1, lvl\\5 + agi\\10) + bonact"
+      "formula": "max(1, lvl\\5) + agi\\10 + bonact"
     }
   ],
   "quickRolls": [
@@ -191,7 +191,7 @@
     },
     {
       "title": "Combat : initiative et tours",
-      "body": "# Combat rangé\nLe premier tour revient **toujours** à la personne avec le plus d'agilité du groupe attaquant. Sa cible réagit ensuite (2e position), puis le 2e plus agile du groupe attaquant, etc. L'ordre établi est conservé tout le combat.\n\n# Attaque surprise\nSurprenant et surpris sont en haut de la pile, quelle que soit leur agilité.\n\n# Report de tour\nOn peut attendre une action adverse ou alliée pour agir en réaction (combo, etc.).\n\n# Actions\nActions = niveau/5 + agilité/10 (arrondis à l'inférieur, minimum 1). Déplacement : [speed|1d6 + agilité/5 arrondi au supérieur]. Une case = 1 m."
+      "body": "# Combat rangé\nLe premier tour revient **toujours** à la personne avec le plus d'agilité du groupe attaquant. Sa cible réagit ensuite (2e position), puis le 2e plus agile du groupe attaquant, etc. L'ordre établi est conservé tout le combat.\n\n# Attaque surprise\nSurprenant et surpris sont en haut de la pile, quelle que soit leur agilité.\n\n# Report de tour\nOn peut attendre une action adverse ou alliée pour agir en réaction (combo, etc.).\n\n# Actions\nActions = niveau/5 (minimum 1) + agilité/10, arrondis à l'inférieur. Déplacement : [speed|1d6 + agilité/5 arrondi au supérieur]. Une case = 1 m."
     },
     {
       "title": "Se protéger",
