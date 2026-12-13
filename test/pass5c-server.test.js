@@ -77,3 +77,27 @@ test('6.14 the bed: HP and mana to their maximum for whoever may edit the sheet,
   // the GM rests any sheet
   assert.equal((await gm('POST', `/actors/${npc.id}/rest`)).status, 200);
 });
+
+test('6.7, 6.8, 6.14 a restored backup keeps the order of the lists, the stats padlock and a rest that can still be undone', async () => {
+  const T2 = await srv.table('p5c-order'), g = T2.gm;
+  const a = (await g('POST', '/actors', { name: 'Ordered' })).body;
+  const d = structuredClone(a.data);
+  d.spells = [{ name: 'Second' }, { name: 'First' }]; d.talents = [{ name: 'Z' }, { name: 'A' }];
+  d.items = [{ name: 'Axe', type: 'weapon' }, { name: 'Bow', type: 'weapon' }, { name: 'Coat', type: 'armor' }].reverse();
+  d.statsLocked = false; d.hp.cur = 1;
+  await g('PATCH', `/actors/${a.id}`, { data: d });
+  await g('POST', `/actors/${a.id}/rest`);
+  const zip = await get('/admin/api/tables/p5c-order/archive');
+  const r = await fetch(srv.base + '/admin/api/tables/archive?slug=p5c-order2', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: zip });
+  assert.equal(r.status, 200);
+  const g2 = (m, p, b) => srv.call(m, `/admin/api/t/p5c-order2${p}`, b);
+  const st = (await g2('GET', '/state')).body, back = st.actors[0];
+  assert.deepEqual(back.data.spells.map((x) => x.name), ['Second', 'First']);
+  assert.deepEqual(back.data.talents.map((x) => x.name), ['Z', 'A']);
+  assert.deepEqual(back.data.items.map((x) => x.name), ['Coat', 'Bow', 'Axe']);
+  assert.equal(back.data.statsLocked, false);
+  const msg = st.chat.find((m) => m.body.rest);
+  assert.ok(msg);
+  assert.equal((await g2('POST', `/chat/${msg.id}/rest-undo`)).status, 200);
+  assert.equal((await g2('GET', '/state')).body.actors[0].data.hp.cur, 1);
+});
