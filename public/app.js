@@ -1215,7 +1215,7 @@ const sameSpeaker = (a, b) => !!a && !!b && a.userId === b.userId && (a.actorId 
   && ['text', 'roll'].includes(a.body.t) && ['text', 'roll'].includes(b.body.t) && Math.abs((b.ts ?? 0) - (a.ts ?? 0)) < 300_000;
 function renderChat() {
   const stick = chatAtBottom(chatList);
-  chatList.replaceChildren(S.chatMore ? h('button', { class: 'quiet older', onclick: loadOlderChat }, t('olderMessages')) : S.chat.length > 0 && h('div', { class: 'chat-start dim' }, t('chatStart')),
+  fill(chatList, S.chatMore ? h('button', { class: 'quiet older', onclick: loadOlderChat }, t('olderMessages')) : S.chat.length > 0 && h('div', { class: 'chat-start dim' }, t('chatStart')),
     ...S.chat.map((m, i) => msgNode(m, sameSpeaker(S.chat[i - 1], m))));
   if (stick) chatList.scrollTop = chatList.scrollHeight;
   clampFx();
