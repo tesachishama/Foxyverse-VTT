@@ -241,7 +241,7 @@ The **eye** button (journal entries, NPCs) pops an entry open, or an NPC's portr
 Pop-ups are **windows like the others**: they do not block the page, move by their title, fold to their title with a double click on it, and close with ×.
 *Sound*: upload audio or paste a **YouTube link** (a video is downloaded, a live stream becomes a radio: see [Sound](#sound)), and start sounds for everyone at once. Sort them in **groups** and **sub-groups**, add **tags**, search and sort them.
 *Compendium*: every item and spell named on a sheet enters the table's compendium by itself. Players see the entries on the sheets they can see, plus the ones you tick `👁`,
-and the NPCs you list (name and picture only). The *Global* view shows every table and the entries outside tables, with filters on tables and campaigns; *Add to this table* makes a copy.
+and the NPCs you list (name and picture only). A **player character** (a sheet some player can edit) is never in the NPC lists; the *Global* view shows such sheets in their own *PCs* group. The *Global* view shows every table and the entries outside tables, with filters on tables and campaigns; *Add to this table* makes a copy.
 A selector next to the search sorts the entries **A → Z**, **Z → A**, or by creation date (**newest** or **oldest** first; remembered in this browser). A journal entry opens in its **own window**;
 a player who clicks an NPC sees the same pop-up as the GM's eye (picture and name, hidden ones as `???`).
 Every group (each item category, spells, journal, NPCs) **folds** with a click on its title; groups start folded and the open ones are remembered in this browser; a search opens them all.

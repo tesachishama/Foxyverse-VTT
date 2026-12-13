@@ -102,8 +102,10 @@ function namesSeenBy(u, tableId) {
 }
 /** Players see an entry when the GM ticked "visible", or when it is on a sheet they can edit or view. */
 const canSeeComp = (u, c, names) => u.role === 'gm' || !!c.visible || (names ?? namesSeenBy(u, c.table_id)).has(`${c.kind}:${compKey(c.name)}`);
+/** A player character: some player slot may edit the sheet (public/sheets.js isPC). Never in the NPC lists. */
+const isPCRow = (actorId) => !!db.prepare("SELECT 1 FROM actor_perms WHERE actor_id = ? AND level = 'edit'").get(actorId);
 const npcsOf = (tableId, u = GM) => db.prepare('SELECT * FROM actors WHERE table_id = ? AND shown = 1 ORDER BY name COLLATE NOCASE').all(tableId)
-  .map((a) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : tokenImage(jparse(a.data, {})), created: a.created }; });
+  .filter((a) => !isPCRow(a.id)).map((a) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : tokenImage(jparse(a.data, {})), created: a.created }; });
 /**
  * A chat message as u may see it. The speaker's name and picture come from the sheet (by id) when the message is sent, not from what was
  * stored: a renamed sheet shows its new name, and a hidden NPC name or picture is masked in the past messages too (ROADMAP 4 §4.5).
@@ -1323,7 +1325,7 @@ admin('GET', '/compendium', () => ({
   entries: db.prepare('SELECT * FROM compendium ORDER BY kind, name COLLATE NOCASE').all().map((c) => ({ ...compView(c), table: slugOf(c.table_id) })),
   journals: db.prepare('SELECT * FROM journals ORDER BY title COLLATE NOCASE').all().map((j) => ({ ...journalView(j), table: slugOf(j.table_id) })),
   npcs: db.prepare('SELECT id, name, data, table_id, campaign_id FROM actors WHERE table_id IS NOT NULL ORDER BY name COLLATE NOCASE').all()
-    .map((a) => { const d = jparse(a.data, {}); return { id: a.id, name: a.name, portrait: tokenImage(d), level: d.bio?.level ?? 1, table: slugOf(a.table_id), campaignId: a.campaign_id ?? null }; }),
+    .map((a) => { const d = jparse(a.data, {}); return { id: a.id, name: a.name, portrait: tokenImage(d), level: d.bio?.level ?? 1, table: slugOf(a.table_id), campaignId: a.campaign_id ?? null, pc: isPCRow(a.id) }; }),
   tables: db.prepare('SELECT slug, name FROM game_tables ORDER BY name COLLATE NOCASE').all(),
   campaigns: campaignList(),
 }));

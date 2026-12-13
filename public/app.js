@@ -12,7 +12,7 @@ import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
 import { dingStart, tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
 import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt, pastePositions } from './select.js';
-import { splitSheets } from './sheets.js';
+import { splitSheets, isPC } from './sheets.js';
 import { headerImageSize, mapTooBig, MAP_ADVISED_SIDE } from './imagesize.js';
 import { searchSounds, sortSounds, groupSounds } from './sounds.js';
 
@@ -2079,7 +2079,7 @@ function tableCompendium() {
         eyeBtn('journal', j),
         h('label', { class: 'check', title: t('journalVisibleHint') }, h('input', { type: 'checkbox', checked: j.visibility === 'all', onchange: guard(async (ev) => { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { visibility: ev.target.checked ? 'all' : 'gm' })); renderPanel(); }) }), '👁'))))),
     fold('npcs', h('h3', {}, t('npcs')), h('p', { class: 'hint' }, t('npcHint')),
-      found(S.actors).map((a) => h('label', { class: 'line check' }, h('input', { type: 'checkbox', checked: a.shown, onchange: guard(async (ev) => { Object.assign(a, await api('PATCH', '/actors/' + a.id, { shown: ev.target.checked })); }) }),
+      found(S.actors).filter((a) => !isPC(a)).map((a) => h('label', { class: 'line check' }, h('input', { type: 'checkbox', checked: a.shown, onchange: guard(async (ev) => { Object.assign(a, await api('PATCH', '/actors/' + a.id, { shown: ev.target.checked })); }) }),
         h('b', { class: 'grow' }, a.name), h('span', { class: 'dim' }, `${t('level')} ${a.data.bio.level}`), eyeBtn('npc', a)))),
   ];
 }
@@ -2135,8 +2135,10 @@ function globalCompendium() {
             h('textarea', { rows: 6, oninput: (ev) => { d.body = ev.target.value; } }, d.body),
             h('button', { class: 'primary', onclick: guard(async () => { await request('PATCH', '/admin/api/journals/' + j.id, d); compOpen.delete('j' + j.id); toast(t('saved'), false); await refreshComp(); }) }, t('save'))));
       }), !journals.length && h('p', { class: 'hint' }, t('empty'))),
-    fold('npcs', h('h3', {}, t('npcs')), npcs.map((n) => h('div', { class: 'line entry' }, h('span', { class: 'row grow' }, h('b', {}, n.name), h('span', { class: 'dim' }, ` ${t('level')} ${n.level}`), tag(n)), addHere('/actors/import', n))),
-      !npcs.length && h('p', { class: 'hint' }, t('empty'))),
+    // sheets in two groups, as in the Sheets tab: NPCs, and player characters (a player can edit them) apart
+    ...[['npcs', t('npcs'), npcs.filter((n) => !n.pc)], ['pcs', t('pcs'), npcs.filter((n) => n.pc)]].map(([k, title, list]) => fold(k, h('h3', {}, title),
+      list.map((n) => h('div', { class: 'line entry' }, h('span', { class: 'row grow' }, h('b', {}, n.name), h('span', { class: 'dim' }, ` ${t('level')} ${n.level}`), tag(n)), addHere('/actors/import', n))),
+      !list.length && h('p', { class: 'hint' }, t('empty')))),
   ];
 }
 
