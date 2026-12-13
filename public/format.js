@@ -92,3 +92,18 @@ export function rollModifier(step, free) {
   if (!k) return s;
   return `${k > 0 ? '+' : ''}${k}${/^[+-]/.test(s) ? s : '+' + s}`;
 }
+
+/**
+ * Reorder a sheet's list (pass 5 §6.7: spells, items, talents by drag and drop): a new array where el sits just before target
+ * (or just after it when after is true). Items move within their section: target is an item of the same section, so the other
+ * sections keep their order. Unknown elements, or el dropped on itself: the list as it was (a copy).
+ */
+export function moveNear(list, el, target, after = false) {
+  const out = [...(list ?? [])];
+  const from = out.indexOf(el);
+  if (from < 0 || el === target || !out.includes(target)) return out;
+  out.splice(from, 1);
+  const to = out.indexOf(target) + (after ? 1 : 0);
+  out.splice(to, 0, el);
+  return out;
+}

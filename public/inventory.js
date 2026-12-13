@@ -46,7 +46,7 @@ function openMenu(e, title, entries) {
  * Returns the whole inventory block (equipment panel + item sections).
  */
 export function inventoryView(env) {
-  const { a, S, field, saveActor, rerender, compBtn, addMenu, rollButtons, deleteItem } = env;
+  const { a, S, field, saveActor, rerender, compBtn, addMenu, rollButtons, deleteItem, grip = () => null, sortable = (el) => el, moveNear } = env;
   const d = a.data, sys = S.system, lang = getLang(), items = d.items;
   const label = (sl) => slotLabel(sl, lang);
   const ik = (it) => it._k || it.id;
@@ -120,7 +120,7 @@ export function inventoryView(env) {
     return h('div', { class: 'expr' }, h('label', {}, t('slotsExpr'), h('input', { type: 'text', class: 'code grow', placeholder: '[weapons] | [head] | torso + belt', value: it.equipExpr ?? '',
       oninput: (e) => { it.equipExpr = e.target.value; check(); saveActor(a); }, onchange: () => rerender() })), msg);
   };
-  const card = (it) => {
+  const card = (it, pos) => {
     const key = ik(it), isOpen = S.openItems.has(key);
     // ROADMAP 3 §2.4: locked by default (like spells); "edit" unlocks the fields, "save" locks them again. Quantity and slot stay usable.
     const locked = it.locked !== false;
@@ -128,8 +128,8 @@ export function inventoryView(env) {
     const typeSel = h('select', { onchange: (e) => { it.type = e.target.value; if (it.type === 'weapon' && !it.equipExpr) it.equipExpr = '[weapons]'; saveActor(a); rerender(); } },
       SECTIONS.map(([k, lbl]) => h('option', { value: k }, t(lbl))));
     typeSel.value = it.type;
-    return h('div', { class: 'inv-item' + (isOpen ? ' open' : '') + ((it.usedSlots || []).length ? ' on' : ''), id: 'inv-' + key },
-      h('div', { class: 'inv-head' },
+    return h('div', { class: 'inv-item' + (isOpen ? ' open' : '') + ((it.usedSlots || []).length ? ' on' : ''), id: 'inv-' + key, 'data-sort': pos },
+      h('div', { class: 'inv-head' }, grip(),
         h('button', { class: 'chev' + (isOpen ? ' open' : ''), type: 'button', title: t('toggle'), onclick: () => { if (isOpen) S.openItems.delete(key); else S.openItems.add(key); rerender(); } }, '›'),
         locked ? h('b', { class: 'grow inv-name', onclick: () => { if (isOpen) S.openItems.delete(key); else S.openItems.add(key); rerender(); } }, it.name || '…') : field(a, it, 'name', 'text', { class: 'grow', placeholder: t('name') }),
         qty(it), picker(it)),
@@ -155,7 +155,9 @@ export function inventoryView(env) {
     // "+": a small window, "New" or an entry of this category from the compendium
     return h('section', { class: 'sec inv-sec' }, h('h3', {}, t(titleKey), h('span', { class: 'sec-actions' },
       h('button', { class: 'icon-btn', type: 'button', title: t('add'), onclick: (e) => addMenu(e.currentTarget, 'item', type, add, fromComp) }, icon('add')))),
-      list.map(card), list.length ? null : h('p', { class: 'hint' }, t('empty')));
+      // the cards move by their handle, within their section (pass 5 §6.7)
+      list.length ? sortable(h('div', { class: 'sort-list' }, list.map(card)), (from, to, after) => { d.items = moveNear(d.items, list[from], list[to], after); saveActor(a); rerender(); })
+        : h('p', { class: 'hint' }, t('empty')));
   };
   return h('div', { class: 'inventory' }, equipPanel, SECTIONS.map(section));
 }

@@ -19,3 +19,27 @@ test('6.5 a weapon may take armor slots in its slot expression: no restriction b
   assert.deepEqual(data.items.map((i) => [i.type, i.usedSlots]), [['weapon', ['larm']], ['weapon', ['torso', 'belt']]]);
   assert.equal(actorContext(sys, data).stats[str].item, 2); // equipped in an armor slot, its bonuses count
 });
+
+test('6.7 moveNear: a row dropped before or after another; items move within their section', async () => {
+  const { moveNear } = await import('../public/format.js');
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'];
+  assert.deepEqual(moveNear([a, b, c, d], d, a), [d, a, b, c]);
+  assert.deepEqual(moveNear([a, b, c, d], a, c), [b, a, c, d]);
+  assert.deepEqual(moveNear([a, b, c, d], a, d, true), [b, c, d, a]);
+  assert.deepEqual(moveNear([a, b, c, d], b, b), [a, b, c, d]);
+  assert.deepEqual(moveNear([a, b], 'x', a), [a, b]);
+  const list = [a, b]; assert.notEqual(moveNear(list, b, a), list); // a new array
+  // items: the weapons' section is [w1, w2]; the armor in between keeps its place among the others
+  const w1 = { type: 'weapon' }, ar = { type: 'armor' }, w2 = { type: 'weapon' }, ar2 = { type: 'armor' };
+  const items = moveNear([w1, ar, w2, ar2], w2, w1);
+  assert.deepEqual(items.filter((i) => i.type === 'weapon'), [w2, w1]);
+  assert.deepEqual(items.filter((i) => i.type === 'armor'), [ar, ar2]);
+});
+
+test('6.7 the order of spells, items and talents is the order of the sheet data: kept as sent', () => {
+  const data = sanitizeActorData({ spells: [{ id: 's2', name: 'B' }, { id: 's1', name: 'A' }], talents: [{ id: 't2', name: 'Y' }, { id: 't1', name: 'X' }],
+    items: [{ id: 'i2', name: 'Two', type: 'weapon' }, { id: 'i1', name: 'One', type: 'weapon' }] }, sys);
+  assert.deepEqual(data.spells.map((x) => x.id), ['s2', 's1']);
+  assert.deepEqual(data.talents.map((x) => x.id), ['t2', 't1']);
+  assert.deepEqual(data.items.map((x) => x.id), ['i2', 'i1']);
+});

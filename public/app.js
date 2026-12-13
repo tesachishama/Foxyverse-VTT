@@ -4,8 +4,9 @@ import { mergeText } from './textedit.js';
 import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
+import { sortable, dragHandle } from './dragsort.js';
 import { openTokenCropper } from './tokencrop.js';
-import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, matchesSearch, MOD_BONUS, MOD_MALUS, pickStep, rollModifier, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
+import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, matchesSearch, MOD_BONUS, MOD_MALUS, pickStep, rollModifier, sheetMatches, sortEntries, COMP_SORTS, moveNear } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
@@ -1470,6 +1471,10 @@ const bioLabel = (f) => S.system?.labels?.bio?.[f]?.[getLang()] || (BIO_KEYS[f] 
 const bioFields = () => (S.system?.bio?.length ? S.system.bio.map((f) => f.id) : ['class', 'element', 'level', 'race']);
 function sheetView(a, { floating = false } = {}) {
   const sys = S.system, d = a.data, idx = statIndex();
+  // a list whose rows move by their handle; the new order is saved with the sheet (its data keeps the order)
+  const sortList = (key, rows) => (a.perm === 'edit' ? sortable(h('div', { class: 'sort-list' }, rows), (from, to, after) => {
+    const list = d[key]; d[key] = moveNear(list, list[from], list[to], after); saveActor(a); renderPanel();
+  }) : h('div', {}, rows));
   const modInput = h('input', { type: 'text', class: 'mod', placeholder: '+0', value: S.rollMod, title: t('modFreeHint'), oninput: (e) => { S.rollMod = e.target.value.trim(); for (const el of $$('input.mod')) if (el !== e.target) el.value = S.rollMod; } });
   const rollBtn = (cmdType, label, cls = 'roll') => h('button', { class: cls, onclick: () => { const mod = takeModifier(); doRoll(`/${cmdType} ${mod}`, a.id); } }, label);
   const section = (title, body, actions) => h('section', { class: 'sec' }, h('h3', {}, title, actions), body);
@@ -1530,23 +1535,24 @@ function sheetView(a, { floating = false } = {}) {
   const tierMod = (n) => Number(sys.knowledgeTiers[n] ?? 0);
   const tierKeys = [...new Set(['0', ...Object.keys(sys.knowledgeTiers)])].sort((x, y) => x - y);
   const activeBonus = d.talents.filter((tl) => tl.enabled).reduce((n, tl) => n + tierMod(tl.tier), 0);
+  const canEdit = a.perm === 'edit', grip = () => canEdit && dragHandle(icon('handle', 'ico drag-ico')); // reorder by drag and drop (pass 5 §6.7)
   const talents = section(t('talents'), h('div', {},
-    d.talents.map((tl, i) => {
+    sortList('talents', d.talents.map((tl, i) => {
       const open = openTalents.has(tl);
-      return h('div', { class: 'talent' + (tl.enabled ? ' on' : '') },
-        h('div', { class: 'line' },
+      return h('div', { class: 'talent' + (tl.enabled ? ' on' : ''), 'data-sort': i },
+        h('div', { class: 'line' }, grip(),
           h('input', { type: 'checkbox', title: t('talentActive'), checked: tl.enabled, onchange: (e) => { tl.enabled = e.target.checked; saveActor(a); renderPanel(); } }),
           field(a, tl, 'name', 'text', { class: 'grow', placeholder: t('name') }),
           (() => { const sel = h('select', { onchange: (e) => { tl.tier = Number(e.target.value); saveActor(a); renderPanel(); } }, tierKeys.map((k) => h('option', { value: k }, tierLabel(sys.knowledgeTiers, k)))); sel.value = tl.tier; return sel; })(),
           h('button', { class: 'x', title: t('description'), onclick: () => { if (open) openTalents.delete(tl); else openTalents.add(tl); renderPanel(); } }, open ? '▴' : '▾'),
           h('button', { class: 'x', title: t('del'), onclick: () => deleteFromSheet(a, 'talents', tl) }, '×')),
         open && field(a, tl, 'description', 'area', { rows: 3, placeholder: t('description') }));
-    }),
+    })),
     h('p', { class: 'hint' }, activeBonus ? `${t('talentsOn')} : ${signed(activeBonus)}` : t('talentHint'))),
   h('div', { class: 'addrow' }, h('button', { class: 'add', onclick: () => { const tl = { id: '', name: '', tier: 0, enabled: false, description: '' }; d.talents.push(tl); openTalents.add(tl); saveActor(a); renderPanel(); } }, '+ ' + t('add'))));
 
-  const spells = section(t('spells'), h('div', {}, d.spells.map((sp, i) => h('div', { class: 'spell' },
-    h('div', { class: 'line' }, field(a, sp, 'name', 'text', { class: 'grow' }), field(a, sp, 'cost', 'int', { min: 0, class: 'n', title: t('cost') }),
+  const spells = section(t('spells'), sortList('spells', d.spells.map((sp, i) => h('div', { class: 'spell', 'data-sort': i },
+    h('div', { class: 'line' }, grip(), field(a, sp, 'name', 'text', { class: 'grow' }), field(a, sp, 'cost', 'int', { min: 0, class: 'n', title: t('cost') }),
       (() => { const sel = h('select', { onchange: (e) => { sp.costType = e.target.value; saveActor(a); } }, h('option', { value: 'mp' }, t('mp')), h('option', { value: 'hp' }, t('hp'))); sel.value = sp.costType; return sel; })()),
     h('div', { class: 'line' }, h('label', { class: 'check' }, field(a, sp, 'armed', 'bool'), t('armed')), h('label', { class: 'check' }, field(a, sp, 'continuous', 'bool'), t('continuous')),
       h('button', { class: 'primary', onclick: guard(async () => {
@@ -1564,7 +1570,7 @@ function sheetView(a, { floating = false } = {}) {
     () => { d.spells.push({ id: '', name: '', effect: '', cost: 1, costType: 'mp', armed: false, continuous: false, locked: false }); saveActor(a); renderPanel(); },
     (entry) => { d.spells.push({ ...entry, id: '' }); saveActor(a); renderPanel(); }) }, '+ ' + t('add'))));
 
-  const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, deleteItem: (it) => deleteFromSheet(a, 'items', it), rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
+  const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, grip, sortable, moveNear, deleteItem: (it) => deleteFromSheet(a, 'items', it), rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
   const money = section(t('currency'), h('div', { class: 'line' }, ['po', 'pa', 'pc'].map((k) => /* gold, silver, copper (pass 5 §6.4) */ h('label', {}, k.toUpperCase(), field(a, d.currency, k, 'int', { min: 0, class: 'n wide' })))));
   // the Background (data key "notes"): the shared text editor, read-only on a view-only sheet
   const notes = section(t('notes'), createEditor({ key: `bg:${a.id}`, value: d.notes, readOnly: a.perm === 'view', rows: 8,
