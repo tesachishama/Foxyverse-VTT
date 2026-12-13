@@ -279,3 +279,22 @@ test('pass 5 §5.6 passives in half points: kept as halves, the stat total round
   d.stats.agility.passive = 1;
   assert.equal(actorContext(sys, d).stats.agility.total, 11); // the second half point makes one
 });
+
+test('pass 5 §5.7 manual mode, relative: +X / -X (or a formula with a sign) is added to the computed value; a plain value replaces it', async () => {
+  const { relativeManual } = await import('../server/rules.js');
+  const sys = validateSystem(JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8')));
+  const a = defaultActorData(sys); a.bio.level = 3;
+  a.items = [{ name: 'Mail', type: 'armor', pdef: 4, usedSlots: ['torso'] }];
+  const base = actorContext(sys, sanitizeActorData(a, sys));
+  const withM = (manual) => actorContext(sys, sanitizeActorData({ ...a, manual: { on: true, ...manual } }, sys));
+  assert.equal(withM({ maxhp: '+5' }).derived.maxhp, base.derived.maxhp + 5);
+  assert.equal(withM({ maxhp: '−5' }).derived.maxhp, base.derived.maxhp - 5); // a typographic minus works too
+  assert.equal(withM({ maxhp: '+lvl*2' }).derived.maxhp, base.derived.maxhp + 6);
+  assert.equal(withM({ maxhp: 50 }).derived.maxhp, 50);
+  assert.equal(withM({ pdef: '-1' }).pdef, 3); assert.equal(withM({ pdef: '-10' }).pdef, 0); // never below the field's minimum
+  assert.equal(withM({ act: '+1' }).derived.act, base.derived.act + 1);
+  assert.equal(sanitizeActorData({ manual: { on: true, maxhp: '-3' } }, sys).manual.maxhp, '-3');
+  assert.equal(sanitizeActorData({ manual: { on: true, maxhp: '+1d6' } }, sys).manual.maxhp, null); // no dice
+  assert.equal(sanitizeActorData({ manual: { on: true, maxhp: '12' } }, sys).manual.maxhp, 12);
+  assert.equal(relativeManual('+'), null); assert.equal(relativeManual('5'), null);
+});

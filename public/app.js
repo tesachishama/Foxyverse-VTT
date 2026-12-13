@@ -1496,17 +1496,19 @@ function sheetView(a, { floating = false } = {}) {
   // the GM's manual mode (ROADMAP 3 §2.3): typed maxima, actions and defenses win over the formulas, for this sheet only (empty = formula)
   const man = d.manual ??= { on: false };
   const manualOn = isGM() && man.on;
-  const val = (key, path) => (manualOn ? h('input', { type: 'number', class: 'n manual', min: 0, value: man[key] ?? '', placeholder: String(cget(a, path) ?? 0), title: t('manualHint'),
-    oninput: (e) => { man[key] = e.target.value === '' ? null : Number(e.target.value) || 0; saveActor(a); } }) : C(a, path));
+  // a value replaces the formula; "+2", "-3" or "+lvl" is added to what the formula gives (pass 5 §5.7)
+  const val = (key, path) => (manualOn ? h('input', { type: 'text', inputmode: 'text', class: 'n manual', value: man[key] ?? '', placeholder: String(cget(a, path) ?? 0), title: t('manualHint'),
+    oninput: (e) => { const v = e.target.value.trim(); man[key] = v === '' ? null : /^[+\-−–]/.test(v) ? v : Number(v.replace(',', '.')) || 0; saveActor(a); } }) : C(a, path));
+  const valShown = (key, path) => (manualOn && typeof man[key] === 'string' ? [val(key, path), h('span', { class: 'dim' }, ' = ', C(a, path))] : val(key, path)); // relative: its result
   const manualBox = isGM() && h('label', { class: 'check manual-box', title: t('manualHint') },
     h('input', { type: 'checkbox', checked: man.on, onchange: (e) => { man.on = e.target.checked; saveActor(a); renderPanel(); } }), t('manualMode'));
   const res = section(t('hp') + ' / ' + t('mp') + ' / ' + t('fav'), h('div', { class: 'res-grid' + (man.on ? ' manual-on' : '') },
-    h('label', {}, t('hp'), field(a, d.hp, 'cur', 'int', { min: -9999, class: 'n', 'data-r': 'hp' }), ' / ', val('maxhp', 'derived.maxhp')),
+    h('label', {}, t('hp'), field(a, d.hp, 'cur', 'int', { min: -9999, class: 'n', 'data-r': 'hp' }), ' / ', valShown('maxhp', 'derived.maxhp')),
     h('label', {}, t('temp'), num(d.hp, 'temp')),
-    h('label', {}, t('mp'), field(a, d.mp, 'cur', 'int', { min: 0, class: 'n', 'data-r': 'mp' }), ' / ', val('maxmp', 'derived.maxmp')),
-    h('label', {}, t('fav'), field(a, d.fav, 'cur', 'int', { min: 0, class: 'n', 'data-r': 'fav' }), ' / ', val('maxfav', 'derived.maxfav')),
-    h('label', {}, t('actions'), val('act', 'derived.act')),
-    h('label', {}, t('defP'), val('pdef', 'pdef'), ' ', t('defM'), ' ', val('mdef', 'mdef'))), manualBox);
+    h('label', {}, t('mp'), field(a, d.mp, 'cur', 'int', { min: 0, class: 'n', 'data-r': 'mp' }), ' / ', valShown('maxmp', 'derived.maxmp')),
+    h('label', {}, t('fav'), field(a, d.fav, 'cur', 'int', { min: 0, class: 'n', 'data-r': 'fav' }), ' / ', valShown('maxfav', 'derived.maxfav')),
+    h('label', {}, t('actions'), valShown('act', 'derived.act')),
+    h('label', {}, t('defP'), valShown('pdef', 'pdef'), ' ', t('defM'), ' ', valShown('mdef', 'mdef'))), manualBox);
 
   const rows = sys.stats.map((s) => h('tr', {},
     h('td', {}, rollBtn(s.id, s.label)),

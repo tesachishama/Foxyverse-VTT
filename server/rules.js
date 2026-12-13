@@ -48,12 +48,28 @@ function cleanManual(m) {
   const out = { on: m?.on === true };
   for (const [k, [lo, hi]] of Object.entries(MANUAL_FIELDS)) {
     const v = m?.[k];
-    out[k] = v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : int(v, lo, hi);
+    out[k] = relativeManual(v) ?? (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : int(v, lo, hi));
   }
   return out;
 }
-/** A typed value that replaces a formula, or undefined. */
-const manualValue = (data, key) => (data?.manual?.on && data.manual[key] != null ? Number(data.manual[key]) : undefined);
+/**
+ * Relative manual values (pass 5 §5.7): "+2", "-3" or a formula starting with + or − ("+lvl", "-agi\10") is added to the value the formula
+ * gives; a value without a sign replaces it (as before). "-X" is always relative. Returns the cleaned text, or null when it is not one.
+ */
+export function relativeManual(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim().replace(/^[−–]/, '-').slice(0, 100);
+  if (!/^[+-]/.test(s) || s.length < 2) return null;
+  try { const p = parseFormula('0' + s); if (hasDice(p.main) || p.cmp || p.clamps.length) return null; } catch { return null; }
+  return s;
+}
+/** A manual field as it acts on the computed value: undefined (the formula), a typed value, or the computed value plus a relative one. */
+function withManual(data, key, computed, vars) {
+  if (!data?.manual?.on || data.manual[key] == null) return computed;
+  const v = data.manual[key], [lo, hi] = MANUAL_FIELDS[key] ?? [-1e6, 1e6];
+  if (typeof v === 'string') { let add = 0; try { add = evaluateStatic('0' + v, vars); } catch { /* a bad one adds nothing */ } return Math.min(hi, Math.max(lo, computed + add)); }
+  return Number(v);
+}
 const newId = () => randomBytes(4).toString('hex');
 const int = (v, lo = -1e6, hi = 1e6) => Math.min(hi, Math.max(lo, Math.trunc(Number(v)) || 0));
 const str = (v, n = 200) => String(v ?? '').slice(0, n);
@@ -253,16 +269,18 @@ export function actorContext(sys, data) {
     stats[s.id] = { base, passive, item, total: Math.floor(base + passive + item) }; // a half point counts once there are two
     setAll(vars, [s.id, ...s.aliases], stats[s.id].total);
   }
-  const pdef = manualValue(data, 'pdef') ?? equipped.reduce((a, i) => a + (Number(i.pdef) || 0), 0);
-  const mdef = manualValue(data, 'mdef') ?? equipped.reduce((a, i) => a + (Number(i.mdef) || 0), 0);
   setAll(vars, BUILTIN.lvl, Number(data.bio?.level) || 1);
   setAll(vars, BUILTIN.bonact, Number(data.bonact) || 0);
   setAll(vars, BUILTIN.bonspe, Number(data.bonspe) || 0);
+  const pdef = withManual(data, 'pdef', equipped.reduce((a, i) => a + (Number(i.pdef) || 0), 0), vars);
+  const mdef = withManual(data, 'mdef', equipped.reduce((a, i) => a + (Number(i.mdef) || 0), 0), vars);
   setAll(vars, BUILTIN.pdef, pdef); setAll(vars, BUILTIN.mdef, mdef);
   const derived = {}, errors = {};
   for (const d of sys.derived) {
-    let v = manualValue(data, d.id);
-    if (v === undefined) { v = 0; try { v = evaluateStatic(d.formula, vars); } catch (e) { errors[d.id] = e.message; } }
+    let v = 0;
+    const typed = data?.manual?.on && data.manual[d.id] != null && typeof data.manual[d.id] !== 'string'; // a plain typed value: no formula at all
+    if (!typed) { try { v = evaluateStatic(d.formula, vars); } catch (e) { errors[d.id] = e.message; } }
+    v = withManual(data, d.id, v, vars);
     derived[d.id] = v; setAll(vars, [d.id, ...d.aliases], v);
   }
   setAll(vars, BUILTIN.curhp, Number(data.hp?.cur) || 0);
