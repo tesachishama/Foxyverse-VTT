@@ -207,3 +207,14 @@ test('a spell description can be locked (saved) and is kept as is', () => {
   const sp = sanitizeActorData({ spells: [{ name: 'Spark', effect: 'Fire', locked: true }, { name: 'Ward' }] }, sys).spells;
   assert.equal(sp[0].locked, true); assert.equal(sp[0].effect, 'Fire'); assert.equal(sp[1].locked, false);
 });
+
+test('pass 5 §1.6: a quick roll with a modifier adds it to its formula; dice still replace it; stats and spells keep theirs', () => {
+  const a = make({ stats: { agility: 25 } });
+  assert.equal(roll('/speed +3', a, fixed(0)).formula, '1d6 + agi%5 + bonspe+3');
+  assert.equal(roll('/speed -2', a, fixed(0)).formula, '1d6 + agi%5 + bonspe-2');
+  assert.equal(roll('/speed', a, fixed(0)).formula, '1d6 + agi%5 + bonspe');
+  assert.equal(roll('/speed 2d6', a, fixed(0)).formula, '2d6');
+  assert.equal(roll('/speed +3', a, fixed(0)).results[0].total, roll('/speed', a, fixed(0)).results[0].total + 3); // the formula and the modifier
+  assert.equal(roll('/agi -3|Fireball', a, fixed(0)).formula, '1d20-3'); // a spell roll (a stat check) keeps its d20
+  assert.equal(roll('/str +2', a, fixed(0)).formula, '1d20+2');
+});

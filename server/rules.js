@@ -259,6 +259,9 @@ export function executeRoll(sys, cmd, actorData, rng = defaultRng) {
   if (!type) throw new Error(`Unknown roll type "${cmd.type}"`);
   const ctx = actorData ? actorContext(sys, actorData) : { vars: {}, stats: {} };
   let formula = cmd.formula || type.preset || '', talents = null;
+  // a quick roll with a modifier (the sheet's +3 / -2, or "/speed +2"): added to its formula, which used to be replaced by the modifier alone.
+  // A formula with dice still replaces it ("/speed 2d6").
+  if (type.preset && cmd.formula && !hasDice(parseFormula(cmd.formula).main)) formula = /^[+-]/.test(cmd.formula.trim()) ? `${type.preset}${cmd.formula.trim()}` : `${type.preset}+${cmd.formula.trim()}`;
   if (type.kind === 'stat') {
     if (!actorData) throw new Error('Pick a character first to roll a stat');
     if (!formula) formula = '1d20';

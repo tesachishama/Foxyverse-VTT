@@ -284,7 +284,7 @@ See [Backups and packs](#backups-and-packs) for the file format.
 
 ### Rolls
 `/type [count] formula|label`. A type is a stat id or alias (`con str int per soc agi foc` and French names), a roll type (`pdmg mdmg tdmg heal theal mana roll`, aliases `dgtp dgtm dgtb soin`...) or a quick roll (`speed`).
-A leading number is a repeat count: `/pdmg 10 2d4`. Clicking `[str +2|label]` in a journal, rules text or chat runs the same command.
+A leading number is a repeat count: `/pdmg 10 2d4`. A **quick roll** (`speed`...) given a formula without dice takes it as a **modifier** added to its own formula (`/speed +2` rolls `1d6 + agi%5 + bonspe+2`; the sheet's modifier does the same); a formula with dice replaces it (`/speed 2d6`). Clicking `[str +2|label]` in a journal, rules text or chat runs the same command.
 
 *Stat checks:* if the formula has no dice, `1d20` is put in front (`+2` becomes `1d20+2`). Success when the total is **at most** the stat. The first die decides the grade: rolling its **minimum** raises the grade one step,
 rolling its **maximum** lowers it (so nat 1 on a failure is a success, nat 1 on a success is a critical success, nat max on a success is a failure, on a failure a critical failure). Comparisons (`1d20 < 10`, `1d20 > 15`) grade the same way, reversed for `>`.
