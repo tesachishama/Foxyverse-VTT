@@ -439,16 +439,17 @@ export function setKnownRollTypes(system) {
 const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /**
- * Inline text: **bold**, *italic*, __underlined__ (a Foxyverse convention: in standard Markdown it means bold) and [type formula|label]
+ * Inline text: **bold**, *italic*, ***both***, __underlined__ (a Foxyverse convention: in standard Markdown it means bold) and [type formula|label]
  * roll buttons. onRoll(commandString) is called on click. Formulas are never formatted: the inside of a roll button stays as it is, a
  * text that is a command ("/pdmg 2*3") stays plain, and a "*" touching a letter or digit on its outer side ("2*3", "[fingers]*2") is not
  * an italic mark. Safe: only text nodes and a few known elements are made, never raw HTML.
  */
 const INLINE = new RegExp([
   String.raw`\[([\p{L}_]+)\s*([^\]|]*)(?:\|([^\]]*))?\]`,                                       // 1-3 roll button
-  String.raw`\*\*(?=\S)(.+?)(?<=\S)\*\*`,                                                    // 4 bold
-  String.raw`(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])`,                       // 5 underline
-  String.raw`(?<![\p{L}\p{N}*\]\\])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])`,             // 6 italic
+  String.raw`(?<![\p{L}\p{N}*\]\\])\*\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*\*(?![\p{L}\p{N}*])`,     // 4 bold and italic (***x***)
+  String.raw`(?<![\p{L}\p{N}\]\\])\*\*(?=\*?[^\s*])(.+?)(?<=[^\s*]\*?)\*\*(?![\p{L}\p{N}*])`,                                              // 5 bold (a closing "**" takes a "*" before it: **a *b***)
+  String.raw`(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])`,                       // 6 underline
+  String.raw`(?<![\p{L}\p{N}*\]\\])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])`,             // 7 italic
 ].join('|'), 'gu');
 export function inline(text, onRoll) {
   text = String(text ?? '');
@@ -458,9 +459,10 @@ export function inline(text, onRoll) {
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[4] != null) out.push(h('strong', {}, inline(m[4], onRoll)));
-    else if (m[5] != null) out.push(h('u', {}, inline(m[5], onRoll)));
-    else if (m[6] != null) out.push(h('em', {}, inline(m[6], onRoll)));
+    if (m[4] != null) out.push(h('strong', {}, h('em', {}, inline(m[4], onRoll))));
+    else if (m[5] != null) out.push(h('strong', {}, inline(m[5], onRoll)));
+    else if (m[6] != null) out.push(h('u', {}, inline(m[6], onRoll)));
+    else if (m[7] != null) out.push(h('em', {}, inline(m[7], onRoll)));
     else if (knownTypes.has(norm(m[1]))) {
       const cmd = `/${m[1]} ${m[2].trim()}${m[3] ? '|' + m[3].trim() : ''}`.replace(/\s+\|/, '|');
       out.push(h('button', { class: 'inline-roll', type: 'button', title: cmd, onclick: () => onRoll(cmd) }, (m[3] || `${m[1]} ${m[2]}`).trim()));

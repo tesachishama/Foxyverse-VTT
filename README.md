@@ -364,6 +364,7 @@ One small Markdown renderer is shared by the chat, the journal, notes and sheet 
 | `- item` | bullet list |
 | `1. item` | numbered list (it keeps its first number) |
 | `**bold**`, `*italic*` | **bold**, *italic* |
+| `***both***` | ***bold and italic*** (also `**bold *and italic***`) |
 | `__underlined__` | underlined. **A Foxyverse convention**: in standard Markdown `__x__` means bold |
 | `[pdmg 2d6 \| label]` | a roll button |
 
