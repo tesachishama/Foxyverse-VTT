@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    dingVolume: "Volume des notifications (à part de la musique)",
     nameHidden: "Nom masqué aux joueurs", imageHidden: "Image masquée aux joueurs",
     originalRoll: "Résultat d'origine, avant la relance",
     bubblePin: "Clic : réépingler le chat",
@@ -262,6 +263,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    dingVolume: "Notification volume (apart from the music)",
     nameHidden: "Name hidden from players", imageHidden: "Picture hidden from players",
     originalRoll: "First result, before the reroll",
     bubblePin: "Click: pin the chat again",

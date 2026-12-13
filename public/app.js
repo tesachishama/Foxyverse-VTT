@@ -1106,7 +1106,8 @@ function buildChat() {
 
 // ---- chat settings, remembered in this browser (ROADMAP 4 §2.2, §2.3): text size and the new-message sound
 const CHAT_SCALES = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
-const chatPrefs = { scale: readJSON(globalThis.localStorage, 'chatScale', 1), sound: readJSON(globalThis.localStorage, 'chatSound', true), time: readJSON(globalThis.localStorage, 'chatTime', false) };
+const chatPrefs = { scale: readJSON(globalThis.localStorage, 'chatScale', 1), sound: readJSON(globalThis.localStorage, 'chatSound', true), time: readJSON(globalThis.localStorage, 'chatTime', false),
+  dingVol: Math.min(1, Math.max(0, Number(readJSON(globalThis.localStorage, 'dingVolume', 0.7)))) }; // notifications, apart from the music (pass 5 §4.8)
 const applyChatScale = () => document.documentElement.style.setProperty('--chat-scale', String(chatPrefs.scale));
 const applyChatTime = () => document.documentElement.classList.toggle('chat-times', !!chatPrefs.time);
 applyChatTime();
@@ -1129,6 +1130,9 @@ function chatTools() {
       chatPrefs.time = !chatPrefs.time; writeJSON(globalThis.localStorage, 'chatTime', chatPrefs.time); applyChatTime();
       e.currentTarget.classList.toggle('on', chatPrefs.time); e.currentTarget.setAttribute('aria-pressed', String(chatPrefs.time));
     } }, '🕑'), bell,
+    h('input', { type: 'range', class: 'ding-vol', min: 0, max: 1, step: 0.05, value: chatPrefs.dingVol, title: t('dingVolume'), 'aria-label': t('dingVolume'),
+      oninput: (e) => { chatPrefs.dingVol = Number(e.target.value); writeJSON(globalThis.localStorage, 'dingVolume', chatPrefs.dingVol); },
+      onchange: () => { const was = chatPrefs.sound; chatPrefs.sound = true; dingLast = -Infinity; ding(); chatPrefs.sound = was; } }), // let go: hear it
     isGM() && !S.mapMode && h('a', { class: 'button quiet', href: `/admin/api/t/${ROUTE.slug}/chat/export`, download: '', title: t('chatExportHint'), 'aria-label': t('chatExportHint') }, '⇩'));
 }
 /**
@@ -1141,7 +1145,7 @@ let dingCtx = null, dingLast = -Infinity;
 const dingUnlock = () => { try { dingCtx ??= new AudioContext(); if (dingCtx.state === 'suspended') dingCtx.resume().catch(() => {}); } catch { /* no audio */ } };
 for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, dingUnlock, { capture: true, passive: true });
 async function ding() {
-  if (!chatPrefs.sound) return;
+  if (!chatPrefs.sound || !chatPrefs.dingVol) return;
   try {
     dingCtx ??= new AudioContext();
     if (dingCtx.state !== 'running') { await dingCtx.resume(); if (dingCtx.state !== 'running') return; } // not allowed yet: no sound, no backlog
@@ -1150,7 +1154,7 @@ async function ding() {
     dingLast = t0;
     const o = dingCtx.createOscillator(), g = dingCtx.createGain();
     o.type = 'sine'; o.frequency.setValueAtTime(880, t0); o.frequency.exponentialRampToValueAtTime(1320, t0 + 0.08);
-    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.12, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.2 * chatPrefs.dingVol), t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
     o.connect(g).connect(dingCtx.destination); o.start(t0); o.stop(t0 + 0.4);
   } catch { /* no sound here */ }
 }
