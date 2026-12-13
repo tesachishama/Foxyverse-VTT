@@ -1267,7 +1267,7 @@ function rollCard(m, b, del, cont = false) {
     h('div', { class: 'roll-head' },
       h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), h('b', {}, b.actorName), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
       del),
-    h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
+    h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.annotated ?? b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
     b.results.map((r, i) => h('div', { class: 'res ' + (r.outcome ?? '') },
       h('span', { class: 'dice' }, r.dice.filter((d) => d.results.length).map((d) => h('span', { class: 'dgroup', title: `${d.count}d${d.faces}` }, d.results.map((v) => h('span', { class: 'die' + (d.faces === 20 && (v === 1 || v === 20) ? (v === 1 ? ' nat1' : ' nat20') : '') }, v))))),
       h('span', { class: 'total' }, r.total),

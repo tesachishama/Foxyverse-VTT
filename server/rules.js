@@ -1,5 +1,5 @@
 // Applies a system definition (system/foxyverse.json, editable in-app) to actors and rolls.
-import { evaluate, evaluateStatic, parseFormula, parseCommand, hasDice, norm, translate, FormulaError, defaultRng } from './engine.js';
+import { evaluate, evaluateStatic, parseFormula, parseCommand, hasDice, norm, translate, annotate, FormulaError, defaultRng } from './engine.js';
 import { canonizeSlotToken } from '../public/slots.js';
 import { MOVE_SPEED } from '../public/walls.js';
 import { randomBytes } from 'node:crypto';
@@ -291,7 +291,7 @@ export function executeRoll(sys, cmd, actorData, rng = defaultRng) {
     results.push(out);
   }
   return {
-    kind: type.kind, type: type.id, label: cmd.label || '', title: type.label, dtype: type.dtype, formula, translated: translate(formula, ctx.vars),
+    kind: type.kind, type: type.id, label: cmd.label || '', title: type.label, dtype: type.dtype, formula, translated: translate(formula, ctx.vars), annotated: annotate(formula, ctx.vars), // "1d20 + str (14)" (pass 5 §4.6)
     count: cmd.count, results, sum: results.reduce((a, r) => a + r.total, 0), talents: talents?.total ? talents : undefined,
     cmd: { type: cmd.type, formula: cmd.formula, count: cmd.count, label: cmd.label },
   };

@@ -63,3 +63,9 @@ test('4.4 a rerolled card keeps its first result (the second reroll does not rep
   const twice = (await gm('POST', `/chat/${r.id}/reroll`, { free: true })).body;
   assert.deepEqual(twice.body.original, once.body.original);
 });
+
+test('4.6 a roll card shows the value of each variable of its formula', async () => {
+  const a = (await gm('POST', '/actors', { name: 'Brute' })).body;
+  const r = (await gm('POST', '/chat', { text: '/pdmg 1d6 + str', actorId: a.id })).body;
+  assert.equal(r.body.annotated, `1d6 + str (${a.computed.stats.strength.total})`);
+});

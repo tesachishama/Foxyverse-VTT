@@ -212,3 +212,29 @@ export function translate(formula, ctx = {}) {
   for (const c of parsed.clamps) out += ` ${c.op}${show(c.e)}`;
   return out;
 }
+
+/**
+ * The formula as typed, each variable followed by its value (pass 5 §4.6): "1d20 + str" -> "1d20 + str (14)". Same reading of names as the
+ * parser (a "d" between a value and a number is the dice operator: "lvld6" is lvl d 6; a function's name is not a variable).
+ * Returns the formula unchanged when it has no variable.
+ */
+export function annotate(src, ctx = {}) {
+  const s = String(src ?? ''); let out = '', i = 0, prevValue = false;
+  const letter = (c) => !!c && /[A-Za-z_À-ɏ]/.test(c);
+  while (i < s.length) {
+    const c = s[i];
+    if (/\s/.test(c)) { out += c; i++; continue; }
+    if (/[\d.]/.test(c)) { let j = i; while (j < s.length && /[\d.]/.test(s[j])) j++; out += s.slice(i, j); i = j; prevValue = true; continue; }
+    if ((c === 'd' || c === 'D') && (prevValue || /[\d(]/.test(s[i + 1] || ''))) { out += c; i++; prevValue = false; continue; } // the dice operator
+    if (letter(c)) {
+      let j = i;
+      while (j < s.length && letter(s[j])) { if ((s[j] === 'd' || s[j] === 'D') && j > i && /[\d(]/.test(s[j + 1] || '')) break; j++; }
+      const name = s.slice(i, j); let k = j; while (/\s/.test(s[k] || '')) k++;
+      if (s[k] === '(' && FUNCS[norm(name)]) out += name; // a function
+      else out += `${name} (${Number(ctx[norm(name)]) || 0})`;
+      i = j; prevValue = true; continue;
+    }
+    out += c; i++; prevValue = c === ')';
+  }
+  return out;
+}
