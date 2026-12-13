@@ -190,7 +190,7 @@ to where it started; once the move is accepted, **every page, yours included**, 
 [System editor](#system-editor)). Arrow keys send one move per key press, one after the other (each starts where the previous one ends; a key held down queues
 a couple of steps). If a wall stops an arrow-key move and the token stands on a **teleport cell**, one of its ghosts that can make that move makes it (as when you drag a ghost).
 **Step by step:** start the move with **Ctrl** held (**⌘** on a Mac) and click each waypoint (Alt: off the grid): the way shows as a dashed line with its length in cells
-(a diagonal step counts as one cell), red where a wall blocks it. **Double-click** or **Enter** sends it, **Backspace** removes the last point, **Esc** cancels.
+(a diagonal step counts as one cell), red where a wall blocks it. **Double-click** or **Enter** sends it, **Backspace** or a **right click** removes the last point (a right-button drag still moves the map), **Esc** cancels.
 Select a token (GM) to edit its name, size, linked character, **vision** (cells, 100 by default, 0 = no vision), **light**, its **state**, whether it **shares its sight with all players**, colour, image, or hide it.
 A token whose sheet is at 0 HP or less turns **black and white** (50 % opacity) for everyone and **sees nothing**; the state can force *dead* or *alive*.
 The sheet's **Darkvision** box lets its tokens see without light (see [Fog, vision and darkness](#fog-vision-and-darkness)). The GM also sets each sheet's **`@` alias** there (see below).

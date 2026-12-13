@@ -5,6 +5,7 @@ import { W as WALL, makeWall, blocksSight, blocksMove, moveBlocked, extendPath, 
 import { pickInArea, rectPoly, revealPts, pointInPoly, allowed, toggleItem, hasItem, mergeSelection, snapDelta, moveItems, placeAt } from './select.js';
 import { wallToolFlags } from './tools.js';
 const ICON = 0.5; // door, light and TP icons: half a cell
+const CLICK_SLOP = 5; // px: a right button that moves less than that is a click, more is a drag of the map
 /** A hit (see hitItem) as a selection item (public/select.js). */
 const asItem = (it) => (!it ? null : it.kind === 'door' || it.kind === 'wall' ? { kind: 'wall', index: it.index } : it.kind === 'light' ? { kind: 'light', id: it.light.id } : it.kind === 'tp' ? { kind: 'tp', id: it.cell.id } : null);
 
@@ -611,7 +612,7 @@ export function createMap(canvas, hooks) {
       drag.d = d; drag.mx = mx; drag.my = my; redraw(); return;
     }
     if (drag.kind === 'pan') {
-      if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 3) drag.moved = true;
+      if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > CLICK_SLOP) drag.moved = true; // further than that: a drag of the map, not a click
       cam.x = drag.cx - (p.x - drag.sx) / cam.z; cam.y = drag.cy - (p.y - drag.sy) / cam.z;
     } else if (drag.kind === 'shape') {
       draft.shape.x2 = cursor.x; draft.shape.y2 = cursor.y;
@@ -712,7 +713,10 @@ export function createMap(canvas, hooks) {
     }
     if (drag?.kind === 'tp' && drag.moved) { const { scene } = hooks.state(); const tps = drag.tps; scene.tps = drag.orig; edit({ tps }); }
     if ((drag?.kind === 'light' || drag?.kind === 'radius') && drag.moved) { const { scene } = hooks.state(); const lights = drag.lights; scene.lights = drag.orig; edit({ lights }); }
-    if (drag?.kind === 'pan' && drag.right && !drag.moved) draft = null; // right-click ends a wall chain / cancels a curve
+    if (drag?.kind === 'pan' && drag.right && !drag.moved) {
+      if (steps) { if (steps.pts.length > 1) steps.pts.pop(); } // a step-by-step move: a right click takes the last waypoint off (pass 5 §2.4)
+      else draft = null; // right-click ends a wall chain / cancels a curve
+    }
     drag = null; redraw();
   };
   canvas.addEventListener('pointerup', end);
