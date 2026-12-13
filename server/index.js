@@ -18,6 +18,7 @@ import { parseNarration, uniqueAlias, aliasFrom, NARRATOR } from './narration.js
 import { normWall, moveBlocked, pathBlocked, cleanPath, radiusStep, W } from '../public/walls.js';
 import { exploreDims } from '../public/vision.js';
 import { ghostStart } from '../public/tp.js';
+import { cleanRulerPts, rulerAllowed } from '../public/ruler.js';
 import { fetchGuarded } from './netguard.js';
 import { createYoutube } from './ytdlp.js';
 import { parseUvtt } from './uvtt.js';
@@ -689,6 +690,21 @@ tbl('POST', '/ping', 'player', ({ user, table, by, body }) => {
     (u) => u.role === 'gm' || !!sc.active);
   return { ok: true };
 });
+// The ruler (pass 5 §3.5): where a page is measuring, relayed live to the others of the table (their page drops it a few seconds after the
+// last news). One ruler per page (a new one replaces the old); nothing is stored; at most ~10 updates a second per page get through.
+const rulerTimes = new Map(); // page id -> times of its recent updates
+tbl('POST', '/ruler', 'player', ({ user, table, by, body }) => {
+  if (!by) throw bad('Missing X-Client');
+  const times = rulerTimes.get(by) ?? []; rulerTimes.set(by, times);
+  if (!rulerAllowed(times, now())) return { ok: false }; // too fast: dropped (the next one carries the new position)
+  const sc = user.role === 'gm' && body.sceneId ? inTable('scenes', body.sceneId, table.id) : db.prepare('SELECT * FROM scenes WHERE active = 1 AND table_id = ?').get(table.id);
+  if (!sc) throw bad('No scene');
+  const pts = body.pts === null ? null : cleanRulerPts(body.pts);
+  if (body.pts !== null && !pts) throw bad('Bad ruler');
+  broadcast(table.id, { type: 'ruler', key: by, sceneId: sc.id, pts, color: user.role === 'gm' ? GM.color : user.color, name: whoName(user) }, (u) => u.role === 'gm' || !!sc.active);
+  return { ok: true };
+});
+setInterval(() => { const t = now(); for (const [k, v] of rulerTimes) if (!v.length || t - v[v.length - 1] > 5000) rulerTimes.delete(k); }, 60_000).unref();
 tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   const cur = tokenInTable(params.id, table.id); if (!cur) throw notFound();
   const actor = cur.actor_id ? getRow('actors', cur.actor_id) : null;

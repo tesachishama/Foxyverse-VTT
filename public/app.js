@@ -15,6 +15,7 @@ import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt, pastePosi
 import { splitSheets, isPC } from './sheets.js';
 import { headerImageSize, mapTooBig, MAP_ADVISED_SIDE } from './imagesize.js';
 import { searchSounds, sortSounds, groupSounds } from './sounds.js';
+import { throttle, liveRulers, RULER_TTL } from './ruler.js';
 
 const S = {
   me: null, users: [], system: null, scene: null, scenes: [], tokens: [], actors: [], chat: [], table: null, allTables: [], mapMode: false,
@@ -345,8 +346,22 @@ function onEvent(ev) {
   if (type === 'typing') return onTyping(ev);
   if (type === 'note') return onNote(ev);
   if (type === 'ytjob') return onYtJob(data);
+  if (type === 'ruler') return onRuler(ev);
   if (type === 'ping') { if (ev.sceneId === viewScene()?.id) map.ping(ev.x, ev.y, ev.color); return; }
 }
+
+// ---- the ruler (pass 5 §3.5): this page's measure is sent ~10 times a second at most; the others' are drawn in their colour, and
+// dropped a few seconds after their last news (one per page: a new one replaces the old)
+const rulers = new Map(); // page key -> { pts, color, sceneId, at }
+let rulerTick = 0;
+function onRuler(ev) {
+  if (ev.key === CLIENT_ID) return;
+  if (!ev.pts) rulers.delete(ev.key); else rulers.set(ev.key, { pts: ev.pts, color: ev.color, sceneId: ev.sceneId, name: ev.name, at: Date.now() });
+  map?.redraw();
+  if (rulers.size && !rulerTick) rulerTick = setInterval(() => { const before = rulers.size; liveRulers(rulers, Date.now()); if (rulers.size !== before) map?.redraw(); if (!rulers.size) { clearInterval(rulerTick); rulerTick = 0; } }, RULER_TTL / 3);
+}
+const rulerSend = throttle((pts) => { const sc = viewScene(); if (sc) api('POST', '/ruler', { sceneId: sc.id, pts }).catch(() => {}); });
+const myColor = () => (isGM() ? GM_COLOR : S.me?.color ?? '#ffdbff');
 
 // ------------------------------------------------------------------ shell
 // The GM can look at (and prepare) any scene; players only ever see the active one.
@@ -665,6 +680,7 @@ function buildShell() {
       const ghosts = sc ? ghostsOf(seeing.filter((x) => !x.hidden || isGM()), sc.tps, sc.grid) : []; // tokens on TP cells, copied on the linked cells
       const eye = (x, at = x) => ({ x: at.x, y: at.y, vision: x.vision, darkvision: tokenDarkvision(x) });
       return {
+        rulers: liveRulers(rulers, Date.now()), myColor: myColor(),
         scene: sc, tokens, selected: S.selected, tool: S.tool, gm: isGM(), playerView: S.playerView, picked: S.picked, items: S.items, filter: S.tool.filter,
         // viewerIds: tokens always drawn for this page (its own, dead ones included); viewers: the eyes (alive only)
         // a ghost sees what its token would see from there
@@ -692,6 +708,7 @@ function buildShell() {
     onPick: (item) => setSelection(new Set(), item ? [item] : []),
     onOpen: (tok) => { if (tok.actorId && actorById(tok.actorId)) { S.sheetId = tok.actorId; openTab('sheets'); } },
     onSceneEdit: sceneEdit,
+    onRuler: (pts, end) => (end ? rulerSend.flush(null) : rulerSend.push(pts)),
   });
   buildChat();
   if (chatPane) mountSide('chat');
@@ -725,7 +742,9 @@ const TOOL_HINT = {
 const toolButton = (tl, { on = false, disabled = false, onclick, hint } = {}) => h('button', { class: 'tool' + (on ? ' on' : ''), title: t(tl.label) + (hint ? ` (${hint})` : ''), 'aria-label': t(tl.label), disabled, onclick },
   h('img', { class: 'tool-ico', src: iconUrl(tl.icon), alt: '' }));
 function renderHud() {
-  hudEl.replaceChildren(toolButton(TOOL_BUTTONS.find((b) => b.id === 'fit'), { onclick: () => map.fit() }));
+  hudEl.replaceChildren(toolButton(TOOL_BUTTONS.find((b) => b.id === 'fit'), { onclick: () => map.fit() }),
+    // the ruler, for everyone (pass 5 §3.5): on, it replaces the current tool; off, back to Select
+    !S.mapMode && toolButton(TOOL_BUTTONS.find((b) => b.id === 'ruler'), { on: S.tool.name === 'ruler', hint: t('rulerHint'), onclick: () => { S.tool.name = S.tool.name === 'ruler' ? 'select' : 'ruler'; map.cancel(); renderHud(); } }));
   topEl.replaceChildren();
   if (!isGM()) { if (S.table?.frozen) add(topEl, h('div', { class: 'frozen-banner', role: 'status' }, '❄ ' + t('frozenBanner'))); return; }
   const sc = viewScene();

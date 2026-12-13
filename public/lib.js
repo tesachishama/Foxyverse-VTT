@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    toolRuler: "Règle", rulerHint: "glisser pour mesurer en cases, clic : étape, double-clic / clic droit / Échap : finir ; les autres la voient",
     wallsCount: "{n} murs", mixed: "mixte",
     mapFilter: "Campagne :", allCampaigns: "Toutes les campagnes", otherMaps: "Autres cartes",
     renameScene: "Renommer la scène",
@@ -253,6 +254,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    toolRuler: "Ruler", rulerHint: "drag to measure in cells, click: a step, double-click / right click / Esc: end; the others see it",
     wallsCount: "{n} walls", mixed: "mixed",
     mapFilter: "Campaign:", allCampaigns: "All campaigns", otherMaps: "Other maps",
     renameScene: "Rename the scene",

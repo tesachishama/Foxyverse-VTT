@@ -4,6 +4,7 @@ import { cellCenter } from './tp.js';
 import { W as WALL, makeWall, blocksSight, blocksMove, moveBlocked, extendPath, pathCells, doorCenter, splitWall, nodesAt, moveNodes, mergeOnRelease, radiusStep } from './walls.js';
 import { pickInArea, rectPoly, revealPts, pointInPoly, allowed, toggleItem, hasItem, mergeSelection, snapDelta, moveItems, placeAt, snapToken as snapTokenAt } from './select.js';
 import { wallToolFlags } from './tools.js';
+import { rulerCells } from './ruler.js';
 const ICON = 0.5; // door, light and TP icons: half a cell
 const EDGE = Array.from({ length: 12 }, (_, i) => [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)]); // points round a token's edge
 const CLICK_SLOP = 5; // px: a right button that moves less than that is a click, more is a drag of the map
@@ -41,6 +42,7 @@ export function createMap(canvas, hooks) {
   const [fogC, fogX] = layer(), [visC, visX] = layer(), [litC, litX] = layer(), [pcC, pcX] = layer(), [greyC, greyX] = layer(), [tokC, tokX] = layer();
   const cam = { x: 0, y: 0, z: 1 };
   let W = 0, H = 0, dpr = 1, drag = null, steps = null, sceneId = null, fitted = false, draft = null, cursor = null;
+  let ruler = null; // this page's measure (pass 5 §3.5): { pts (fixed points), cursor, color, dragged }
   let placing = null, hover = null, pings = [], pingFrame = 0, press = null; // pings: { x, y, color, t0 } shown for a moment (ROADMAP 4 §6.3) // a token following the pointer until a click puts it down (ROADMAP 3 §2.5)
   const pointers = new Map();
   // step-by-step move (Ctrl, or ⌘ on a Mac where Ctrl+click is a right click): each click lays a waypoint (ROADMAP 4 §1.1)
@@ -215,9 +217,32 @@ export function createMap(canvas, hooks) {
     if (steps) drawSteps(scene);
     if (placing && hover) { const at = placeAt(scene, placing.token.size || 1, hover.x, hover.y, st.tool.snap); drawToken(scene, { ...placing.token, ...at }, true, true); }
     if (st.gm) drawGuides(scene, st);
+    for (const r of st.rulers || []) if (r.sceneId === scene.id) drawRuler(scene, r.pts.map(([x, y]) => ({ x, y })), r.color);
+    if (ruler) drawRuler(scene, rulerPts(), st.myColor);
     drawPings(scene);
     ctx.restore();
   }
+  /** A ruler (pass 5 §3.5): a line through its points in the measurer's colour, the length in cells at its end. */
+  function drawRuler(scene, pts, color = '#ffdbff') {
+    if (pts.length < 2) return;
+    const z = 1 / cam.z, last = pts[pts.length - 1];
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 6 * z; ctx.beginPath(); pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = 3 * z; ctx.stroke();
+    ctx.fillStyle = color; for (const q of pts) { ctx.beginPath(); ctx.arc(q.x, q.y, 4 * z, 0, Math.PI * 2); ctx.fill(); }
+    const label = String(rulerCells(pts, scene.grid));
+    ctx.font = `600 ${14 * z}px system-ui, sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(42,0,25,0.88)'; ctx.fillRect(last.x + 12 * z, last.y - 11 * z, tw + 12 * z, 22 * z);
+    ctx.strokeStyle = color; ctx.lineWidth = 1.5 * z; ctx.strokeRect(last.x + 12 * z, last.y - 11 * z, tw + 12 * z, 22 * z);
+    ctx.fillStyle = '#ffdbff'; ctx.fillText(label, last.x + 18 * z, last.y);
+    ctx.restore();
+  }
+  const rulerPts = () => (ruler ? [...ruler.pts, ...(ruler.cursor ? [ruler.cursor] : [])] : []);
+  /** A ruler point: the centre of the cell under the pointer (Alt: exactly there). */
+  const rulerAt = (scene, w, free) => (free ? { x: Math.round(w.x), y: Math.round(w.y) } : cellCenter(scene, w.x, w.y));
+  const rulerNews = () => hooks.onRuler?.(ruler ? rulerPts().map((q) => [q.x, q.y]) : null);
+  function endRuler() { if (!ruler) return; ruler = null; hooks.onRuler?.(null, true); redraw(); }
   /** Pings: rings that grow and fade in about 1.6 s, in the colour of whoever pinged, above everything (even the fog). */
   function drawPings(scene) {
     const now = performance.now(), g = scene.grid;
@@ -529,6 +554,12 @@ export function createMap(canvas, hooks) {
       return redraw();
     }
     if (e.button === 1 || e.button === 2) { drag = { kind: 'pan', sx: p.x, sy: p.y, cx: cam.x, cy: cam.y, moved: false, right: e.button === 2 }; return; }
+    if (tool === 'ruler' && st.scene && e.button === 0) { // the ruler (pass 5 §3.5): press and drag to measure; a click lays a waypoint
+      const w = toWorld(p.x, p.y), at = rulerAt(st.scene, w, e.altKey);
+      if (!ruler) ruler = { pts: [at], cursor: at, press: p, dragged: false };
+      else { const last = ruler.pts[ruler.pts.length - 1]; if ((at.x !== last.x || at.y !== last.y) && ruler.pts.length < 49) ruler.pts.push(at); ruler.press = p; }
+      drag = { kind: 'ruler' }; rulerNews(); return redraw();
+    }
     if (steps) { // each click lays a waypoint on the grid (Alt: free)
       const w = toWorld(p.x, p.y), sc = st.scene, last = steps.pts[steps.pts.length - 1];
       const at = !sc ? null : e.altKey ? { x: Math.round(w.x), y: Math.round(w.y) } : snapToken(sc, steps.t, w.x, w.y);
@@ -615,12 +646,18 @@ export function createMap(canvas, hooks) {
     const st = hooks.state();
     hover = toWorld(p.x, p.y);
     if (placing) { canvas.style.cursor = 'copy'; return redraw(); }
+    if (ruler && st.scene && (!drag || drag.kind === 'ruler')) {
+      const at = rulerAt(st.scene, toWorld(p.x, p.y), e.altKey);
+      if (drag?.kind === 'ruler' && ruler.press && Math.hypot(p.x - ruler.press.x, p.y - ruler.press.y) > CLICK_SLOP) ruler.dragged = true;
+      if (!ruler.cursor || at.x !== ruler.cursor.x || at.y !== ruler.cursor.y) { ruler.cursor = at; rulerNews(); }
+      canvas.style.cursor = 'crosshair'; return redraw();
+    }
     if (steps && !drag && st.scene) {
       const w = toWorld(p.x, p.y); steps.cursor = e.altKey ? { x: Math.round(w.x), y: Math.round(w.y) } : snapToken(st.scene, steps.t, w.x, w.y);
       canvas.style.cursor = 'crosshair'; return redraw();
     }
     if (st.scene && st.tool.name !== 'select') { const w = toWorld(p.x, p.y); cursor = snapPoint(st.scene, w.x, w.y, e.shiftKey || e.altKey, st.tool.snap, drag?.kind !== 'vertex'); if (draft) redraw(); }
-    if (!drag) { canvas.style.cursor = st.tool.name !== 'select' && st.gm ? 'crosshair' : hitToken(p.x, p.y) || (st.scene && hitItem(st.scene, toWorld(p.x, p.y), st.gm, st.picked)?.kind?.match(/door|light|radius/)) ? 'pointer' : 'grab'; return; }
+    if (!drag) { canvas.style.cursor = (st.tool.name !== 'select' && st.gm) || st.tool.name === 'ruler' ? 'crosshair' : hitToken(p.x, p.y) || (st.scene && hitItem(st.scene, toWorld(p.x, p.y), st.gm, st.picked)?.kind?.match(/door|light|radius/)) ? 'pointer' : 'grab'; return; }
     if (drag.kind === 'pinch' && pointers.size >= 2) {
       const [a, b] = [...pointers.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       const before = toWorld(drag.mx, drag.my);
@@ -674,6 +711,8 @@ export function createMap(canvas, hooks) {
     pointers.delete(e.pointerId);
     if (press) { clearTimeout(press.timer); if (press.alt && !press.fired && e.type === 'pointerup') hooks.onPing?.(press.w); press = null; }
     if (drag?.kind === 'pinch') { if (pointers.size < 2) drag = null; return; }
+    if (drag?.kind === 'ruler') { drag = null; if (ruler?.dragged) endRuler(); return; } // a drag measures once; clicks go on laying points
+    if (drag?.kind === 'pan' && drag.right && !drag.moved && ruler) { drag = null; return endRuler(); } // a right click ends the measure
     // a click on a ghost (ROADMAP 3 §1.6) makes it the real one: the token jumps there; it still stands on a linked cell, so a ghost stays
     // on the cell it left (nothing is lost, nothing to undo)
     if (drag?.kind === 'token' && drag.home && !drag.moved) { hooks.onMove(drag.t, drag.t.x, drag.t.y, { via: drag.via, path: [], from: drag.home }); drag = null; return redraw(); }
@@ -741,6 +780,7 @@ export function createMap(canvas, hooks) {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && placing) { const pl = placing; placing = null; canvas.style.cursor = ''; pl.cancel?.(); redraw(); }
     if (e.key === 'Escape' && draft) { draft = null; redraw(); }
+    if (e.key === 'Escape' && ruler) endRuler();
     const el = document.activeElement;
     if (steps && !/INPUT|TEXTAREA|SELECT/.test(el?.tagName || '') && !el?.isContentEditable) {
       if (e.key === 'Escape') { e.preventDefault(); steps = null; redraw(); }
@@ -748,7 +788,8 @@ export function createMap(canvas, hooks) {
       else if (e.key === 'Backspace') { e.preventDefault(); if (steps.pts.length > 1) steps.pts.pop(); redraw(); }
     }
   });
-  canvas.addEventListener('dblclick', (e) => { if (draft?.revpoly) return closePoly(); if (steps) return finishSteps(); if (hooks.state().tool.name !== 'select') return; const p = pos(e), t = hitToken(p.x, p.y); if (t) hooks.onOpen(t); });
+  canvas.addEventListener('pointerleave', () => { if (ruler && !drag) endRuler(); }); // let go off the map: the measure ends
+  canvas.addEventListener('dblclick', (e) => { if (ruler) return endRuler(); if (draft?.revpoly) return closePoly(); if (steps) return finishSteps(); if (hooks.state().tool.name !== 'select') return; const p = pos(e), t = hitToken(p.x, p.y); if (t) hooks.onOpen(t); });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const p = pos(e), before = toWorld(p.x, p.y);
@@ -769,5 +810,5 @@ export function createMap(canvas, hooks) {
   const ping = (x, y, color) => { pings.push({ x, y, color: color || '#ffdbff', t0: performance.now() }); redraw(); };
   /** Where the pointer is on the map (world point), for pasting tokens there. */
   const pointer = () => hover;
-  return { redraw, fit, viewCenter, place, ping, pointer, placing: () => !!placing, dragging, stepping: () => !!steps, cancel: () => { draft = null; steps = null; redraw(); } };
+  return { redraw, fit, viewCenter, place, ping, pointer, placing: () => !!placing, dragging, stepping: () => !!steps, cancel: () => { draft = null; steps = null; endRuler(); redraw(); } };
 }
