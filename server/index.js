@@ -1014,7 +1014,9 @@ tbl('POST', '/chat/:id/reroll', 'player', ({ user, table, by, params, body: req 
     data.fav.cur -= 1;
   } else if (user.role !== 'gm') throw bad('No character on this roll to pay the favor');
   const result = executeRoll(sys, body.cmd, data);
-  const next = { ...body, ...result, rerolls: (body.rerolls ?? 0) + 1, freeRerolls: (body.freeRerolls ?? 0) + (free ? 1 : 0), history: [...(body.history ?? []), body.sum], applied: [] };
+  // the first result stays on the card, struck through (pass 5 §4.4)
+  const original = body.original ?? body.results.map((r) => ({ total: r.total, ...(r.outcome ? { outcome: r.outcome } : {}) }));
+  const next = { ...body, ...result, original, rerolls: (body.rerolls ?? 0) + 1, freeRerolls: (body.freeRerolls ?? 0) + (free ? 1 : 0), history: [...(body.history ?? []), body.sum], applied: [] };
   db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(next), msg.id);
   if (actorRow && !free) { db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(data), now(), actorRow.id); pushActor(getRow('actors', actorRow.id), by); }
   const row = getRow('chat', msg.id); pushChat(row);

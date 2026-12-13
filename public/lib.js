@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    originalRoll: "Résultat d'origine, avant la relance",
     bubblePin: "Clic : réépingler le chat",
     chatTimeHint: "Afficher l'heure des messages",
     olderMessages: "↑ Messages plus anciens", chatStart: "— début de la discussion —", chatExportHint: "Télécharger tout l'historique du chat (.json, avec les vrais noms)",
@@ -260,6 +261,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    originalRoll: "First result, before the reroll",
     bubblePin: "Click: pin the chat again",
     chatTimeHint: "Show when each message was sent",
     olderMessages: "↑ Older messages", chatStart: "— start of the chat —", chatExportHint: "Download the whole chat history (.json, with the real names)",

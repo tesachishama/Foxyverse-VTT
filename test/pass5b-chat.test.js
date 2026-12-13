@@ -55,3 +55,11 @@ test('4.1 the backup keeps the whole history (no limit at 5000)', async () => {
   assert.equal(db2.prepare('SELECT count(*) AS n FROM chat c JOIN game_tables t ON t.id = c.table_id WHERE t.slug = ?').get(r.slug).n, total);
   db2.close();
 });
+
+test('4.4 a rerolled card keeps its first result (the second reroll does not replace it)', async () => {
+  const r = (await gm('POST', '/chat', { text: '/roll 2 1d1000' })).body;
+  const once = (await gm('POST', `/chat/${r.id}/reroll`, { free: true })).body;
+  assert.deepEqual(once.body.original.map((x) => x.total), r.body.results.map((x) => x.total));
+  const twice = (await gm('POST', `/chat/${r.id}/reroll`, { free: true })).body;
+  assert.deepEqual(twice.body.original, once.body.original);
+});

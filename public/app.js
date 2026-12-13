@@ -1268,9 +1268,10 @@ function rollCard(m, b, del, cont = false) {
       h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), h('b', {}, b.actorName), playerTag(m), ' · ', b.label || b.title, m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
       del),
     h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
-    b.results.map((r) => h('div', { class: 'res ' + (r.outcome ?? '') },
+    b.results.map((r, i) => h('div', { class: 'res ' + (r.outcome ?? '') },
       h('span', { class: 'dice' }, r.dice.filter((d) => d.results.length).map((d) => h('span', { class: 'dgroup', title: `${d.count}d${d.faces}` }, d.results.map((v) => h('span', { class: 'die' + (d.faces === 20 && (v === 1 || v === 20) ? (v === 1 ? ' nat1' : ' nat20') : '') }, v))))),
       h('span', { class: 'total' }, r.total),
+      wasResult(b, i),
       r.target != null && h('span', { class: 'target' }, (check ? '≤ ' : '/ ') + r.target),
       r.outcome && h('span', { class: 'badge ' + r.outcome }, t(r.outcome)))),
     b.talents && h('div', { class: 'formula' }, `${t('talents')} : ${b.talents.names.join(', ')} (${signed(b.talents.total)})`),
@@ -1284,6 +1285,12 @@ function rollCard(m, b, del, cont = false) {
     (b.applied ?? []).map((a) => h('div', { class: 'applied' + (a.undone ? ' undone' : '') }, `${a.name}: `, appliedText(a),
       a.id && !a.undone && actorById(a.actorId)?.perm === 'edit' && // the server checks it too: players undo on their own sheets only
         h('button', { class: 'undo', title: t('undoApply'), onclick: guard(() => api('POST', `/chat/${m.id}/undo`, { entryId: a.id })) }, '↶'))));
+}
+/** A rerolled card shows the first result, struck through and small (pass 5 §4.4); cards rerolled before only kept the first sum. */
+function wasResult(b, i) {
+  if (!b.rerolls) return null;
+  const o = b.original?.[i] ?? (b.count === 1 && b.history?.length ? { total: b.history[0] } : null);
+  return o && h('s', { class: 'was', title: t('originalRoll') }, String(o.total), o.outcome ? ` ${t(o.outcome)}` : '');
 }
 /** Players apply to the selected tokens only when every one of them is theirs (edit right on the linked sheet). */
 const canTargetSelection = () => S.selected.size > 0 && [...S.selected].every((id) => { const tk = S.tokens.find((x) => x.id === id); return tk?.actorId && actorById(tk.actorId)?.perm === 'edit'; });

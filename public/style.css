@@ -439,3 +439,5 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 .msg .ts { display: none; font-size: 11px; color: var(--lilac); opacity: .7; font-variant-numeric: tabular-nums; margin: 0 4px; }
 .chat-times .msg .ts { display: inline; }
 .chat-tools button.on { color: var(--ember); }
+/* pass 5 §4.4: a rerolled card keeps its first result, struck through */
+.res .was { font-size: .78em; opacity: .65; margin: 0 4px; }
