@@ -484,6 +484,8 @@ tbl('DELETE', '/slots/:id', 'gm', ({ table, params }) => {
 });
 
 // ---- scenes (in a table, or in the GM's map library when table_id is NULL)
+/** pass 5 §3.1: new scenes and library maps get 100 px cells (a Universal VTT import keeps its file's grid). */
+const DEFAULT_GRID = 100;
 const fin = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 10) / 10 : 0);
 // walls: [x1, y1, x2, y2, door, open, locked, move, sight] (see public/walls.js); older 6-value walls keep blocking sight only
 const cleanWalls = (a) => (Array.isArray(a) ? a.slice(0, 4000).filter(Array.isArray).map((w) => normWall([fin(w[0]), fin(w[1]), fin(w[2]), fin(w[3]), w[4], w[5], w[6], w[7], w[8]])) : []);
@@ -510,7 +512,7 @@ const sceneFields = (b, cur = {}) => ({
   name: String(b.name ?? cur.name ?? 'Scene').slice(0, 80) || 'Scene',
   image: b.image !== undefined ? imgUrl(b.image) : cur.image ?? null,
   width: Math.max(0, Math.trunc(num(b.width, cur.width ?? 0))), height: Math.max(0, Math.trunc(num(b.height, cur.height ?? 0))),
-  grid: Math.min(500, Math.max(10, Math.trunc(num(b.grid, cur.grid ?? 70)))),
+  grid: Math.min(500, Math.max(10, Math.trunc(num(b.grid, cur.grid ?? DEFAULT_GRID)))),
   ox: Math.trunc(num(b.ox, cur.ox ?? 0)), oy: Math.trunc(num(b.oy, cur.oy ?? 0)),
   nogrid: b.nogrid !== undefined ? (b.nogrid ? 1 : 0) : cur.nogrid ?? 0, // the grid is not drawn; it still works the same
   images: sceneImages(b, cur),
