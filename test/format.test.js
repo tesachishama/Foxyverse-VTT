@@ -64,3 +64,10 @@ test('pass 5 §4.2 chat timestamps: the time today, the day before, the year whe
   assert.equal(stampText(new Date(2026, 11, 12, 23, 59).getTime(), now, 'en'), 'Dec 12 23:59');
   assert.equal(stampText(new Date(2025, 0, 2, 8, 0).getTime(), now, 'fr'), '02/01/2025 08:00');
 });
+
+test('pass 5 §4.5 a roll card shows the label and the type of the roll', async () => {
+  const { rollHeading } = await import('../public/format.js');
+  assert.equal(rollHeading({ label: "Coup d'épée", title: 'Dégâts physiques' }), "Coup d'épée — Dégâts physiques");
+  assert.equal(rollHeading({ label: '', title: 'Force' }), 'Force');
+  assert.equal(rollHeading({ label: 'force', title: 'Force' }), 'force');
+});

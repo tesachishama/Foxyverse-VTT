@@ -5,7 +5,7 @@ import { createMap } from './map.js';
 import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
 import { openTokenCropper } from './tokencrop.js';
-import { stampText, onlyMentions, signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
+import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
@@ -1265,7 +1265,7 @@ function rollCard(m, b, del, cont = false) {
   const check = b.kind === 'stat';
   return h('div', { class: 'msg roll' + (cont ? ' cont' : '') },
     h('div', { class: 'roll-head' },
-      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), h('b', {}, b.actorName), playerTag(m), ' · ', b.label || b.title, m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
+      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), h('b', {}, b.actorName), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
       del),
     h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
     b.results.map((r, i) => h('div', { class: 'res ' + (r.outcome ?? '') },

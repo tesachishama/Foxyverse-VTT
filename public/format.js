@@ -69,3 +69,7 @@ export function stampText(ts, now = Date.now(), lang = 'fr') {
   const year = d.getFullYear() !== n.getFullYear() ? (lang === 'en' ? `, ${d.getFullYear()}` : `/${d.getFullYear()}`) : '';
   return lang === 'en' ? `${MONTHS_EN[d.getMonth()]} ${d.getDate()}${year} ${time}` : `${p(d.getDate())}/${p(d.getMonth() + 1)}${year} ${time}`;
 }
+
+/** What a roll card says it is (pass 5 §4.5): the button's label and the roll's type ("Coup d'épée — Dégâts physiques"), or just the type. */
+export const rollHeading = (b) => { const label = String(b?.label ?? '').trim(), title = String(b?.title ?? b?.type ?? '').trim();
+  return label && title && label.toLowerCase() !== title.toLowerCase() ? `${label} — ${title}` : label || title; };
