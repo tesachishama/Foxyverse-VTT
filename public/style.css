@@ -493,3 +493,4 @@ table.stats input.locked, .quick input.locked { opacity: .75; background: transp
 .inv-notes { padding: 2px 4px 4px; }
 .tx-mini { display: grid; gap: 2px; flex: 1; min-width: 0; } .tx-mini > textarea { width: 100%; box-sizing: border-box; }
 .tx-mini .tx-bar button { min-width: 26px; padding: 0 4px; font-size: 13px; }
+.md-img { display: block; max-width: 100%; max-height: 420px; margin: 6px 0; border-radius: 8px; cursor: zoom-in; } .md-img.big { position: fixed; inset: 2vh 2vw; width: 96vw; height: 96vh; max-height: none; object-fit: contain; background: rgba(31, 0, 19, .95); z-index: 1020; cursor: zoom-out; margin: 0; }

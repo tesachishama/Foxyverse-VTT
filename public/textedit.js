@@ -137,3 +137,23 @@ export function looksDoubled(text) {
   }
   return false;
 }
+
+// ---------------------------------------------------------------- images in texts (pass 5 §6.12)
+/** Only our own uploads are ever shown: "/uploads/<sha256>.<png|jpg|webp|gif>" (what /upload and /upload-url give). */
+export const UPLOAD_IMAGE = /^\/uploads\/[a-f0-9]{64}\.(?:png|jpg|webp|gif)$/;
+/**
+ * A line that is an image, "![text](/uploads/….png)" (spaces around allowed): { alt, src }, else null. Anything else, an outside
+ * address included, is not an image and stays plain text.
+ */
+export function imageLine(line) {
+  const m = /^\s*!\[([^\]\n]*)\]\(\s*([^)\s]+)\s*\)\s*$/.exec(String(line ?? ''));
+  return m && UPLOAD_IMAGE.test(m[2]) ? { alt: m[1].trim(), src: m[2] } : null;
+}
+/** The text of an image, on a line of its own. */
+export const imageTag = (alt, src) => `![${String(alt ?? '').replace(/[[\]\n]/g, ' ').trim()}](${src})`;
+/** Put an image at the caret, on a line of its own (a line break is added before / after when needed); the caret goes after it. */
+export function insertImage(value, start, end, alt, src) {
+  const before = value.slice(0, start), after = value.slice(end);
+  const text = (before && !before.endsWith('\n') ? '\n' : '') + imageTag(alt, src) + (after.startsWith('\n') ? '' : '\n');
+  return insertAt(value, start, end, text);
+}

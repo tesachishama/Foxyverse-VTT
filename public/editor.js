@@ -1,8 +1,8 @@
 // The one text editor for long texts (ROADMAP 4 §5.1): a sheet's Background, private and shared notes, journal entries.
 // Read mode shows the text rendered (lib.js markdown(), roll buttons clickable); "✎ Edit" opens raw Markdown with a toolbar, "🔒 Save" saves
 // and goes back to reading. Every text starts locked, an empty one too (a small "✎ write" invitation opens it). The editing rules themselves are pure, in textedit.js.
-import { h, t, markdown, inline } from './lib.js';
-import { surround, prefixLines, enterInList, rollTag, insertAt, editorFollow } from './textedit.js';
+import { h, t, markdown, inline, upload, api, ask, toast } from './lib.js';
+import { surround, prefixLines, enterInList, rollTag, insertAt, editorFollow, insertImage } from './textedit.js';
 
 // Editors are drawn again with their panel (live updates): what is being typed lives here, by key, so a redraw never loses it.
 const states = new Map(); // key -> { editing, draft, base }
@@ -64,6 +64,7 @@ export function createEditor(o) {
       }
     });
     const { btn: rollBtn, box: rollBox } = rollTool(() => ta, o.rollTypes, apply);
+    const { btn: imgBtn, box: imgBox } = imageTool();
     const bar = h('div', { class: 'tx-bar', role: 'toolbar' },
       tool(h('b', {}, 'B'), t('bold') + ' (Ctrl+B)', (v, s, e) => surround(v, s, e, '**')),
       tool(h('i', {}, 'I'), t('italic') + ' (Ctrl+I)', (v, s, e) => surround(v, s, e, '*')),
@@ -71,13 +72,45 @@ export function createEditor(o) {
       tool('H', t('heading'), (v, s, e) => prefixLines(v, s, e, 'heading')),
       tool('•', t('bulletList'), (v, s, e) => prefixLines(v, s, e, 'bullet')),
       tool('1.', t('numberedList'), (v, s, e) => prefixLines(v, s, e, 'numbered')),
-      rollBtn);
+      rollBtn, o.images !== false && imgBtn);
     return h('div', { class: 'tx-edit' },
       o.notice && h('p', { class: 'tx-notice' }, o.notice),
-      bar, rollBox, ta,
+      bar, rollBox, imgBox, ta,
       !o.form && h('div', { class: 'tx-actions' },
         h('button', { type: 'button', class: 'primary', onclick: save }, '🔒 ' + t('save')),
         st.base != null && h('button', { type: 'button', class: 'quiet', onclick: () => { st.editing = false; st.draft = null; st.base = null; draw(); } }, t('cancel'))));
+  }
+
+  /**
+   * 🖼 an image in the text (pass 5 §6.12): uploaded (/upload) or from a link (/upload-url: the server downloads and keeps it), with the
+   * usual limits (5 MB for players, checked by the server). It goes in at the caret, on a line of its own, as "![name](/uploads/….png)".
+   */
+  function imageTool() {
+    const box = h('div', { class: 'tx-rollform tx-imgform hidden' });
+    const put = (alt, url) => {
+      const live = ta.isConnected; // the panel may have been drawn again meanwhile: then the text goes to the editor drawn now
+      const cur = live ? ta.value : st.draft ?? value, [s0, s1] = live ? [ta.selectionStart, ta.selectionEnd] : [cur.length, cur.length];
+      const r = insertImage(cur, s0, s1, alt, url);
+      if (live) apply(r); else { st.draft = r.value; document.querySelector(`.tx[data-key="${CSS.escape(o.key)}"]`)?.setDraft?.(r.value, st.base); }
+      toast(t('imageAdded'), false);
+    };
+    const run = (fn) => async (...args) => { try { await fn(...args); } catch (e) { toast(e?.message || t('unknownError')); } };
+    const close = () => { box.classList.add('hidden'); box.replaceChildren(); };
+    const open = () => box.replaceChildren(
+      h('p', { class: 'hint' }, t('imageHint')),
+      h('div', { class: 'line' },
+        h('label', { class: 'filebtn primary' }, t('imageUpload'), h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true,
+          onchange: run(async (e) => { const f = e.target.files[0]; if (!f) return; close(); put(f.name.replace(/\.[^.]+$/, ''), await upload(f)); }) })),
+        h('button', { type: 'button', onclick: run(async () => {
+          const link = await ask(t('pasteLink'), { input: '' }); if (!link?.trim()) return;
+          close(); toast(t('downloading'), false);
+          const r = await api('POST', '/upload-url', { url: link.trim() });
+          put('', r.url);
+        }) }, '🔗 ' + t('fromLink')),
+        h('button', { type: 'button', class: 'quiet', onclick: () => { close(); ta.focus(); } }, t('cancel'))));
+    const btn = h('button', { type: 'button', class: 'quiet', title: t('insertImage'), 'aria-label': t('insertImage'), onmousedown: (e) => e.preventDefault(),
+      onclick: () => { if (box.classList.contains('hidden')) { open(); box.classList.remove('hidden'); } else close(); } }, '🖼');
+    return { btn, box };
   }
 
   async function save() {

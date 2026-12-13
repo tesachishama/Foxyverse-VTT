@@ -50,3 +50,16 @@ test('6.8 the stats are locked unless the sheet was unlocked (older sheets: lock
   assert.equal(sanitizeActorData({ statsLocked: false }, sys).statsLocked, false);
   assert.equal(sanitizeActorData({ statsLocked: 'no' }, sys).statsLocked, true);
 });
+
+test('6.12 an image line is shown only for our own uploads; insertImage puts it on a line of its own', async () => {
+  const { imageLine, imageTag, insertImage } = await import('../public/textedit.js');
+  const src = '/uploads/' + 'a'.repeat(64) + '.png';
+  assert.deepEqual(imageLine(`![Map of the cave](${src})`), { alt: 'Map of the cave', src });
+  assert.deepEqual(imageLine(`  ![](${src})  `), { alt: '', src });
+  for (const bad of ['![x](https://evil.example/a.png)', '![x](/uploads/../foxy.db)', `![x](${src.replace('.png', '.svg')})`, '![x](javascript:alert(1))',
+    `text ![x](${src})`, `![x](${src}) text`, `![x](/uploads/${'a'.repeat(63)}.png)`, '![x](//evil/a.png)']) assert.equal(imageLine(bad), null, bad);
+  assert.equal(imageTag('a [b]', src), `![a  b](${src})`);
+  assert.deepEqual(insertImage('ab', 1, 1, 'i', src), { value: `a\n![i](${src})\nb`, start: 2 + `![i](${src})\n`.length, end: 2 + `![i](${src})\n`.length });
+  assert.equal(insertImage('', 0, 0, '', src).value, `![](${src})\n`);
+  assert.equal(insertImage('x\n', 2, 2, '', src).value, `x\n![](${src})\n`);
+});
