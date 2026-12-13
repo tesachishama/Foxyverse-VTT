@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    wallsCount: "{n} murs", mixed: "mixte",
     mapFilter: "Campagne :", allCampaigns: "Toutes les campagnes", otherMaps: "Autres cartes",
     renameScene: "Renommer la scène",
     name: 'Nom', logout: 'Changer de joueur',
@@ -252,6 +253,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    wallsCount: "{n} walls", mixed: "mixed",
     mapFilter: "Campaign:", allCampaigns: "All campaigns", otherMaps: "Other maps",
     renameScene: "Rename the scene",
     name: 'Name', logout: 'Switch player',

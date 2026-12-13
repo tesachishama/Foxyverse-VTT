@@ -7,7 +7,7 @@ import { inventoryView, icon } from './inventory.js';
 import { openTokenCropper } from './tokencrop.js';
 import { onlyMentions, signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
-import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration } from './walls.js';
+import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
 import { dingStart, tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
@@ -1756,6 +1756,22 @@ function itemInspector(sc) {
       l.kind === 'anti' && row(t('playersWin'), h('input', { type: 'checkbox', checked: !!l.playersWin, onchange: (e) => set({ playersWin: e.target.checked }) }), t('playersWinHint'))),
     h('button', { class: 'danger', onclick: () => { sceneEdit({ lights: sc.lights.filter((x) => x.id !== l.id) }); close(); } }, t('del'))];
 }
+/**
+ * Several walls selected (pass 5 §3.4): their boxes, each one ticked, unticked or "mixed" (the walls differ); a change applies to every
+ * selected wall it concerns (open and locked: the doors; tangible and opaque: the plain walls).
+ */
+function wallsBoxes(sc) {
+  const idx = S.items.filter((it) => it.kind === 'wall' && sc.walls[it.index]).map((it) => it.index);
+  if (idx.length < 2) return null;
+  const FLAGS = [[WALL.door, 'isDoor'], [WALL.move, 'blocksMove'], [WALL.sight, 'blocksSight'], [WALL.open, 'doorOpen'], [WALL.locked, 'doorLocked']];
+  return h('div', { class: 'insp-grid' }, h('span', { class: 'k' }, t('wallsCount').replace('{n}', idx.length)), h('span'),
+    FLAGS.map(([k, label]) => {
+      const v = wallsFlag(sc.walls, idx, k); if (v === null) return null;
+      const box = h('input', { type: 'checkbox', checked: v === true, title: v === 'mixed' ? t('mixed') : '', onchange: (e) => { sceneEdit({ walls: setWallsFlag(sc.walls, idx, k, e.target.checked) }); renderInspector(); } });
+      box.indeterminate = v === 'mixed';
+      return [h('span', { class: 'k' }, t(label), v === 'mixed' && h('span', { class: 'dim' }, ` (${t('mixed')})`)), box];
+    }));
+}
 function renderInspector() {
   const sc = viewScene(), item = isGM() && S.picked && sc ? itemInspector(sc) : null;
   if (item) { inspectorEl.classList.remove('hidden'); return fill(inspectorEl, item); }
@@ -1765,6 +1781,7 @@ function renderInspector() {
     return fill(inspectorEl, h('div', { class: 'insp-head' }, h('b', { class: 'grow' }, t('selectedCount').replace('{n}', many)),
       h('button', { class: 'x', title: t('close'), onclick: () => setSelection(new Set(), []) }, '×')),
     h('p', { class: 'hint' }, t('groupHint')),
+    wallsBoxes(sc),
     h('button', { class: 'danger', title: t('delKey'), onclick: deleteSelection }, t('del')));
   }
   const tok = isGM() && S.selected.size === 1 ? S.tokens.find((x) => x.id === [...S.selected][0]) : null;
