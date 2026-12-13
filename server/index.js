@@ -21,6 +21,7 @@ import { ghostStart } from '../public/tp.js';
 import { fetchGuarded } from './netguard.js';
 import { createYoutube } from './ytdlp.js';
 import { parseUvtt } from './uvtt.js';
+import { headerImageSize, mapTooBig, MAP_ADVISED_SIDE } from '../public/imagesize.js';
 import { youtubeId, youtubeUrl } from '../public/media.js';
 import { cleanGroup, cleanTags } from '../public/sounds.js';
 import { zipWriter, openZip, ZipError } from './zip.js';
@@ -383,6 +384,13 @@ admin('POST', '/upload', handleUpload);
  * private network (server/netguard.js). ALLOW_PRIVATE_FETCH=1 lifts that last rule: for the tests only.
  */
 const ALLOW_PRIVATE_FETCH = process.env.ALLOW_PRIVATE_FETCH === '1';
+/** A map image browsers cannot open (public/imagesize.js): refused before anything is kept, with the size found (the page words the message). */
+function checkMapImage(buf, fallback = {}) {
+  const dim = headerImageSize(buf) ?? (fallback.w && fallback.h ? fallback : null);
+  const big = dim && mapTooBig(dim.w, dim.h);
+  if (big) throw Object.assign(bad(`This map image is too big for browsers (${big.w} × ${big.h} px): make it about ${MAP_ADVISED_SIDE} px on its longest side`), { data: { code: 'mapTooBig', w: big.w, h: big.h } });
+  return dim;
+}
 async function handleUploadUrl({ user, body }) {
   let got;
   try { got = await fetchGuarded(body.url, { maxBytes: user.role !== 'gm' ? MAX_PLAYER_IMG : MAX_UPLOAD, allowPrivate: ALLOW_PRIVATE_FETCH }); }
@@ -390,9 +398,10 @@ async function handleUploadUrl({ user, body }) {
   const images = ['png', 'jpg', 'webp', 'gif'];
   const ext = images.includes(MEDIA[got.type]) && SNIFF[MEDIA[got.type]](got.buf) ? MEDIA[got.type] : images.find((x) => SNIFF[x](got.buf)); // many sites say "octet-stream"
   if (!ext) throw bad('That link is not a PNG, JPEG, WebP or GIF image');
+  const dim = body.map ? checkMapImage(got.buf) : headerImageSize(got.buf); // a map: refused when browsers cannot open it
   const name = `${createHash('sha256').update(got.buf).digest('hex')}.${ext}`;
   if (!existsSync(join(UPLOAD_DIR, name))) writeFileSync(join(UPLOAD_DIR, name), got.buf);
-  return { url: `/uploads/${name}`, kind: 'image' };
+  return { url: `/uploads/${name}`, kind: 'image', width: dim?.w ?? null, height: dim?.h ?? null };
 }
 tbl('POST', '/upload-url', 'player', handleUploadUrl);
 admin('POST', '/upload-url', handleUploadUrl);
@@ -609,6 +618,7 @@ async function importUvtt(req, url, tableId) {
   let image = null;
   if (map.image) {
     if (map.image.buf.length > MAX_UPLOAD) throw bad(`The map image is too big (max ${Math.round(MAX_UPLOAD / 1048576)} MB)`);
+    checkMapImage(map.image.buf, { w: map.width, h: map.height });
     const file = `${createHash('sha256').update(map.image.buf).digest('hex')}.${map.image.ext}`;
     if (!existsSync(join(UPLOAD_DIR, file))) writeFileSync(join(UPLOAD_DIR, file), map.image.buf);
     image = `/uploads/${file}`;

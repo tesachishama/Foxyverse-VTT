@@ -13,6 +13,7 @@ import { tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typ
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
 import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt } from './select.js';
 import { splitSheets } from './sheets.js';
+import { headerImageSize, mapTooBig, MAP_ADVISED_SIDE } from './imagesize.js';
 import { searchSounds, sortSounds, groupSounds } from './sounds.js';
 
 const S = {
@@ -33,7 +34,9 @@ const fill = (el, ...kids) => { el.replaceChildren(...clean(kids)); return el; }
 const add = (el, ...kids) => { el.append(...clean(kids)); return el; };
 const upsert = (list, item) => { const i = list.findIndex((x) => x.id === item.id); if (i >= 0) list[i] = item; else list.push(item); };
 const remove = (list, id) => { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); };
-const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message); } };
+// an error without a message (an image the browser could not open gives a bare Event) still says something
+const errText = (e) => (typeof e?.message === 'string' && e.message.trim() ? e.message : t('unknownError'));
+const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(errText(e)); } };
 let map, dockEl, dockPane, bubblesEl, panelEl, chatEl, chatPane, chatList, chatInput, chatWho, inspectorEl, hudEl, topEl, footEl, fogNote, audio, editQueue = Promise.resolve();
 
 // ------------------------------------------------------------------ boot & pages
@@ -1417,17 +1420,37 @@ function rulesPanel() {
 }
 
 // ------------------------------------------------------------------ table (GM)
-/** "🔗": an image from a link (ROADMAP 4 §6.8). The server downloads it and keeps it like an uploaded file; done(url) then. */
-const linkBtn = (done, label = '🔗') => h('button', { type: 'button', class: 'quiet', title: t('fromLink'), onclick: guard(async () => {
+/** "🔗": an image from a link (ROADMAP 4 §6.8). The server downloads it and keeps it like an uploaded file; done(url, { w, h }) then.
+ * map: a map background (the server refuses an image browsers cannot open, and keeps nothing). */
+const linkBtn = (done, label = '🔗', { map: isMap = false } = {}) => h('button', { type: 'button', class: 'quiet', title: t('fromLink'), onclick: guard(async () => {
   const url = await ask(t('pasteLink'), { input: '' }); if (!url?.trim()) return;
   toast(t('downloading'), false);
-  const r = await api('POST', '/upload-url', { url: url.trim() }); await done(r.url);
+  let r;
+  try { r = await api('POST', '/upload-url', { url: url.trim(), map: isMap || undefined }); } catch (e) { throw mapError(e); }
+  await done(r.url, r.width && r.height ? { w: r.width, h: r.height } : null);
 }) }, label);
+/** The words for a map that is too big (pixels found, pixels advised). */
+const tooBigText = (w, h) => t('mapTooBig').replace('{size}', `${w} × ${h}`).replace('{advised}', MAP_ADVISED_SIDE);
+/** A server refusal of a too big map, in this page's language. */
+const mapError = (e) => (e?.data?.code === 'mapTooBig' ? new Error(tooBigText(e.data.w, e.data.h)) : e);
 /** The size of an image already on the server. */
-const urlImageSize = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = rej; i.src = url; });
-function imageSize(file) {
-  return new Promise((res, rej) => { const u = URL.createObjectURL(file), i = new Image(); i.onload = () => { res({ w: i.naturalWidth, h: i.naturalHeight }); URL.revokeObjectURL(u); }; i.onerror = rej; i.src = u; });
+const urlImageSize = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => rej(new Error(t('imageUnreadable').replace('{size}', '?'))); i.src = url; });
+/**
+ * The size of a picked image, read before anything is sent: from the file's first bytes (works even when the browser cannot decode it),
+ * then by opening it. map: refuse a map too big for browsers. Throws a readable message.
+ */
+async function imageSize(file, { map: isMap = false } = {}) {
+  const head = headerImageSize(new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer()));
+  if (isMap && head && mapTooBig(head.w, head.h)) throw new Error(tooBigText(head.w, head.h));
+  return new Promise((res, rej) => {
+    const u = URL.createObjectURL(file), i = new Image();
+    i.onload = () => { URL.revokeObjectURL(u); res({ w: i.naturalWidth, h: i.naturalHeight }); };
+    i.onerror = () => { URL.revokeObjectURL(u); rej(new Error(t('imageUnreadable').replace('{size}', head ? `${head.w} × ${head.h}` : '?'))); };
+    i.src = u;
+  });
 }
+/** A map background picked from a file: checked first, then sent. */
+async function uploadMap(file) { const dim = await imageSize(file, { map: true }); return { url: await upload(file), dim }; }
 const sceneField = (sc, key, label) => h('label', {}, label, h('input', { type: 'number', class: 'n', value: sc[key], onchange: (e) => sceneEdit({ [key]: Number(e.target.value) }) }));
 /** Exploration memory of a table scene: on / off, and the GM's reset (one player or everyone). */
 function exploreSettings(sc) {
@@ -1451,8 +1474,8 @@ function sceneSettings(sc) {
       h('button', { onclick: guard(async () => (await ask(t('confirmDel'))) && sceneEdit({ walls: [] })) }, t('clearWalls')),
       h('button', { onclick: guard(async () => (await ask(t('confirmDel'))) && sceneEdit({ lights: [] })) }, t('clearLights')),
       h('button', { onclick: () => sceneEdit({ reveal: [] }) }, t('clearReveal'))),
-    h('label', {}, t('mapImage'), h('input', { type: 'file', accept: 'image/*', onchange: guard(async (e) => { const f = e.target.files[0]; if (!f) return; const [url, dim] = await Promise.all([upload(f), imageSize(f)]); sceneEdit({ image: url, width: dim.w, height: dim.h }); }) })),
-    h('div', { class: 'line' }, linkBtn(async (url) => { const dim = await urlImageSize(url); sceneEdit({ image: url, width: dim.w, height: dim.h }); }, '🔗 ' + t('fromLink'))),
+    h('label', {}, t('mapImage'), h('input', { type: 'file', accept: 'image/*', onchange: guard(async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const { url, dim } = await uploadMap(f); sceneEdit({ image: url, width: dim.w, height: dim.h }); }) })),
+    h('div', { class: 'line' }, linkBtn(async (url, size) => { const dim = size ?? await urlImageSize(url); sceneEdit({ image: url, width: dim.w, height: dim.h }); }, '🔗 ' + t('fromLink'), { map: true })),
     !S.mapMode && sceneImagesEditor(sc),
   ];
 }
@@ -1471,19 +1494,29 @@ function sceneImagesEditor(sc) {
       x.url === sc.image ? h('span', { class: 'dim' }, t('shown')) : h('button', { onclick: () => sceneEdit({ image: x.url }, { undoable: false }) }, t('show')),
       x.url !== sc.image && h('button', { class: 'x', title: t('del'), onclick: () => save(list.filter((_, k) => k !== i)) }, '×'))),
     h('div', { class: 'line' },
-      h('label', { class: 'filebtn' }, '+ ' + t('addImage'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) addImage(await upload(f)); }) })),
-      linkBtn(addImage)));
+      h('label', { class: 'filebtn' }, '+ ' + t('addImage'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) addImage((await uploadMap(f)).url); }) })),
+      linkBtn(addImage, '🔗', { map: true })));
 }
 /**
  * Import a Universal VTT map (.uvtt, .dd2vtt, .df2vtt) into a new scene: the server reads the image, the grid, the walls (tangible and
  * opaque) and the doors. path: the table's or the library's import address. Returns the new scene.
  */
 async function importUvtt(path, file, name) {
+  await checkUvttImage(file);
   const res = await fetch(`${path}?name=${encodeURIComponent(name || file.name.replace(/\.[^.]+$/, ''))}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client': CLIENT_ID }, body: file });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) throw mapError(Object.assign(new Error(data.error || res.statusText), { data }));
   toast(t('uvttDone').replace('{walls}', data.walls.filter((w) => !w[4]).length).replace('{doors}', data.walls.filter((w) => w[4]).length), false);
   return data;
+}
+/** A Universal VTT file's map image too big for browsers: refused before the file is sent (its size is read from the start of the image). */
+async function checkUvttImage(file) {
+  const text = await file.text(), m = /"image"\s*:\s*"(?:data:[^,"]*,)?/.exec(text);
+  if (!m) return;
+  const start = text.slice(m.index + m[0].length, m.index + m[0].length + 700_000).replace(/[^A-Za-z0-9+/=]/g, '');
+  let bytes; try { bytes = Uint8Array.from(atob(start.slice(0, start.length - (start.length % 4))), (c) => c.charCodeAt(0)); } catch { return; }
+  const head = headerImageSize(bytes);
+  if (head && mapTooBig(head.w, head.h)) throw new Error(tooBigText(head.w, head.h));
 }
 const UVTT_ACCEPT = '.uvtt,.dd2vtt,.df2vtt,application/json';
 /** The "Universal VTT" button: pick a file, the scene is made at once. done(scene). */
@@ -1491,7 +1524,7 @@ const uvttButton = (path, nameOf, done) => h('label', { class: 'filebtn', title:
   h('input', { type: 'file', accept: UVTT_ACCEPT, hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await done(await importUvtt(path, f, nameOf())); }) }));
 async function newSceneBody(name, file) {
   if (!file) return { name };
-  const [url, dim] = await Promise.all([upload(file), imageSize(file)]);
+  const { url, dim } = await uploadMap(file);
   return { name, image: url, width: dim.w, height: dim.h };
 }
 /** "+ from the library": copies a library map into this table. Removed when the library is empty. */

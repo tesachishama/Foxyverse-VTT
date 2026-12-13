@@ -166,6 +166,9 @@ The GM home also holds the **map library**: maps prepared outside any table (wal
 
 ### 2. Build a scene (GM, Table tab)
 Create a scene with a map image (PNG, JPEG, WebP or GIF), uploaded or **from a link** (🔗: the server downloads the image and keeps it like an upload, see [Images from a link](#images-from-a-link)).
+**Map size:** browsers cannot open very big images (a 27 648 × 19 200 px map fails). A map image is checked **before it is sent**: its size is read from the file itself,
+and one over **16 384 px on a side or 268 Mpx** is refused with a message giving the size found (aim for about **8000 px** on the longest side); an image the browser cannot open
+is refused too, with its size. The same goes for maps from a link (the server checks and keeps nothing) and for the image inside a `.uvtt` / `.dd2vtt` file.
 A scene can have **several background images** (day / night, before / after...): add them under *Background images* in the scene settings, and switch with the selector at the top of the map; it changes for everybody, walls, lights and tokens stay. **No grid** hides the grid lines of a scene; snapping and moves work the same.
 **Dungeondraft maps (.dd2vtt):** *Import a Dungeondraft map* (Table tab, under the scenes; and in the map library) takes a `.uvtt`, `.dd2vtt` (Dungeondraft) or `.df2vtt` (DungeonFog) file and makes a new scene
 with its image, its grid, its **walls** (tangible and opaque) and its **doors** (closed or open as saved; a closed door blocks movement, sight and light). Lights in the file are not imported.
