@@ -180,7 +180,7 @@ The dropdown at the top right of the map lets you **prepare any scene** while pl
 Mouse wheel zooms, right/middle-drag pans, two-finger pinch works on touch screens, the arrows button fits the map.
 
 ### 3. Characters and tokens
-**Sheets** tab, *New character* (GM only). Click the round picture to set a **portrait** (the whole character) and frame its round **token** (drag and zoom; or send a ready-made token): the token is what the map, the chat and the NPC list show. Fill stats, level and equipment. In *Player rights* at the bottom of the sheet, give each player **Edit**, **View only** or **None** (the sheet is then invisible to them); then **Place token**: the token **follows the mouse** and is put down with a click on the map (on the grid, by the snapping mode); Esc cancels. Nothing appears for players before that click.
+**Sheets** tab, *New character* (GM only; creating a sheet never changes who speaks in the chat). Click the picture to set a **portrait** (the whole character) and frame its round **token** (drag and zoom; or send a ready-made token): the token is what the map, the chat and the sheet list show; the **whole picture** (the portrait, else the token) is what the open sheet, the compendium's NPCs and the pop-ups show (a hidden picture stays hidden: the server masks it). Fill stats, level and equipment. In *Player rights* at the bottom of the sheet, give each player **Edit**, **View only** or **None** (the sheet is then invisible to them); then **Place token**: the token **follows the mouse** and is put down with a click on the map (on the grid, by the snapping mode); Esc cancels. Nothing appears for players before that click.
 The GM's sheet list has two automatic sections: **PCs** (a player can edit the sheet) and **NPCs** (the others), each line with the sheet's token, its HP (live), `⧉` (open in a window) and `⊕ Token`.
 The **search box** above it filters both sections by name or `@` alias.
 **Hiding an NPC (GM):** two boxes in the sheet's header, *Hide the name from players* and *Hide the picture from players*. Players then see `???` and a default picture (`public/icons/unknown.svg`) everywhere: token, chat (the past messages too), compendium, pop-ups, and the sheet itself if they may view it. The server does it when it sends each piece of data to a player, from the sheet's id; chat messages never store a sheet's name, so ticking the box later also covers the history. A player who has the *Edit* right on the sheet is not concerned. Backups keep the real names.
@@ -197,14 +197,17 @@ a couple of steps). If a wall stops an arrow-key move and the token stands on a 
 Select a token (GM) to edit its name, size, linked character, **HP bar** (who sees the bar under it: **GM only**, the default, which also lets players who can see the sheet see it; or **Everyone**: the server then sends that token's HP to every player, and to nobody else otherwise), **vision** (cells, 100 by default, 0 = no vision), **light**, its **state**, whether it **shares its sight with all players**, colour, image, or hide it.
 A token whose sheet is at 0 HP or less turns **black and white** (50 % opacity) for everyone and **sees nothing**; the state can force *dead* or *alive*.
 The sheet's **Darkvision** box lets its tokens see without light (see [Fog, vision and darkness](#fog-vision-and-darkness)). The GM also sets each sheet's **`@` alias** there (see below).
-The free text at the bottom of the sheet is the **Background** (the data keeps its old key `notes`). Next to the **roll modifier** field, two rows of buttons: **bonus** `−1 −3 −5 −10` (dark green: the roll-under d20 gets easier) and **malus** `+1 +3 +5 +10` (dark red). **One button at a time**: a click picks it (replacing the previous one), a click on the picked one turns it off. The field adds to the picked button (`−3` and `+1` roll `−2`). **After a roll** both go back to zero.
+The free text at the bottom of the sheet is the **Background** (the data keeps its old key `notes`). The **Stats** section holds the **roll modifier** field (with its own label); next to it, two rows of buttons: **bonus** `−1 −3 −5 −10` (dark green: the roll-under d20 gets easier) and **malus** `+1 +3 +5 +10` (dark red). **One button at a time**: a click picks it (replacing the previous one), a click on the picked one turns it off. The field adds to the picked button (`−3` and `+1` roll `−2`). **After a roll** both go back to zero.
 The **bio fields** are the system's (race, class, element and level by default): the GM adds, renames and deletes them in the *System* tab (*Bio fields*). See [System editor](#system-editor).
+**🔒 Stats padlock:** a padlock at the top right of the *Stats* section keeps base values, passives and the *Actions +* / speed bonuses from being changed by mistake: they are **locked by default** (older sheets too), a click on 🔒 unlocks them (🔓), another click locks them again; kept with the sheet. Rolling works either way.
+**Bed:** the bed button left of *HP / Mana / Favors* puts **HP and mana back to their maximum** (one already above it is left as it is; favors and temporary HP are not touched). The chat says *Gwen regained 12 HP and 5 mana and is now at full*, with **↶ Undo**, which puts back **exactly** the HP and mana from before the rest (even if they changed since), once. The GM can use it on any sheet, a player on the sheets they may edit (the server checks both the bed and its undo). The icon is a placeholder: replace `public/icons/bed.svg` (same name, square).
 **Passives** take **half points** (`.5`: two trainings make a point); a stat's total is rounded down, so a single `.5` does not count yet.
 **Manual mode (GM):** a box next to *HP / Mana / Favors*, per sheet, unlocks typing max HP, max mana, max favors, actions and both defenses by hand (empty = the formula). A value **without a sign replaces** the formula; **`+X` or `-X`** (or a formula starting with `+` / `−`, e.g. `+lvl`) is **added to** what the formula gives, and the result shows next to the field (`-X` is always relative). Only the GM can turn it on or change it.
 
 ### 4. Layout and rolling
-Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or be **dynamic**:
-a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat).
+Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or fold away
+(the `«` button at the bottom of the tabs, the `»` at the top of the chat). The folded **chat** is a thin strip that opens on hover or when typing. The folded **left side** is a strip of the tabs' icons:
+**a click on an icon opens that tab in a window** (a tab opened another way, e.g. a double click on a token, opens in a window too); the side unfolds only with the **»** button at the top of the strip, never on hover.
 **Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat, **clicking** it pins the chat again. Pinning the chat again keeps where it was scrolled (at the bottom if it was there).
 The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar (just as wide as its title) and back. A folded window unfolds to the size it had, even after being moved or after the browser window changed size. Menus (the **+** of a sheet's spells and items, the slot picker), dialogs and messages always show above the windows, a sheet in a window works like the sheet in its tab. Windows come back where they were after a reload (remembered in this browser).
 
@@ -223,12 +226,14 @@ Next to *Apply*, one compact line: **×** a multiplier (1 by default; suggestion
 An application can be repeated, and each one has its own `↶` undo (players: on their own sheets). **Reroll** costs a favor: your own roll, its character's (GM included; a GM roll with no character is free). A player can also **spend a favor on someone else's roll** (or on a roll with no character): the favor comes from the sheet of the **token they selected**, if they may edit it; otherwise a clear message and **nothing is spent** (the server checks). The GM also has **Reroll (free)**, which costs nothing (players cannot use it). **Reset favors** (GM, top of the *Sheets* tab, with a confirmation) puts every PC's and NPC's favors back to their maximum.
 **Roll statistics** (GM, *Roll stats* tab): every roll result is recorded by the server when it is rolled (a roll later deleted from the chat still counts; kept with the table and in its backup; at the first start of 0.6.1 the rolls already in the chats were counted once). Filters by **dates, player, sheet and type of roll**; it shows the number of rolls, the average, rerolls, the **first die's results** (a chart per kind of die, with its average and the expected one) and for **stat checks** the rates of success, failure, critical success and critical failure.
 
-**Talents** are pills with a tier shown as it acts on the d20 (T0 -0, T1 -1, T2 -3, T3 -5, T4 -10) and a description that unfolds. A **ticked** talent applies to every stat check (T2 takes 3 off the d20, an easier roll-under); ticked talents add up; damage and other rolls are untouched. A spell's description can be saved (locked) and unlocked; once locked (or on a view-only sheet) its `[pdmg 2d30 | physique]`-style buttons and **bold** show as on a weapon's damage line, and a click rolls in the chat as that sheet.
+**Talents** are pills with a tier shown as it acts on the d20 (T0 -0, T1 -1, T2 -3, T3 -5, T4 -10) and a description that unfolds. A **ticked** talent applies to every stat check (T2 takes 3 off the d20, an easier roll-under); ticked talents add up; damage and other rolls are untouched. A spell's description can be saved (locked) and unlocked; once locked (or on a view-only sheet) it shows **formatted** ([Markdown](#text-formatting): headings, lists, bold, italic) with its `[pdmg 2d30 | physique]`-style buttons, and a click rolls in the chat as that sheet. A spell's **cost**, its **resource** (mana or HP) and its **armed** / **continuous** boxes are shown but can only be changed in edit mode (**✎ Edit**), like the description. While editing, the description field has the editor's **🎲 roll button** tool above it (and nothing else of the toolbar); an empty locked description shows a small *✎ click to write* invitation.
+**Order and deleting:** spells, items and talents move by **drag and drop** of the small handle (☰) at the start of their line (mouse or finger; items within their section); the order is saved with the sheet. Deleting a talent, a spell or an item always asks first.
 
 ### 5. Equipment
 Each item says where it can be worn with a **slot expression**, and is placed with the slot picker or by clicking the silhouette. See [Equipment slots](#equipment-slots).
 The **+** of a section opens a small window: **New**, or pick an entry of that category **from the compendium** (with a search box).
-Items are **locked** (read-only) by default, like spell descriptions: **✎ Edit** unlocks their fields (stat bonuses included), **🔒 Save** locks them again. Quantity and slot stay usable while locked. A new item starts unlocked.
+Items are **locked** (read-only) by default, like spell descriptions: **✎ Edit** unlocks their fields (stat bonuses included), **🔒 Save** locks them again. Quantity and slot stay usable while locked. A new item starts unlocked. Locked, an item's description shows formatted with its roll buttons; while editing, its field has the **🎲 roll button** tool.
+The **currency** reads **PO, PA, PC** (gold, silver, copper).
 A **weapon** has a **Damage** line of roll buttons, e.g. `[pdmg 2d30 | physical][mdmg 2d30 | magical]` (the text after `|` is the label): closed, the weapon shows the buttons, which roll in the chat like any other.
 
 ### 6. Walls, doors, lights, teleports and fog (GM)
@@ -241,8 +246,9 @@ and **Shared notes**, one text for the whole table and the GM, that anybody edit
 overwritten without asking. Both parts are in the table backup.
 
 **The text editor** (Background of a sheet, notes, journal entries): the text shows formatted, with clickable roll buttons; **✎ Edit** opens the raw text with a toolbar, **🔒 Save** saves
-and shows it formatted again (an empty text opens straight in edit mode). Toolbar: **bold** (Ctrl+B), *italic* (Ctrl+I), underlined (Ctrl+U), heading, bullet list, numbered list, and 🎲 a
-**roll button** (pick the type among the system's, a formula, a label; it shows a preview and inserts `[pdmg 2d6 | label]`). Enter in a list continues it (numbered: the next number),
+and shows it formatted again. Every text starts **locked**, an empty one too: it shows a small *✎ click to write* invitation that opens it. Toolbar: **bold** (Ctrl+B), *italic* (Ctrl+I), underlined (Ctrl+U), heading, bullet list, numbered list, and 🎲 a
+**roll button** (pick the type among the system's, a formula, a label; it shows a preview and inserts `[pdmg 2d6 | label]`), and 🖼 an **image**: *Upload an image* or *From a link* (the server downloads it), PNG, JPEG, WebP or GIF with the usual limits (5 MB for players);
+it goes in at the caret on a line of its own as `![name](/uploads/….png)` and shows in the text (a click shows it big). Players can put images in **their notes and the shared notes** (and their sheets' Background). Enter in a list continues it (numbered: the next number),
 Enter on an empty item ends the list, Ctrl+Enter saves. See [Text formatting](#text-formatting).
 
 *Journal* (GM only): write notes and handouts (the text in place with the editor; *Settings* for the title, picture, visibility, campaign and **token size**).
@@ -290,6 +296,8 @@ See [Backups and packs](#backups-and-packs) for the file format.
 | Ruler | yes | yes |
 | Roll statistics, chat download (.json), reset favors | yes | no |
 | Manual mode of a sheet, place tokens, the eye | yes | no |
+| Bed (HP and mana to the maximum) and its undo | any sheet | sheets they can edit |
+| Images in texts | everywhere | their notes, the shared notes, Background of the sheets they can edit (5 MB) |
 | Journal | the tab | entries shown to them, in the compendium or the eye's pop-up |
 | Apply / undo damage, heals, mana (with a multiplier, ignoring defenses) | any token | tokens of characters they can edit |
 | `@` aliases | see and edit | never see them |
@@ -312,7 +320,7 @@ Only **equipped** items count (including items placed in *Other*). `DP` reduces 
 33 slots: `weapon1-3`, `hat`, `face`, `pendant1-3`, `torso`, `rshoulder lshoulder`, `rarm larm`, `rwrist lwrist`, ten finger slots (`rthumb rindex rmiddle rring rpinky`, `lthumb ...`), `belt`, `rleg lleg`, `rankle lankle`, `rfoot lfoot`, and **`other`**
 (carried but not in a slot: a magical tattoo, still gives its bonuses). One item per slot; the picker greys out occupied choices.
 
-An item's **Usable slots** field is an expression (English or French names; accents and case ignored):
+An item's **Usable slots** field is an expression (English or French names; accents and case ignored). Any item may use any slot, whatever its category: a **weapon can take armor slots** (a shield-sword: `[weapons] | larm`).
 
 | Syntax | Meaning |
 |---|---|
@@ -365,13 +373,13 @@ Wall ends are magnetic by default so corners close cleanly. **Undo** with the bu
 * Fog is enforced in the browser: the full map image is delivered to every player (as in other virtual tabletops), so do not rely on it to hide secrets from a determined player who reads the network traffic.
 
 ### Images from a link
-Next to an upload, **🔗** takes the link of an image (a map, a portrait, a token, a journal picture): the **server** downloads it and keeps it as an uploaded file, so it never breaks when the link
+Next to an upload, **🔗** takes the link of an image (a map, a portrait, a token, a journal picture, an image in a text): the **server** downloads it and keeps it as an uploaded file, so it never breaks when the link
 goes away and it is part of the backups. The same checks as an upload apply: PNG, JPEG, WebP or GIF (checked by the content, not the name), the same size limits. To protect your network, the server
 refuses links to **local and private addresses** (localhost, 127.x, 10.x, 192.168.x, 172.16-31.x, link-local, IPv6 local...), checks every address a name points to (and every redirect, 3 at
 most) and only uses the usual web ports (80, 443, 8080, 8443). `ALLOW_PRIVATE_FETCH=1` lifts the address rule: only for the automated tests.
 
 ### Text formatting
-One small Markdown renderer is shared by the chat, the journal, notes and sheet texts (it never lets raw HTML through):
+One small Markdown renderer is shared by the chat, the journal, notes and sheet texts (Background, spell and item descriptions, the compendium, a spell's effect on its roll card) (it never lets raw HTML through):
 
 | You type | You get |
 |---|---|
@@ -382,6 +390,7 @@ One small Markdown renderer is shared by the chat, the journal, notes and sheet 
 | `***both***` | ***bold and italic*** (also `**bold *and italic***`) |
 | `__underlined__` | underlined. **A Foxyverse convention**: in standard Markdown `__x__` means bold |
 | `[pdmg 2d6 \| label]` | a roll button |
+| `![name](/uploads/….png)` alone on a line | an image (only files uploaded to this server, see [the text editor](#7-notes-journal-sound-compendium); any other address stays text) |
 
 Formulas are never formatted: the inside of a roll button, a chat command (`/pdmg 2*3`), and a `*` stuck to a letter or a digit on its outer side (`2*3`, `[fingers]*2`) stay as typed.
 The chat shows the inline marks (bold, italic, underlined, buttons); headings and lists are for the longer texts.
@@ -427,6 +436,7 @@ A backup or a pack is one ordinary ZIP file (any archive tool opens it):
 
 Files are written and read **as streams** (a big map or sound is never held whole in memory), with no extra dependency. `formatVersion` goes up when the content changes in a way an older server cannot read:
 a file made by a **newer** version is refused with a message asking to update the server; a file that is not an archive, is damaged (checksums) or holds a file that does not match its name is refused too, and nothing is created.
+0.6.2 adds no new format: the order of spells, items and talents is the order of the sheet's data, the stats padlock is a field of the sheet (missing in older files: locked), images in notes and texts are uploaded files like the others (in the archive under `files/`), and a rest and its undo are chat messages (in backups, not packs). A 0.6.1 server reads these files (it shows a rest as an empty line).
 **Format 2** (0.6.1) adds the library maps of the table's campaign (put back in the library when missing), journal pins, token sizes (sheets and journal entries), HP bar settings, bio fields and the **roll statistics**; packs can carry the campaign's library maps and the pins of the journal entries they hold. Format 1 files still import (their roll statistics are rebuilt from their chat). Roll statistics are play data, like the chat: they are in table backups, not in packs.
 Campaigns are matched **by name** (created when missing). A pack's compendium copies remember their original when it exists on this server. Limits: an archive stays under 4 GB (no ZIP64); `IMPORT_MAX_MB` caps imports.
 
@@ -471,9 +481,9 @@ Tables made before 0.6.0 had `max(1, lvl\5 + agi\10) + bonact`: at the first sta
     server/index.js     HTTP, live updates, API   server/db.js   SQLite schema and migrations
     server/ytdlp.js     YouTube: yt-dlp, downloads, radios   server/netguard.js   images from a link (no local addresses)
     public/             the client (vanilla JS, no build step); the pure modules vision.js, walls.js, tp.js, slots.js, textedit.js,
-                        format.js, layout.js and ruler.js are shared with the server and the tests
+                        format.js, layout.js and ruler.js are shared with the server and the tests; dragsort.js: drag and drop of a sheet's rows
     server/rollstats.js roll statistics (pure)
-    public/icons/       your icon set (door.svg, light.svg, antilight.svg and tp.svg are placeholders: replace them, same names, square)
+    public/icons/       your icon set (door.svg, light.svg, antilight.svg, tp.svg and bed.svg are placeholders: replace them, same names, square)
     system/             the default Foxyverse system
 
 Credits: the slot grammar, dice rules and icons come from the Foxyverse Owlbear plugin by the same author.
