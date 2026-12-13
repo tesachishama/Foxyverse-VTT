@@ -80,7 +80,17 @@ const tokenDarkvision = (t) => !!t.actor_id && jparse(getRow('actors', t.actor_i
 function tokenView(t, u = GM) {
   const k = t.actor_id && u?.role !== 'gm' ? maskOf(u, getRow('actors', t.actor_id)) : NO_MASK;
   return { id: t.id, sceneId: t.scene_id, name: k.name ? UNKNOWN_NAME : t.name, x: t.x, y: t.y, z: t.z ?? 0, size: t.size, image: k.image ? UNKNOWN_IMAGE : t.image, color: t.color, actorId: t.actor_id, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight,
-    life: t.life ?? 'auto', dead: tokenDead(t), pc: isPlayerCharacter(t), darkvision: tokenDarkvision(t) };
+    life: t.life ?? 'auto', dead: tokenDead(t), pc: isPlayerCharacter(t), darkvision: tokenDarkvision(t), hpbar: t.hpbar === 'all' ? 'all' : 'gm', ...tokenHp(t, u) };
+}
+/**
+ * The HP bar of a token (pass 5 §3.8). The GM chooses who sees it: "gm" (the GM, and players who can see the sheet: their page has its HP
+ * anyway) or "all". The HP go with the token only to players allowed by "all" who cannot see the sheet; never otherwise.
+ */
+function tokenHp(t, u) {
+  if (u?.role === 'gm' || t.hpbar !== 'all' || !t.actor_id) return {};
+  const a = getRow('actors', t.actor_id); if (!a || canSeeActor(u, a)) return {};
+  const sys = getSystem(a.table_id), data = sanitizeActorData(jparse(a.data, {}), sys);
+  return { hp: { cur: data.hp.cur, max: Number(actorContext(sys, data).derived.maxhp) || 0 } };
 }
 /** A player's token: some player has the edit right on its sheet (its light can beat an anti-light, see public/walls.js). */
 const isPlayerCharacter = (t) => !!t.actor_id && !!db.prepare("SELECT 1 FROM actor_perms WHERE actor_id = ? AND level = 'edit'").get(t.actor_id);
@@ -225,7 +235,7 @@ const lookShown = new Map(); // token id -> last look sent (dead, darkvision), s
 const pushActor = (row, by) => {
   broadcast(row.table_id, (u) => (canSeeActor(u, row) ? { type: 'actor', op: 'upsert', data: actorView(row, u), by } : null));
   for (const t of db.prepare('SELECT * FROM tokens WHERE actor_id = ?').all(row.id)) {
-    const look = `${tokenDead(t)}|${tokenDarkvision(t)}`;
+    const look = `${tokenDead(t)}|${tokenDarkvision(t)}${t.hpbar === 'all' ? '|' + JSON.stringify(tokenHp(t, { role: 'player', id: -1 })) : ''}`; // a bar shown to all: its HP
     if (lookShown.get(t.id) !== look) { lookShown.set(t.id, look); pushToken(t, null); } // no echo id: every page, the sender's included, updates the look
   }
 };
@@ -681,7 +691,7 @@ tbl('POST', '/tokens', 'gm', ({ table, by, body }) => {
     scene.id, String(body.name ?? actor?.name ?? 'Token').slice(0, 60), num(body.x, scene.width / 2), num(body.y, scene.height / 2),
     Math.min(10, Math.max(0.25, num(body.size, 1))), imgUrl(body.image) ?? portrait, color(body.color), actor?.id ?? null, body.hidden ? 1 : 0,
     Math.min(100, Math.max(0, num(body.vision, 100))), Math.min(100, Math.max(0, num(body.light, 0))), body.sight ? 1 : 0, ['dead', 'alive'].includes(body.life) ? body.life : 'auto'); // vision in cells: 0 = none, 100 by default
-  db.prepare('UPDATE tokens SET z = (SELECT coalesce(max(z), 0) FROM tokens WHERE scene_id = ?) WHERE id = ?').run(scene.id, r.lastInsertRowid); // a new token goes on top
+  db.prepare('UPDATE tokens SET z = (SELECT coalesce(max(z), 0) FROM tokens WHERE scene_id = ?), hpbar = ? WHERE id = ?').run(scene.id, body.hpbar === 'all' ? 'all' : 'gm', r.lastInsertRowid); // a new token goes on top; its HP bar: the GM's by default
   const row = getRow('tokens', r.lastInsertRowid);
   pushToken(row, by);
   return tokenView(row);
@@ -755,6 +765,7 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
     n.color = body.color !== undefined ? color(body.color) : cur.color;
     n.hidden = body.hidden !== undefined ? (body.hidden ? 1 : 0) : cur.hidden;
     n.life = body.life !== undefined ? (['auto', 'dead', 'alive'].includes(body.life) ? body.life : 'auto') : cur.life;
+    n.hpbar = body.hpbar !== undefined ? (body.hpbar === 'all' ? 'all' : 'gm') : cur.hpbar; // who sees its HP bar (pass 5 §3.8)
     n.actor_id = body.actorId !== undefined ? (body.actorId ? inTable('actors', body.actorId, table.id)?.id ?? null : null) : cur.actor_id;
     // the order of the tokens (ROADMAP 4 §6.4): to the front (above every other token of the scene) or to the back
     if (body.order === 'front' || body.order === 'back') {
@@ -763,7 +774,7 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
     }
   }
   const m = { ...cur, ...n };
-  db.prepare('UPDATE tokens SET name=?, x=?, y=?, size=?, image=?, color=?, actor_id=?, hidden=?, vision=?, light=?, sight=?, life=?, z=? WHERE id=?').run(m.name, m.x, m.y, m.size, m.image, m.color, m.actor_id, m.hidden, m.vision, m.light, m.sight, m.life ?? 'auto', m.z ?? 0, cur.id);
+  db.prepare('UPDATE tokens SET name=?, x=?, y=?, size=?, image=?, color=?, actor_id=?, hidden=?, vision=?, light=?, sight=?, life=?, z=?, hpbar=? WHERE id=?').run(m.name, m.x, m.y, m.size, m.image, m.color, m.actor_id, m.hidden, m.vision, m.light, m.sight, m.life ?? 'auto', m.z ?? 0, m.hpbar === 'all' ? 'all' : 'gm', cur.id);
   const row = getRow('tokens', cur.id), path = way?.map((p) => [p.x, p.y]) ?? null;
   pushToken(row, by, path);
   return { ...tokenView(row, user), ...(path ? { path } : {}) };
@@ -1574,7 +1585,7 @@ function tableData(table) {
     slots: slotsOf(table.id).map((s) => ({ id: s.id, name: s.name, color: s.color })),
     scenes: all('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').map((s) => sceneView(s)),
     tokens: all('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? ORDER BY t.id').map((t) => ({ id: t.id, sceneId: t.scene_id, actorId: t.actor_id, name: t.name, x: t.x, y: t.y, size: t.size,
-      image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0 })),
+      image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0, hpbar: t.hpbar === 'all' ? 'all' : 'gm' })),
     actors: actors.map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto, shown: !!a.shown, campaignId: a.campaign_id ?? null, perms: permsOf(a.id) })),
     chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
     journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
@@ -1648,7 +1659,7 @@ function importTable(d, { name, slug }) {
       db.prepare('INSERT INTO tokens (scene_id, name, x, y, size, image, color, actor_id, hidden, vision, light, sight, life) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(scene, String(t?.name ?? 'Token').slice(0, 60), num(t?.x), num(t?.y),
         Math.min(10, Math.max(0.25, num(t?.size, 1))), safe(() => imgUrl(t?.image)), color(t?.color), actorMap.get(t?.actorId) ?? null, t?.hidden ? 1 : 0,
         Math.min(100, Math.max(0, num(t?.vision, 100))), Math.min(100, Math.max(0, num(t?.light, 0))), t?.sight ? 1 : 0, ['dead', 'alive'].includes(t?.life) ? t.life : 'auto');
-      db.prepare('UPDATE tokens SET z = ? WHERE id = (SELECT max(id) FROM tokens)').run(num(t?.z, 0));
+      db.prepare('UPDATE tokens SET z = ?, hpbar = ? WHERE id = (SELECT max(id) FROM tokens)').run(num(t?.z, 0), t?.hpbar === 'all' ? 'all' : 'gm');
     }
     const remapActor = (id) => (id == null ? null : actorMap.get(id) ?? null);
     for (const m of list(d.chat).slice(-5000)) {

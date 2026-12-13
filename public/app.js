@@ -697,7 +697,8 @@ function buildShell() {
     onPing: (w) => api('POST', '/ping', { x: Math.round(w.x), y: Math.round(w.y), sceneId: viewScene()?.id }).catch(() => {}),
     onFog: (total) => fogNote.classList.toggle('hidden', !total),
     isDead: tokenDead,
-    hpRatio: (tok) => { const a = tok.actorId && actorById(tok.actorId); const max = a?.computed.derived.maxhp; return max ? a.data.hp.cur / max : null; },
+    // the HP bar (pass 5 §3.8): from the sheet when this page has it (the GM, players who can see it), else what the server sends for a bar shown to all
+    hpRatio: (tok) => { const a = tok.actorId && actorById(tok.actorId); if (a) { const max = a.computed.derived.maxhp; return max ? a.data.hp.cur / max : null; } return tok.hp?.max ? tok.hp.cur / tok.hp.max : null; },
     onSelect: (set, items) => setSelection(set, items ?? []),
     onGroupMove,
     newTpGroup: () => newGroup(viewScene()?.tps),
@@ -1839,6 +1840,7 @@ function renderInspector() {
       row(t('linked'), select(tok.actorId ?? '', [['', t('none')], ...S.actors.map((a) => [a.id, a.name])], (e) => patch({ actorId: e.target.value ? Number(e.target.value) : null }))),
       row(t('size'), select(tok.size, TOKEN_SIZES.map((v) => [v, v]), (e) => patch({ size: Number(e.target.value) }))),
       row(t('vision'), cells('vision')), row(t('light'), cells('light')),
+      tok.actorId && row(t('hpBar'), select(tok.hpbar ?? 'gm', [['gm', t('hpBarGm')], ['all', t('hpBarAll')]], (e) => patch({ hpbar: e.target.value })), t('hpBarHint')),
       row(t('life'), select(tok.life ?? 'auto', [['auto', t('lifeAuto')], ['dead', t('lifeDead')], ['alive', t('lifeAlive')]], (e) => patch({ life: e.target.value })), t('lifeHint')),
       row(t('hidden'), flag('hidden')), row(t('sight'), flag('sight'), t('sightHint')),
       row(t('color'), h('input', { type: 'color', value: tok.color, onchange: (e) => patch({ color: e.target.value }) })),

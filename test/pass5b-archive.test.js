@@ -51,3 +51,17 @@ test('3.6 pins follow their journal entries into a restored table and through a 
   const st2 = (await srv.call('GET', '/admin/api/t/pinsdest/state')).body;
   assert.equal(st2.scenes.find((s) => s.name === 'Pinned').pins[0].journalId, st2.journals.find((x) => x.title === 'Note').id);
 });
+
+test('3.7-3.8 token sizes (sheet, journal entry) and the HP bar setting travel in backups', async () => {
+  const sc = (await gm('POST', '/scenes', { name: 'Bars' })).body, a = (await gm('POST', '/actors', { name: 'Troll' })).body;
+  await gm('PATCH', `/actors/${a.id}`, { data: { ...a.data, tokenSize: 3 } });
+  await gm('POST', '/tokens', { sceneId: sc.id, actorId: a.id, x: 5, y: 5, hpbar: 'all' });
+  await gm('POST', '/journals', { title: 'Wide', tokenSize: 4 });
+  const made = (await post('/admin/api/tables/archive?slug=barsback', await get('/admin/api/tables/src/archive'))).body;
+  const st = (await srv.call('GET', `/admin/api/t/${made.slug}/state`)).body;
+  const troll = st.actors.find((x) => x.name === 'Troll');
+  assert.equal(troll.data.tokenSize, 3);
+  const tk = st.tokens.find((x) => x.actorId === troll.id);
+  assert.equal(tk.hpbar, 'all'); assert.equal(tk.size, 3);
+  assert.equal(st.journals.find((x) => x.title === 'Wide').tokenSize, 4);
+});

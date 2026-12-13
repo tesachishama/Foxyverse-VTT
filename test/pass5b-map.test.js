@@ -72,3 +72,28 @@ test('3.7 the token size of a sheet and of a journal entry is kept and used when
   assert.equal(j.tokenSize, 3);
   assert.equal((await gm('PATCH', `/journals/${j.id}`, { tokenSize: 0.5 })).body.tokenSize, 0.5);
 });
+
+test('3.8 an NPC HP bar is the GM\'s by default: a player without rights never gets the HP (state or live events), unless set to everyone', async () => {
+  const T4 = await srv.table('p5bhp'), g = T4.gm, sc = (await g('POST', '/scenes', { name: 'S' })).body;
+  await g('POST', `/scenes/${sc.id}/activate`);
+  const slot = await T4.slot('Pip'), pip = await T4.join(slot.id);
+  const npc = (await g('POST', '/actors', { name: 'Orc' })).body;
+  const tok = (await g('POST', '/tokens', { sceneId: sc.id, actorId: npc.id, x: 50, y: 50 })).body;
+  assert.equal(tok.hpbar, 'gm');
+  const seen = async () => (await pip('GET', '/state')).body.tokens.find((x) => x.id === tok.id);
+  assert.equal((await seen()).hp, undefined);
+  const sse = await srv.events(`/api/t/${T4.slug}/events`, pip.cookie);
+  await g('POST', '/chat', { text: '/tdmg 3' });
+  const roll = (await g('GET', '/state')).body.chat.at(-1);
+  await g('POST', `/chat/${roll.id}/apply`, { tokenIds: [tok.id] });
+  await g('PATCH', `/tokens/${tok.id}`, { x: 150 });
+  const ev = await sse.next((e) => e.type === 'token' && e.data.id === tok.id);
+  assert.equal(ev.data.hp, undefined); assert.ok(!JSON.stringify(ev).includes('"hp"'));
+  await g('PATCH', `/tokens/${tok.id}`, { hpbar: 'all' });
+  const shown = await sse.next((e) => e.type === 'token' && e.data.id === tok.id && e.data.hpbar === 'all');
+  assert.equal(shown.data.hp.max, npc.computed.derived.maxhp); assert.equal(shown.data.hp.cur, npc.computed.derived.maxhp - 3);
+  assert.equal((await seen()).hp.cur, npc.computed.derived.maxhp - 3);
+  await g('POST', `/chat/${roll.id}/apply`, { tokenIds: [tok.id] }); // more damage: the bar follows, live
+  assert.equal((await sse.next((e) => e.type === 'token' && e.data.id === tok.id)).data.hp.cur, npc.computed.derived.maxhp - 6);
+  sse.close();
+});
