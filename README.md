@@ -197,9 +197,10 @@ a couple of steps). If a wall stops an arrow-key move and the token stands on a 
 Select a token (GM) to edit its name, size, linked character, **HP bar** (who sees the bar under it: **GM only**, the default, which also lets players who can see the sheet see it; or **Everyone**: the server then sends that token's HP to every player, and to nobody else otherwise), **vision** (cells, 100 by default, 0 = no vision), **light**, its **state**, whether it **shares its sight with all players**, colour, image, or hide it.
 A token whose sheet is at 0 HP or less turns **black and white** (50 % opacity) for everyone and **sees nothing**; the state can force *dead* or *alive*.
 The sheet's **Darkvision** box lets its tokens see without light (see [Fog, vision and darkness](#fog-vision-and-darkness)). The GM also sets each sheet's **`@` alias** there (see below).
-The free text at the bottom of the sheet is the **Background** (the data keeps its old key `notes`). Next to the **roll modifier**, the buttons `−10 −5 −3 −1 +1 +3 +5 +10` add their value to it (the field stays editable).
-The bio has class, element, level and **race**; their labels can be renamed per language in the *System* tab (*Bio labels*).
-**Manual mode (GM):** a box next to *HP / Mana / Favors*, per sheet, unlocks typing max HP, max mana, max favors, actions and both defenses by hand (empty = the formula). Only the GM can turn it on or change it.
+The free text at the bottom of the sheet is the **Background** (the data keeps its old key `notes`). Next to the **roll modifier** field, two rows of buttons: **bonus** `−1 −3 −5 −10` (dark green: the roll-under d20 gets easier) and **malus** `+1 +3 +5 +10` (dark red). **One button at a time**: a click picks it (replacing the previous one), a click on the picked one turns it off. The field adds to the picked button (`−3` and `+1` roll `−2`). **After a roll** both go back to zero.
+The **bio fields** are the system's (race, class, element and level by default): the GM adds, renames and deletes them in the *System* tab (*Bio fields*). See [System editor](#system-editor).
+**Passives** take **half points** (`.5`: two trainings make a point); a stat's total is rounded down, so a single `.5` does not count yet.
+**Manual mode (GM):** a box next to *HP / Mana / Favors*, per sheet, unlocks typing max HP, max mana, max favors, actions and both defenses by hand (empty = the formula). A value **without a sign replaces** the formula; **`+X` or `-X`** (or a formula starting with `+` / `−`, e.g. `+lvl`) is **added to** what the formula gives, and the result shows next to the field (`-X` is always relative). Only the GM can turn it on or change it.
 
 ### 4. Layout and rolling
 Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or be **dynamic**:
@@ -218,7 +219,9 @@ Type in the chat or click buttons on the sheet. `/int`, `/str +2` (a stat check:
 The card shows each die, the total, the formula with **the value of each variable** (`1d20 + str (14)`), and the grade. A button with a label shows the label **and** the type of roll (*Coup d'épée — Dégâts physiques*). A **rerolled** card still shows the first result, struck through and small.
 **GM:** a small **crossed eye** next to an NPC's name or picture in the chat and the pop-ups means it is hidden from players (they never see the sign). Select tokens on the map and press **Apply** on a damage / heal / mana card: the GM on any token,
 a player on the tokens of sheets they can edit (the server refuses the others). The result reads *took 25 damage (20−5 + 15−5)*: armor comes off **each roll** separately.
-An application can be repeated, and each one has its own `↶` undo (players: on their own sheets). **Reroll** costs the rolling character one favor, GM included (a GM roll with no character is free). The GM also has **Reroll (free)**, which costs nothing (players cannot use it; the server checks).
+Next to *Apply*, one compact line: **×** a multiplier (1 by default; suggestions 0 immune, 0.5 resistant, 1 normal, 2 weak spot) and, for damage a defense reduces, **ignores defenses** (no DP / DM). Each hit is **multiplied first, rounded up**, then the defense comes off (never below 0): *took 6 (21×0.5=11−5 + 3×0.5=2−2)*. Heals and mana are multiplied the same way. Anyone may use them, on the tokens they may apply to (the server checks).
+An application can be repeated, and each one has its own `↶` undo (players: on their own sheets). **Reroll** costs a favor: your own roll, its character's (GM included; a GM roll with no character is free). A player can also **spend a favor on someone else's roll** (or on a roll with no character): the favor comes from the sheet of the **token they selected**, if they may edit it; otherwise a clear message and **nothing is spent** (the server checks). The GM also has **Reroll (free)**, which costs nothing (players cannot use it). **Reset favors** (GM, top of the *Sheets* tab, with a confirmation) puts every PC's and NPC's favors back to their maximum.
+**Roll statistics** (GM, *Roll stats* tab): every roll result is recorded by the server when it is rolled (a roll later deleted from the chat still counts; kept with the table and in its backup; at the first start of 0.6.1 the rolls already in the chats were counted once). Filters by **dates, player, sheet and type of roll**; it shows the number of rolls, the average, rerolls, the **first die's results** (a chart per kind of die, with its average and the expected one) and for **stat checks** the rates of success, failure, critical success and critical failure.
 
 **Talents** are pills with a tier shown as it acts on the d20 (T0 -0, T1 -1, T2 -3, T3 -5, T4 -10) and a description that unfolds. A **ticked** talent applies to every stat check (T2 takes 3 off the d20, an easier roll-under); ticked talents add up; damage and other rolls are untouched. A spell's description can be saved (locked) and unlocked; once locked (or on a view-only sheet) its `[pdmg 2d30 | physique]`-style buttons and **bold** show as on a weapon's damage line, and a click rolls in the chat as that sheet.
 
@@ -283,10 +286,12 @@ See [Backups and packs](#backups-and-packs) for the file format.
 | Ping, images from a link | yes | yes (images up to 5 MB) |
 | Open / close doors | all | unlocked doors of the active scene |
 | Upload | images, maps, audio | images up to 5 MB |
-| Reroll a roll | costs a favor of the rolling character (free without one), or **Reroll (free)** | own rolls, costs a favor |
+| Reroll a roll | costs a favor of the rolling character (free without one), or **Reroll (free)** | costs a favor: their own roll's character, or (any other roll) the sheet of the token they selected, if they can edit it |
+| Ruler | yes | yes |
+| Roll statistics, chat download (.json), reset favors | yes | no |
 | Manual mode of a sheet, place tokens, the eye | yes | no |
 | Journal | the tab | entries shown to them, in the compendium or the eye's pop-up |
-| Apply / undo damage, heals, mana | any token | tokens of characters they can edit |
+| Apply / undo damage, heals, mana (with a multiplier, ignoring defenses) | any token | tokens of characters they can edit |
 | `@` aliases | see and edit | never see them |
 
 ### Rolls
@@ -416,18 +421,19 @@ A backup or a pack is one ordinary ZIP file (any archive tool opens it):
 
 | Entry | Content |
 |---|---|
-| `manifest.json` | `{ "format": "foxyverse-vtt", "formatVersion": 1, "kind": "table" or "pack", "name", "created", "appVersion" }` |
+| `manifest.json` | `{ "format": "foxyverse-vtt", "formatVersion": 2, "kind": "table" or "pack", "name", "created", "appVersion" }` |
 | `data.json` | the content: rules, slots, scenes, tokens, sheets with their rights, the **whole** chat, journal, compendium, sounds, notes and campaign references (a backup); the ticked items, spells, sheets, maps, journal entries, sounds and optional system (a pack) |
 | `files/<sha256>.<ext>` | every uploaded file the data points to |
 
 Files are written and read **as streams** (a big map or sound is never held whole in memory), with no extra dependency. `formatVersion` goes up when the content changes in a way an older server cannot read:
 a file made by a **newer** version is refused with a message asking to update the server; a file that is not an archive, is damaged (checksums) or holds a file that does not match its name is refused too, and nothing is created.
+**Format 2** (0.6.1) adds the library maps of the table's campaign (put back in the library when missing), journal pins, token sizes (sheets and journal entries), HP bar settings, bio fields and the **roll statistics**; packs can carry the campaign's library maps and the pins of the journal entries they hold. Format 1 files still import (their roll statistics are rebuilt from their chat). Roll statistics are play data, like the chat: they are in table backups, not in packs.
 Campaigns are matched **by name** (created when missing). A pack's compendium copies remember their original when it exists on this server. Limits: an archive stays under 4 GB (no ZIP64); `IMPORT_MAX_MB` caps imports.
 
 ### System editor
 Forms for stats (id, label, aliases), character creation values, derived formulas (with a live result against the selected character), quick rolls, roll types, knowledge tiers and rules text, plus a raw JSON view.
 **Map**: the **token speed**, in cells a second (`moveSpeed`, 6 by default, 0.5 to 60): how fast tokens run along their way on every page; an animation never lasts longer than 12 cells at that speed (2 s at 6). Tables made before 0.6.0 get 6.
-**Bio labels**: the names of the bio fields (race, class, element, level) in French and English (`labels.bio.<field>.{fr,en}` in the JSON).
+**Bio fields**: the list of the sheets' bio fields (`bio: [{ id }]` in the JSON) and their names in French and English (`labels.bio.<field>.{fr,en}`): add, rename, delete. **level** feeds the formulas (`lvl`): it can be renamed, never deleted; a field used in one of the system's formulas cannot be deleted either (the message says where). Sheets keep the value of a deleted field in their data (not shown), so it comes back with the field.
 The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are letters and underscores only. Defaults: max HP `con*(lvl+1)`, max mana `((int+foc)*3+lvl^2)/4`, favors `(lvl+1)%3`, actions `max(1, lvl\5) + agi\10 + bonact` (the minimum of 1 is on the level part: level 3 and agility 25 give 3).
 Tables made before 0.6.0 had `max(1, lvl\5 + agi\10) + bonact`: at the first start of 0.6.0 it becomes the new one in every table and saved system where it was **still exactly** that (an edited formula is never touched; the log names each table).
 **Save** sends the forms, or the **raw JSON** if you typed in it. Sheets in **manual mode** with a typed value are listed above the derived values: there the typed value wins over the formula. A draft you did not touch follows the rules when they change elsewhere.
@@ -465,7 +471,8 @@ Tables made before 0.6.0 had `max(1, lvl\5 + agi\10) + bonact`: at the first sta
     server/index.js     HTTP, live updates, API   server/db.js   SQLite schema and migrations
     server/ytdlp.js     YouTube: yt-dlp, downloads, radios   server/netguard.js   images from a link (no local addresses)
     public/             the client (vanilla JS, no build step); the pure modules vision.js, walls.js, tp.js, slots.js, textedit.js,
-                        format.js and layout.js are shared with the server and the tests
+                        format.js, layout.js and ruler.js are shared with the server and the tests
+    server/rollstats.js roll statistics (pure)
     public/icons/       your icon set (door.svg, light.svg, antilight.svg and tp.svg are placeholders: replace them, same names, square)
     system/             the default Foxyverse system
 
