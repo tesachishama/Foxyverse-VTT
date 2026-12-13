@@ -1539,7 +1539,7 @@ function sheetView(a, { floating = false } = {}) {
           field(a, tl, 'name', 'text', { class: 'grow', placeholder: t('name') }),
           (() => { const sel = h('select', { onchange: (e) => { tl.tier = Number(e.target.value); saveActor(a); renderPanel(); } }, tierKeys.map((k) => h('option', { value: k }, tierLabel(sys.knowledgeTiers, k)))); sel.value = tl.tier; return sel; })(),
           h('button', { class: 'x', title: t('description'), onclick: () => { if (open) openTalents.delete(tl); else openTalents.add(tl); renderPanel(); } }, open ? '▴' : '▾'),
-          h('button', { class: 'x', title: t('del'), onclick: () => { d.talents.splice(i, 1); saveActor(a); renderPanel(); } }, '×')),
+          h('button', { class: 'x', title: t('del'), onclick: () => deleteFromSheet(a, 'talents', tl) }, '×')),
         open && field(a, tl, 'description', 'area', { rows: 3, placeholder: t('description') }));
     }),
     h('p', { class: 'hint' }, activeBonus ? `${t('talentsOn')} : ${signed(activeBonus)}` : t('talentHint'))),
@@ -1554,7 +1554,7 @@ function sheetView(a, { floating = false } = {}) {
         if (pending.has(a.id)) await saveNow(a); // the card shows the effect as saved, so save first
         await doRoll(`/${stat} ${takeModifier()}|${sp.name}`, a.id, { spellId: sp.id });
         const r = await api('POST', `/actors/${a.id}/cast`, { spellId: sp.id }); upsert(S.actors, r); renderPanel();
-      }) }, t('cast')), compBtn('spell', sp), h('button', { class: 'x', onclick: () => { d.spells.splice(i, 1); saveActor(a); renderPanel(); } }, '×')),
+      }) }, t('cast')), compBtn('spell', sp), h('button', { class: 'x', title: t('del'), onclick: () => deleteFromSheet(a, 'spells', sp) }, '×')),
     h('div', { class: 'spell-effect' + (sp.locked || a.perm === 'view' ? ' locked' : '') },
       sp.locked || a.perm === 'view' // locked or read-only: the text with its roll buttons, rolled as this sheet
         ? h('div', { class: 'effect-text' }, inline(sp.effect ?? '', (c) => doRoll(c, a.id)))
@@ -1564,7 +1564,7 @@ function sheetView(a, { floating = false } = {}) {
     () => { d.spells.push({ id: '', name: '', effect: '', cost: 1, costType: 'mp', armed: false, continuous: false, locked: false }); saveActor(a); renderPanel(); },
     (entry) => { d.spells.push({ ...entry, id: '' }); saveActor(a); renderPanel(); }) }, '+ ' + t('add'))));
 
-  const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
+  const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, deleteItem: (it) => deleteFromSheet(a, 'items', it), rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
   const money = section(t('currency'), h('div', { class: 'line' }, ['po', 'pa', 'pc'].map((k) => /* gold, silver, copper (pass 5 §6.4) */ h('label', {}, k.toUpperCase(), field(a, d.currency, k, 'int', { min: 0, class: 'n wide' })))));
   // the Background (data key "notes"): the shared text editor, read-only on a view-only sheet
   const notes = section(t('notes'), createEditor({ key: `bg:${a.id}`, value: d.notes, readOnly: a.perm === 'view', rows: 8,
@@ -1579,6 +1579,16 @@ function sheetView(a, { floating = false } = {}) {
     !floating && h('button', { class: 'quiet', onclick: () => { S.sheetId = null; renderPanel(); } }, '← ' + t('back')), h('p', { class: 'hint' }, t('viewOnly')),
     h('fieldset', { class: 'readonly', disabled: true }, head, res, stats, talents, spells, items, money, notes));
   return h('div', { class: 'sheet pad', 'data-sheet': a.id }, head, res, stats, talents, spells, items, money, notes, perms, gm);
+}
+/** Every element of a sheet (talent, spell, item) is deleted only after a confirmation (pass 5 §6.6). */
+const confirmDelThing = (name) => ask(t('confirmDelThing').replace('{name}', String(name ?? '').trim() || t('unnamed')));
+async function deleteFromSheet(a, key, el) {
+  if (!(await confirmDelThing(el.name))) return;
+  // the sheet may have been sent again while the question was open: remove it from the sheet as it is now
+  const live = actorById(a.id) ?? a, list = live.data[key];
+  let i = list.indexOf(el); if (i < 0 && el.id) i = list.findIndex((x) => x.id === el.id);
+  if (i < 0) return;
+  list.splice(i, 1); saveActor(live); renderPanel();
 }
 /** The sheet's modifier as it is now (picked button + free field), shown on every open sheet. */
 function showModifier() {

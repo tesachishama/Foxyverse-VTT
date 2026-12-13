@@ -46,7 +46,7 @@ function openMenu(e, title, entries) {
  * Returns the whole inventory block (equipment panel + item sections).
  */
 export function inventoryView(env) {
-  const { a, S, field, saveActor, rerender, compBtn, addMenu, rollButtons } = env;
+  const { a, S, field, saveActor, rerender, compBtn, addMenu, rollButtons, deleteItem } = env;
   const d = a.data, sys = S.system, lang = getLang(), items = d.items;
   const label = (sl) => slotLabel(sl, lang);
   const ik = (it) => it._k || it.id;
@@ -143,7 +143,7 @@ export function inventoryView(env) {
         it.type === 'armor' ? h('div', { class: 'line' }, h('label', {}, t('defP'), field(a, it, 'pdef', 'int', { min: 0, class: 'n' })), h('label', {}, t('defM'), field(a, it, 'mdef', 'int', { min: 0, class: 'n' }))) : null,
         exprRow(it),
         h('div', { class: 'line' }, typeSel, compBtn('item', it), h('span', { class: 'grow' }),
-          !locked && h('button', { class: 'danger', type: 'button', onclick: () => { items.splice(items.indexOf(it), 1); saveActor(a); rerender(); } }, t('del')))),
+          !locked && h('button', { class: 'danger', type: 'button', onclick: () => deleteItem(it) }, t('del')))), // after a confirmation (pass 5 §6.6)
       isOpen && h('div', { class: 'line lock-line' }, lockBtn));
   };
 
