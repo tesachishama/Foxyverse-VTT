@@ -2,6 +2,7 @@
   "id": "foxyverse",
   "name": "Foxyverse",
   "version": 1,
+  "moveSpeed": 6,
   "stats": [
     {
       "id": "constitution",

@@ -86,8 +86,12 @@ export function pathSamples(pts, step) {
   for (const d of [...marks].sort((a, b) => a - b)) out.push({ ...pointAlong(pts, d), d });
   return out;
 }
-/** How long the move's animation lasts: constant speed (about 12 cells a second), never more than a second. */
-export const animDuration = (pts, grid) => Math.min(1000, (pathLength(pts) / (grid || 70)) * 80);
+/**
+ * How long a move's animation lasts (ms): constant speed, the table's (cells a second, 6 by default), and never longer than 12 cells
+ * at that speed (2 s at 6 cells a second): the cap follows the speed.
+ */
+export const MOVE_SPEED = 6;
+export const animDuration = (pts, grid, speed = MOVE_SPEED) => { const v = Math.min(60, Math.max(0.5, Number(speed) || MOVE_SPEED)); return (Math.min(12, pathLength(pts) / (grid || 70)) / v) * 1000; };
 /** A path received from a client: at most MAX_PATH finite points, or null. */
 export function cleanPath(raw) {
   if (!Array.isArray(raw)) return null;

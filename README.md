@@ -420,6 +420,7 @@ Campaigns are matched **by name** (created when missing). A pack's compendium co
 
 ### System editor
 Forms for stats (id, label, aliases), character creation values, derived formulas (with a live result against the selected character), quick rolls, roll types, knowledge tiers and rules text, plus a raw JSON view.
+**Map**: the **token speed**, in cells a second (`moveSpeed`, 6 by default, 0.5 to 60): how fast tokens run along their way on every page; an animation never lasts longer than 12 cells at that speed (2 s at 6). Tables made before 0.6.0 get 6.
 **Bio labels**: the names of the bio fields (race, class, element, level) in French and English (`labels.bio.<field>.{fr,en}` in the JSON).
 The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are letters and underscores only. Defaults: max HP `con*(lvl+1)`, max mana `((int+foc)*3+lvl^2)/4`, favors `(lvl+1)%3`, actions `max(1, lvl\5) + agi\10 + bonact` (the minimum of 1 is on the level part: level 3 and agility 25 give 3).
 Tables made before 0.6.0 had `max(1, lvl\5 + agi\10) + bonact`: at the first start of 0.6.0 it becomes the new one in every table and saved system where it was **still exactly** that (an edited formula is never touched; the log names each table).

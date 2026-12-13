@@ -19,9 +19,13 @@ test('paths: blocked segment, length, cells (a diagonal step is one cell), point
   assert.ok(s.every((q, i) => !i || q.d > s[i - 1].d));
 });
 
-test('paths: the animation is quick and never lasts more than a second', () => {
-  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 500, y: 0 }], 100), 400); // 5 cells
-  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 100000, y: 0 }], 100), 1000);
+test('paths: the animation runs at the table speed and never lasts longer than 12 cells', () => {
+  // pass 5 §2.3: 6 cells a second by default (half the old speed), capped at 12 cells (2 s); the cap follows the table's speed
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 600, y: 0 }], 100), 1000); // 6 cells
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 100000, y: 0 }], 100), 2000);
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 600, y: 0 }], 100, 12), 500);
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 100000, y: 0 }], 100, 12), 1000);
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 300, y: 0 }], 100, 3), 1000);
 });
 
 test('paths: a drag keeps a waypoint only when the last one cannot see the new position; segments never cross a wall', () => {

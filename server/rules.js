@@ -1,6 +1,7 @@
 // Applies a system definition (system/foxyverse.json, editable in-app) to actors and rolls.
 import { evaluate, evaluateStatic, parseFormula, parseCommand, hasDice, norm, translate, FormulaError, defaultRng } from './engine.js';
 import { canonizeSlotToken } from '../public/slots.js';
+import { MOVE_SPEED } from '../public/walls.js';
 import { randomBytes } from 'node:crypto';
 
 const WORD = /^[a-z_]+$/;
@@ -108,7 +109,9 @@ export function validateSystem(raw) {
   const spellStat = (v, fallback) => { const n = norm(v ?? fallback); if (!statNames.has(n)) throw new Error(`spells: "${n}" is not a stat id or alias`); return n; };
   const spells = { armedStat: spellStat(raw.spells?.armedStat, 'foc'), unarmedStat: spellStat(raw.spells?.unarmedStat, 'int') };
   const rules = (raw.rules ?? []).slice(0, 100).map((r) => ({ title: str(r.title, 100), body: str(r.body, 20000) }));
-  return { id: norm(raw.id || 'custom'), name: str(raw.name || 'Custom system', 60), version: int(raw.version ?? 1, 0, 1e6), stats, character, spells, derived, quickRolls, rollTypes, knowledgeTiers: tiers, rules, labels: cleanLabels(raw.labels) };
+  // pass 5 §2.3: how fast tokens run along their way on the map, in cells a second (tables saved before have none: the default)
+  const sp = Number(raw.moveSpeed), moveSpeed = raw.moveSpeed != null && raw.moveSpeed !== '' && Number.isFinite(sp) ? Math.min(60, Math.max(0.5, Math.round(sp * 10) / 10)) : MOVE_SPEED;
+  return { id: norm(raw.id || 'custom'), name: str(raw.name || 'Custom system', 60), version: int(raw.version ?? 1, 0, 1e6), stats, character, spells, derived, quickRolls, rollTypes, knowledgeTiers: tiers, rules, labels: cleanLabels(raw.labels), moveSpeed };
 }
 
 // ---------------------------------------------------------------- actors
