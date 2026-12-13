@@ -486,3 +486,4 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 table.stats input.locked, .quick input.locked { opacity: .75; background: transparent; border-color: transparent; color: var(--blush); }
 .spell input.locked, .spell select.locked { opacity: .8; border-color: transparent; background: transparent; color: var(--blush); }
 .spell select.locked { appearance: none; -webkit-appearance: none; padding-right: 4px; }
+.tx-empty { justify-self: start; background: transparent; border: 1px dashed var(--line); color: var(--lilac); font-size: 12px; padding: 3px 10px; border-radius: 8px; cursor: text; } .tx-empty:hover { color: var(--blush); border-color: var(--lilac); }

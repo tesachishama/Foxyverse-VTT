@@ -1,6 +1,6 @@
 // The one text editor for long texts (ROADMAP 4 §5.1): a sheet's Background, private and shared notes, journal entries.
 // Read mode shows the text rendered (lib.js markdown(), roll buttons clickable); "✎ Edit" opens raw Markdown with a toolbar, "🔒 Save" saves
-// and goes back to reading. An empty text opens straight in edit mode. The editing rules themselves are pure, in textedit.js.
+// and goes back to reading. Every text starts locked, an empty one too (a small "✎ write" invitation opens it). The editing rules themselves are pure, in textedit.js.
 import { h, t, markdown, inline } from './lib.js';
 import { surround, prefixLines, enterInList, rollTag, insertAt, editorFollow } from './textedit.js';
 
@@ -17,7 +17,8 @@ export const dropEditor = (key) => states.delete(key);
 export function createEditor(o) {
   let value = String(o.value ?? '');
   let st = states.get(o.key);
-  if (!st) { st = { editing: !o.readOnly && !value.trim(), draft: null, base: null, meta: {}, auto: false }; states.set(o.key, st); if (st.editing) { st.base = value; st.auto = true; o.onEdit?.(st.meta); } }
+  // locked by default, even when empty (pass 5 §6.10): an empty text shows a small invitation with ✎ that opens it
+  if (!st) { st = { editing: false, draft: null, base: null, meta: {}, auto: false }; states.set(o.key, st); }
   else if (st.editing && !o.form && !o.readOnly) {
     // drawn again while editing, with a newer saved text: follow it unless something was typed (see editorFollow)
     const next = editorFollow(st, value);
@@ -29,9 +30,12 @@ export function createEditor(o) {
   const draw = () => root.replaceChildren(st.editing || o.form ? editView() : readView());
 
   function readView() {
+    const edit = () => { st.editing = true; st.auto = false; st.base = value; st.draft = value; o.onEdit?.(st.meta); draw(); focusSoon(); };
+    if (!value.trim()) return h('div', { class: 'tx-read' }, o.readOnly ? h('p', { class: 'hint' }, '—')
+      : h('button', { type: 'button', class: 'tx-empty', onclick: edit }, '✎ ' + (o.emptyHint ?? t('emptyTextEdit'))));
     return h('div', { class: 'tx-read' },
-      value.trim() ? markdown(value, o.onRoll ?? (() => {})) : h('p', { class: 'hint' }, o.readOnly ? '—' : t('emptyText')),
-      !o.readOnly && h('button', { type: 'button', class: 'quiet tx-toggle', onclick: () => { st.editing = true; st.auto = false; st.base = value; st.draft = value; o.onEdit?.(st.meta); draw(); focusSoon(); } }, '✎ ' + t('edit')));
+      markdown(value, o.onRoll ?? (() => {})),
+      !o.readOnly && h('button', { type: 'button', class: 'quiet tx-toggle', onclick: edit }, '✎ ' + t('edit')));
   }
 
   let ta;
@@ -73,7 +77,7 @@ export function createEditor(o) {
       bar, rollBox, ta,
       !o.form && h('div', { class: 'tx-actions' },
         h('button', { type: 'button', class: 'primary', onclick: save }, '🔒 ' + t('save')),
-        st.base != null && value.trim() && h('button', { type: 'button', class: 'quiet', onclick: () => { st.editing = false; st.draft = null; draw(); } }, t('cancel'))));
+        st.base != null && h('button', { type: 'button', class: 'quiet', onclick: () => { st.editing = false; st.draft = null; st.base = null; draw(); } }, t('cancel'))));
   }
 
   /** The roll button form: a type from the system, a formula, a label; the button is previewed and goes in at the caret. */
