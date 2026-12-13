@@ -8,7 +8,7 @@ import { openTokenCropper } from './tokencrop.js';
 import { onlyMentions, signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheetMatches, sortEntries, COMP_SORTS } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration } from './walls.js';
-import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
+import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
 import { dingStart, tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
 import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt, pastePositions } from './select.js';
@@ -528,13 +528,10 @@ function pumpKeyMoves(id) {
   const target = via ? { x: via.x + step.dx * sc.grid, y: via.y + step.dy * sc.grid } : { x, y };
   sendMove(tok, target.x, target.y, via ? { via: via.id } : {}).finally(() => { q.busy = false; pumpKeyMoves(id); });
 }
-/** A keyboard move a wall blocks: one of the token's ghosts (TP) that can make it, as { id (its cell), x, y }, or null. */
+/** A keyboard move a wall blocks: one of the token's ghosts (TP) that can make it, or null (public/tp.js ghostForStep). */
 function keyGhost(tok, sc, from, step) {
   if (anims.has(tok.id)) return null; // ghosts stand where the token stands: only once it is there
-  const ghosts = ghostsOf([{ ...tok, ...from }], sc.tps, sc.grid);
-  const g = ghosts.find((gh) => !moveBlocked(sc.walls, gh.x, gh.y, gh.x + step.dx * sc.grid, gh.y + step.dy * sc.grid)
-    && gh.x + step.dx * sc.grid >= 0 && gh.y + step.dy * sc.grid >= 0 && (!sc.width || gh.x + step.dx * sc.grid <= sc.width) && (!sc.height || gh.y + step.dy * sc.grid <= sc.height));
-  return g ? { id: g.to.id, x: g.x, y: g.y } : null;
+  return ghostForStep(sc, { ...tok, ...from }, step.dx * sc.grid, step.dy * sc.grid);
 }
 
 /**

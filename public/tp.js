@@ -1,4 +1,5 @@
 // Teleport cells (ROADMAP 2 §5). Pure functions (no DOM): shared by the map, the server and the tests.
+import { moveBlocked } from './walls.js';
 //
 // A TP cell is { id, x, y, group }: (x, y) is the centre of a grid cell; cells with the same group are linked (a group may hold more
 // than two cells). A token standing on a TP cell is copied, as a "ghost", onto every linked cell: the ghosts give the matching vision
@@ -54,4 +55,18 @@ export function tpGroups(tps) {
 export function newGroup(tps) {
   const used = new Set((tps || []).map((c) => c.group));
   for (let n = 1; ; n++) if (!used.has(String(n))) return String(n);
+}
+
+/**
+ * A keyboard move (dx, dy in pixels) that a wall blocks for the token at (x, y) (pass 5 §2.6): the first of its ghosts that can make it
+ * (inside the map, not blocked), as { id: the cell it starts from, x, y } (where the move starts), or null. Like picking up that ghost.
+ */
+export function ghostForStep(scene, tok, dx, dy) {
+  const w = scene.width || Infinity, h = scene.height || Infinity;
+  for (const g of ghostsOf([tok], scene.tps, scene.grid || 70)) {
+    const x = g.x + dx, y = g.y + dy;
+    if (x < 0 || y < 0 || x > w || y > h) continue;
+    if (!moveBlocked(scene.walls, g.x, g.y, x, y)) return { id: g.to.id, x: g.x, y: g.y };
+  }
+  return null;
 }
