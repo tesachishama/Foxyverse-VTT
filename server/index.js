@@ -698,7 +698,8 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   // way the token went ("path": its waypoints, without the start and the end): every segment is checked; one blocked segment refuses it all.
   const waypoints = body.path !== undefined && body.path !== null ? cleanPath(body.path) : [];
   if (!waypoints) throw bad('Bad path');
-  const way = n.x !== from.x || n.y !== from.y ? [from, ...waypoints, { x: n.x, y: n.y }] : null;
+  // a way that comes back where it started (pass 5 §2.5) is a move too: checked, animated, and it reveals what is seen on it
+  const way = n.x !== from.x || n.y !== from.y || waypoints.length ? [from, ...waypoints, { x: n.x, y: n.y }] : null;
   if (!gm && way && pathBlocked(jparse(sc?.walls, []).map(normWall), way)) {
     throw Object.assign(new HttpError(409, 'A wall is in the way'), { data: { token: tokenView(cur, user) } }); // the page snaps back to it
   }
