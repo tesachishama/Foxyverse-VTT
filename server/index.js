@@ -1003,24 +1003,34 @@ tbl('POST', '/chat/:id/reroll', 'player', ({ user, table, by, params, body: req 
   const msg = chatIn(user, table, params.id);
   const body = JSON.parse(msg.body);
   if (body.t !== 'roll') throw bad('Only rolls can be rerolled');
-  if (user.role !== 'gm' && msg.user_id !== user.id) throw forbidden();
-  const sys = getSystem(table.id);
+  const sys = getSystem(table.id), gm = user.role === 'gm';
   const actorRow = msg.actor_id ? inTable('actors', msg.actor_id, table.id) : null;
   const data = actorRow ? sanitizeActorData(JSON.parse(actorRow.data), sys) : null;
-  // A reroll always costs the rolling character a favor, GM included. Only a GM roll with no character is free,
-  // and the GM's "free reroll" button (ROADMAP 3 §1.7), which players cannot use.
+  // A reroll always costs a favor. The GM: the rolling character's (a GM roll with no character is free), or nothing with the GM's
+  // "free reroll" (ROADMAP 3 §1.7), which players cannot use. A player: their own roll's character; otherwise (someone else's roll, or a
+  // roll with no character: pass 5 §5.3) the sheet of the token they selected, if they may edit it. Nothing is spent when it fails.
   const free = req.free === true;
-  if (free && user.role !== 'gm') throw forbidden('Only the GM rerolls without a favor');
-  if (free) { /* nothing to pay */ } else if (actorRow) {
-    if (data.fav.cur < 1) throw bad('No favor left');
-    data.fav.cur -= 1;
-  } else if (user.role !== 'gm') throw bad('No character on this roll to pay the favor');
+  if (free && !gm) throw forbidden('Only the GM rerolls without a favor');
+  let payer = null; // { row, data }
+  if (free) { /* nothing to pay */ } else if (gm) { if (actorRow) payer = { row: actorRow, data }; }
+  else if (msg.user_id === user.id && actorRow && canEditActor(user, actorRow)) payer = { row: actorRow, data };
+  else {
+    const tok = req.payerTokenId != null ? tokenInTable(req.payerTokenId, table.id) : null;
+    const row = tok && !tok.hidden && tok.actor_id ? getRow('actors', tok.actor_id) : null;
+    if (!tok) throw bad('Select one of your tokens: its sheet pays the favor');
+    if (!row || !canEditActor(user, row)) throw forbidden('The favor must come from a sheet you can edit');
+    payer = { row, data: row.id === actorRow?.id ? data : sanitizeActorData(JSON.parse(row.data), sys) };
+  }
+  if (payer) {
+    if (payer.data.fav.cur < 1) throw bad(`No favor left (${payer.row.name})`);
+    payer.data.fav.cur -= 1;
+  }
   const result = executeRoll(sys, body.cmd, data);
   // the first result stays on the card, struck through (pass 5 §4.4)
   const original = body.original ?? body.results.map((r) => ({ total: r.total, ...(r.outcome ? { outcome: r.outcome } : {}) }));
   const next = { ...body, ...result, original, rerolls: (body.rerolls ?? 0) + 1, freeRerolls: (body.freeRerolls ?? 0) + (free ? 1 : 0), history: [...(body.history ?? []), body.sum], applied: [] };
   db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(next), msg.id);
-  if (actorRow && !free) { db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(data), now(), actorRow.id); pushActor(getRow('actors', actorRow.id), by); }
+  if (payer) { db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(payer.data), now(), payer.row.id); pushActor(getRow('actors', payer.row.id), by); }
   const row = getRow('chat', msg.id); pushChat(row);
   return chatView(row, user);
 });

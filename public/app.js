@@ -1293,7 +1293,7 @@ function rollCard(m, b, del, cont = false) {
     b.count > 1 && h('div', { class: 'sum' }, 'Σ ', b.sum),
     b.spell && spellFx(m, b), // success or failure, the spell's effect and its roll buttons
     h('div', { class: 'roll-actions' },
-      (mine || isGM()) && h('button', { onclick: guard(() => api('POST', `/chat/${m.id}/reroll`)) }, '↻ ' + t('reroll')),
+      h('button', { title: isGM() || (mine && ownsActor) ? '' : t('favorFromTokenHint'), onclick: rerollWithFavor(m, mine && ownsActor) }, '↻ ' + t('reroll')),
       isGM() && h('button', { title: t('freeRerollHint'), onclick: guard(() => api('POST', `/chat/${m.id}/reroll`, { free: true })) }, '↻ ' + t('freeReroll')),
       ['damage', 'heal', 'theal', 'mana'].includes(b.kind) && (isGM() || canTargetSelection() || (ownsActor && b.kind !== 'damage')) && [
         h('button', { class: 'primary', onclick: applyRoll(m) }, t('apply') + (S.selected.size ? ` (${S.selected.size})` : '')), applyOptions(m)]),
@@ -1301,6 +1301,19 @@ function rollCard(m, b, del, cont = false) {
       a.id && !a.undone && actorById(a.actorId)?.perm === 'edit' && // the server checks it too: players undo on their own sheets only
         h('button', { class: 'undo', title: t('undoApply'), onclick: guard(() => api('POST', `/chat/${m.id}/undo`, { entryId: a.id })) }, '↶'))));
 }
+/**
+ * Reroll for a favor (pass 5 §5.3). Your own roll: its character pays. Someone else's roll (or one with no character): the sheet of the
+ * token you selected pays, if you may edit it; otherwise a clear message and nothing is spent (the server checks it too).
+ */
+const rerollWithFavor = (m, ownPays) => guard(async () => {
+  if (isGM() || ownPays) return api('POST', `/chat/${m.id}/reroll`);
+  const sel = [...S.selected].map((id) => S.tokens.find((x) => x.id === id)).filter(Boolean);
+  if (sel.length !== 1) return toast(t(sel.length ? 'favorOneToken' : 'favorNeedsToken'));
+  const a = sel[0].actorId && actorById(sel[0].actorId);
+  if (!a || a.perm !== 'edit') return toast(t('favorNotYours'));
+  if ((a.data.fav?.cur ?? 0) < 1) return toast(t('favorNone').replace('{name}', a.name));
+  await api('POST', `/chat/${m.id}/reroll`, { payerTokenId: sel[0].id });
+});
 /** A rerolled card shows the first result, struck through and small (pass 5 §4.4); cards rerolled before only kept the first sum. */
 function wasResult(b, i) {
   if (!b.rerolls) return null;

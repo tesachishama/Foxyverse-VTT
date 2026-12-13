@@ -96,7 +96,7 @@ test('full session: table, player slot, sheet rights, rolls, apply, undo, favor,
   assert.equal((await pip('GET', '/state')).body.actors[0].data.fav.cur, 1);
   assert.equal((await pip('POST', `/chat/${roll.body.id}/reroll`)).status, 200);
   assert.equal((await pip('POST', `/chat/${roll.body.id}/reroll`)).status, 400); // none left
-  assert.equal((await quill('POST', `/chat/${roll.body.id}/reroll`)).status, 403); // not their roll
+  assert.equal((await quill('POST', `/chat/${roll.body.id}/reroll`)).status, 400); // not their roll: they must select one of their tokens to pay (pass 5 §5.3)
   assert.equal((await gm('POST', `/chat/${roll.body.id}/reroll`)).status, 400);  // the GM pays a favor too: none left
   assert.equal((await gm('POST', `/chat/${dmg.body.id}/reroll`)).status, 200);  // a GM roll with no character is free
 

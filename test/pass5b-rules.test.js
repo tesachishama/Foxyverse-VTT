@@ -26,3 +26,19 @@ test('5.2 anyone applies with a multiplier and "ignore defenses", only on tokens
   const zero = (await pip('POST', `/chat/${roll.id}/apply`, { tokenIds: [heroTok.id], mult: 0 })).body;
   assert.equal(zero.body.applied.at(-1).dealt, 0);
 });
+
+test('5.3 a favor on someone else\'s roll: taken from the selected token\'s sheet if the player may edit it; otherwise nothing is spent', async () => {
+  const roll = (await gm('POST', '/chat', { text: '/roll 1d20' })).body;
+  const favs = async (id) => (await gm('GET', '/state')).body.actors.find((a) => a.id === id).data.fav.cur;
+  const h0 = await favs(hero.id), o0 = await favs(other.id);
+  assert.ok(h0 >= 1);
+  assert.equal((await pip('POST', `/chat/${roll.id}/reroll`, {})).status, 400); // no token selected
+  assert.equal((await pip('POST', `/chat/${roll.id}/reroll`, { payerTokenId: otherTok.id })).status, 403); // not theirs
+  assert.equal(await favs(hero.id), h0); assert.equal(await favs(other.id), o0);
+  const r = await pip('POST', `/chat/${roll.id}/reroll`, { payerTokenId: heroTok.id });
+  assert.equal(r.status, 200); assert.equal(r.body.body.rerolls, 1);
+  assert.equal(await favs(hero.id), h0 - 1); assert.equal(await favs(other.id), o0);
+  // the player's own roll as Hero: Hero pays, no token needed
+  const own = (await pip('POST', '/chat', { text: '/roll 1d20', actorId: hero.id })).body;
+  assert.equal((await pip('POST', `/chat/${own.id}/reroll`, {})).status, h0 - 1 >= 1 ? 200 : 400);
+});
