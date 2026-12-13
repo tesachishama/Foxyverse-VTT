@@ -182,10 +182,10 @@ export function createMap(canvas, hooks) {
       ctx.stroke();
     }
 
-    const fogged = fogOn && !godView, own = (t) => fogged && st.viewerIds.has(t.id);
+    const fogged = fogOn && !godView, own = (t) => fogged && st.viewerIds.has(t.id), seen = tokenSeen(st, vis);
     for (const t of tokens) {
       if (own(t)) continue; // drawn above the fog, below
-      if (fogged && !vis.canSee(t.x, t.y)) continue;
+      if (!seen(t)) continue;
       drawToken(scene, t, selected.has(t.id));
     }
     ctx.restore();
@@ -371,11 +371,20 @@ export function createMap(canvas, hooks) {
   }
 
   // ---------------------------------------------------------------- input
+  /** Does this page see token t (drawn, under the pointer)? Everything without fog or for the GM's own view; else its own tokens and what its vision reaches. */
+  function tokenSeen(st, vis) {
+    const scene = st.scene, fogged = scene?.fog && !(st.gm && !st.playerView);
+    if (!fogged) return () => true;
+    const v = vis ?? vision(scene, st);
+    return (t) => st.viewerIds.has(t.id) || v.canSee(t.x, t.y);
+  }
+  /** The token under the pointer, among those this page sees: an unseen token never changes the pointer nor takes a click. */
   function hitToken(px, py) {
-    const { scene, tokens } = hooks.state(); if (!scene) return null;
-    const p = toWorld(px, py);
+    const st = hooks.state(), { scene, tokens } = st; if (!scene) return null;
+    const p = toWorld(px, py), seen = tokenSeen(st);
     for (let i = tokens.length - 1; i >= 0; i--) {
       const t = tokens[i], r = (t.size * scene.grid * 0.92) / 2;
+      if (!seen(t)) continue;
       if (Math.hypot(p.x - t.x, p.y - t.y) <= r) return t;
     }
     return null;

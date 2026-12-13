@@ -339,7 +339,7 @@ Wall ends are magnetic by default so corners close cleanly. **Undo** with the bu
 * **Vision (V):** what the viewing tokens see, each within its `vision` radius (cells; **0 = no vision**, 100 by default) and stopped by walls that block sight. Lights do not extend vision, and vision does not light anything.
 * **What a player sees:** in a dark scene, **V ∩ L**; in a lit scene, V. A token with **darkvision** (sheet toggle) sees its whole V without light, but what lies outside L is shown in **black and white**.
 * **Whose eyes:** the player's tokens in *Edit* (alive). Tokens they can only *View* count too when the scene has **Shared vision** (box next to *Darkness*), or automatically while the player has no living token in *Edit* on the scene.
-  A token with **Shares its sight** gives its vision to everyone (the GM's override). Dead tokens see nothing. A player always sees their own tokens, even in the dark (not the map around them).
+  A token with **Shares its sight** gives its vision to everyone (the GM's override). Dead tokens see nothing. A player always sees their own tokens, even in the dark (not the map around them). A token a player does not see never changes the pointer and takes no click.
 * **Moving reveals nothing until the server accepts it:** during a drag (free or step by step) a player's vision stays where the token started, and the token being moved
   gives no vision. Once the move is accepted, the vision follows the token **along its way**, cell by cell, and everything seen on the way goes into the exploration memory.
   A refused move reveals nothing. The GM is not concerned. Ghosts standing on TP cells still give their vision; a ghost being dragged gives none.
