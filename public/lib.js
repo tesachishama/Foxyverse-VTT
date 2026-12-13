@@ -82,6 +82,7 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    passiveHint: "Passif, en demi-points (deux entraînements = un point) ; le total est arrondi à l'inférieur",
     bioExists: "Ce champ existe déjà", bioLevelLocked: "Le niveau sert dans les formules (lvl) : il peut être renommé, pas supprimé",
     resetFavors: "Réinitialiser les faveurs", resetFavorsHint: "Remet les faveurs de tous les PJ et PNJ de la table à leur maximum", confirmResetFavors: "Remettre les faveurs de tous les PJ et PNJ de la table à leur maximum ?", favorsReset: "Faveurs remises au maximum ({n} fiches)",
     favorFromTokenHint: "La faveur est prise sur la fiche du token sélectionné (une fiche que tu peux modifier)", favorNeedsToken: "Sélectionne d'abord un de tes tokens : sa fiche paie la faveur. Rien n'a été dépensé.", favorOneToken: "Sélectionne un seul token pour payer la faveur. Rien n'a été dépensé.", favorNotYours: "Ce token n'est pas à toi : la faveur doit venir d'une fiche que tu peux modifier. Rien n'a été dépensé.", favorNone: "{name} n'a plus de faveur. Rien n'a été dépensé.",
@@ -269,6 +270,7 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    passiveHint: "Passive, in half points (two trainings = one point); the total is rounded down",
     bioExists: "This field already exists", bioLevelLocked: "The level feeds the formulas (lvl): it can be renamed, not deleted",
     resetFavors: "Reset favors", resetFavorsHint: "Puts the favors of every PC and NPC of the table back to their maximum", confirmResetFavors: "Put the favors of every PC and NPC of the table back to their maximum?", favorsReset: "Favors back to their maximum ({n} sheets)",
     favorFromTokenHint: "The favor comes from the sheet of the selected token (a sheet you can edit)", favorNeedsToken: "Select one of your tokens first: its sheet pays the favor. Nothing was spent.", favorOneToken: "Select a single token to pay the favor. Nothing was spent.", favorNotYours: "This token is not yours: the favor must come from a sheet you can edit. Nothing was spent.", favorNone: "{name} has no favor left. Nothing was spent.",

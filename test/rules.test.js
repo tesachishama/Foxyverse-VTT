@@ -268,3 +268,14 @@ test('pass 5 §5.5 bio fields: added, renamed, deleted; level stays; deleted val
   assert.deepEqual(formulaUses(validateSystem({ ...base, derived: [...base.derived, { id: 'x', formula: 'race + 1' }] }), 'race'), ['derived x']);
   assert.deepEqual(formulaUses(next, 'race'), []);
 });
+
+test('pass 5 §5.6 passives in half points: kept as halves, the stat total rounded down', () => {
+  const sys = validateSystem(JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8')));
+  const d = sanitizeActorData({ stats: { strength: { base: 10, passive: 1.5 }, agility: { base: 10, passive: '0,5' }, focus: { base: 10, passive: 1.3 }, social: { base: 10, passive: -0.5 } } }, sys);
+  assert.equal(d.stats.strength.passive, 1.5); assert.equal(d.stats.agility.passive, 0.5); assert.equal(d.stats.focus.passive, 1.5);
+  const c = actorContext(sys, d);
+  assert.equal(c.stats.strength.total, 11); assert.equal(c.stats.agility.total, 10); assert.equal(c.stats.social.total, 9);
+  assert.equal(c.vars.str, 11);
+  d.stats.agility.passive = 1;
+  assert.equal(actorContext(sys, d).stats.agility.total, 11); // the second half point makes one
+});

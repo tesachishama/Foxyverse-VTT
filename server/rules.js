@@ -57,6 +57,8 @@ const manualValue = (data, key) => (data?.manual?.on && data.manual[key] != null
 const newId = () => randomBytes(4).toString('hex');
 const int = (v, lo = -1e6, hi = 1e6) => Math.min(hi, Math.max(lo, Math.trunc(Number(v)) || 0));
 const str = (v, n = 200) => String(v ?? '').slice(0, n);
+/** A number in half points (pass 5 §5.6: two trainings make a point), within bounds. */
+const half = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round((Number(String(v ?? '').replace(',', '.')) || 0) * 2) / 2));
 /** One item per slot: when several claim the same slot the first keeps it ("other" can hold any number). */
 function dedupeSlots(items) {
   const taken = new Set();
@@ -194,7 +196,7 @@ export function followMax(before, after, data) {
 export function sanitizeActorData(raw, sys) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const stats = {};
-  sys.stats.forEach((s) => { stats[s.id] = { base: int(r.stats?.[s.id]?.base ?? sys.character.baseStat, 0, 999), passive: int(r.stats?.[s.id]?.passive, -999, 999) }; });
+  sys.stats.forEach((s) => { stats[s.id] = { base: int(r.stats?.[s.id]?.base ?? sys.character.baseStat, 0, 999), passive: half(r.stats?.[s.id]?.passive, -999, 999) }; }); // passives in half points (pass 5 §5.6)
   const list = (a, fn) => (Array.isArray(a) ? a.slice(0, 200).map(fn) : []);
   const statIds = new Set(sys.stats.map((s) => s.id));
   return {
@@ -248,7 +250,7 @@ export function actorContext(sys, data) {
   for (const s of sys.stats) {
     const base = Number(data.stats?.[s.id]?.base) || 0, passive = Number(data.stats?.[s.id]?.passive) || 0;
     const item = equipped.reduce((a, i) => a + (Number(i.bonuses?.[s.id]) || 0), 0);
-    stats[s.id] = { base, passive, item, total: base + passive + item };
+    stats[s.id] = { base, passive, item, total: Math.floor(base + passive + item) }; // a half point counts once there are two
     setAll(vars, [s.id, ...s.aliases], stats[s.id].total);
   }
   const pdef = manualValue(data, 'pdef') ?? equipped.reduce((a, i) => a + (Number(i.pdef) || 0), 0);

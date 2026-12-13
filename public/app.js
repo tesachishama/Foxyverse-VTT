@@ -1392,7 +1392,7 @@ function field(a, obj, key, kind = 'text', attrs = {}) {
   if (kind === 'bool') return h('input', { type: 'checkbox', checked: !!obj[key], onchange: (e) => { obj[key] = e.target.checked; saveActor(a); } });
   const tag = kind === 'area' ? 'textarea' : 'input';
   const props = { ...attrs, value: obj[key] ?? '', oninput: (e) => { obj[key] = kind === 'int' ? Number(e.target.value) || 0 : e.target.value; saveActor(a); } };
-  if (tag === 'input') Object.assign(props, kind === 'int' ? { type: 'number', step: 1 } : { type: 'text' });
+  if (tag === 'input') Object.assign(props, kind === 'int' ? { type: 'number', step: attrs.step ?? 1 } : { type: 'text' });
   return h(tag, props);
 }
 const statIndex = () => { const m = new Map(); for (const s of S.system.stats) [s.id, ...s.aliases].forEach((n) => m.set(n, s.id)); return m; };
@@ -1511,7 +1511,7 @@ function sheetView(a, { floating = false } = {}) {
   const rows = sys.stats.map((s) => h('tr', {},
     h('td', {}, rollBtn(s.id, s.label)),
     h('td', {}, num(d.stats[s.id], 'base')), h('td', { class: 'dim' }, C(a, `stats.${s.id}.item`)),
-    h('td', {}, num(d.stats[s.id], 'passive', -999)), h('td', { class: 'tot' }, C(a, `stats.${s.id}.total`))));
+    h('td', {}, field(a, d.stats[s.id], 'passive', 'int', { min: -999, step: 0.5, class: 'n', title: t('passiveHint') })), h('td', { class: 'tot' }, C(a, `stats.${s.id}.total`))));
   const stats = section(t('modifier'), h('div', {},
     h('div', { class: 'mod-row' }, modInput,
       // pass 5 §5.1: a bonus row and a malus row, one button at a time (a second click turns it off), reset after a roll
