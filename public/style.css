@@ -469,3 +469,4 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 .die-hist .col { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; text-align: center; }
 .die-hist .col i { display: block; background: var(--lilac); border-radius: 3px 3px 0 0; min-height: 1px; }
 .die-hist .col span { font-size: 9px; color: var(--lilac); }
+.mod-label { display: grid; gap: 2px; font-size: 12px; color: var(--lilac); } .mod-label input.mod { font-size: 14px; }

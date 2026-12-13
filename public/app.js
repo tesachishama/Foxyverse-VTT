@@ -1514,8 +1514,8 @@ function sheetView(a, { floating = false } = {}) {
     h('td', {}, rollBtn(s.id, s.label)),
     h('td', {}, num(d.stats[s.id], 'base')), h('td', { class: 'dim' }, C(a, `stats.${s.id}.item`)),
     h('td', {}, field(a, d.stats[s.id], 'passive', 'int', { min: -999, step: 0.5, class: 'n', title: t('passiveHint') })), h('td', { class: 'tot' }, C(a, `stats.${s.id}.total`))));
-  const stats = section(t('modifier'), h('div', {},
-    h('div', { class: 'mod-row' }, modInput,
+  const stats = section(t('statsTitle'), h('div', {},
+    h('div', { class: 'mod-row' }, h('label', { class: 'mod-label' }, t('modifier'), modInput),
       // pass 5 §5.1: a bonus row and a malus row, one button at a time (a second click turns it off), reset after a roll
       h('span', { class: 'mod-steps' }, [['bonus', MOD_BONUS], ['malus', MOD_MALUS]].map(([kind, steps]) => h('span', { class: 'mod-line ' + kind, title: t(kind === 'bonus' ? 'modBonusHint' : 'modMalusHint') },
         steps.map((n) => h('button', { type: 'button', class: 'step' + (S.rollStep === n ? ' on' : ''), 'data-step': n, 'aria-pressed': String(S.rollStep === n),
