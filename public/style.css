@@ -431,3 +431,7 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 .yt-job.error { color: var(--bad); } .yt-job.done { color: var(--ok); }
 .badge.live { color: var(--ok); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; font-size: 11px; }
 .ytdlp { font-size: 12px; }
+
+/* pass 5 §4.1: the top of the chat (older messages, or its very start) */
+.chat-list .older { display: block; margin: 4px auto 8px; font-size: calc(12px * var(--chat-scale, 1)); }
+.chat-list .chat-start { text-align: center; font-size: calc(11px * var(--chat-scale, 1)); margin: 4px 0 8px; }

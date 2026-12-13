@@ -243,7 +243,7 @@ async function mapEditor(id) {
 async function loadState() {
   const st = await api('GET', '/state');
   Object.assign(S, { me: st.me, table: st.table, users: st.users, system: st.system, scene: st.scene, scenes: st.scenes, tokens: st.tokens, actors: st.actors, chat: st.chat,
-    sounds: st.sounds, playing: st.playing, journals: st.journals, compendium: st.compendium, npcs: st.npcs ?? [], timeOffset: st.serverTime - Date.now() });
+    chatMore: !!st.chatMore, sounds: st.sounds, playing: st.playing, journals: st.journals, compendium: st.compendium, npcs: st.npcs ?? [], timeOffset: st.serverTime - Date.now() });
   if (st.me.role === 'gm' && !S.scenes.some((x) => x.id === S.viewId)) S.viewId = st.scene?.id ?? S.scenes[0]?.id ?? null;
   if (audio) { audio.stopAll(); audio.sync(S.playing, S.sounds); }
   setKnownRollTypes(S.system);
@@ -338,7 +338,6 @@ function onEvent(ev) {
   if (type === 'chat') {
     const fresh = op !== 'delete' && !S.chat.some((m) => m.id === data.id);
     if (op === 'delete') remove(S.chat, data.id); else upsert(S.chat, data);
-    if (S.chat.length > 300) S.chat.splice(0, S.chat.length - 300);
     renderChat();
     if (fresh) bubble(data);
     if (fresh && data.userId !== S.me?.id) ding(); // someone else's new message
@@ -1051,7 +1050,7 @@ function peekChat() {
 // ------------------------------------------------------------------ chat
 function buildChat() {
   chatList = h('div', { class: 'chat-list' });
-  chatList.addEventListener('scroll', () => { if (chatList.clientHeight) chatList._scroll = chatScroll(chatList); }, { passive: true }); // the last place it was read at
+  chatList.addEventListener('scroll', () => { if (chatList.clientHeight) { chatList._scroll = chatScroll(chatList); if (chatList.scrollTop < 80) loadOlderChat(); } }, { passive: true }); // the last place it was read at; near the top: older messages
   chatWho = h('select', { class: 'who', title: t('speakingAs'), onchange: (e) => { S.actorId = Number(e.target.value) || null; localStorage.setItem('speakAs', S.actorId ?? ''); } });
   chatInput = h('textarea', { class: 'chat-input', rows: 1, placeholder: isGM() ? t('chatHintGm') : t('chatHint'), maxlength: 6000 });
   const sugg = h('div', { class: 'suggest hidden' });
@@ -1112,7 +1111,8 @@ function chatTools() {
   } }, chatPrefs.sound ? '🔔' : '🔕');
   return h('span', { class: 'chat-tools' },
     h('button', { class: 'quiet', title: t('chatSmaller'), 'aria-label': t('chatSmaller'), onclick: step(-1) }, 'A−'),
-    h('button', { class: 'quiet', title: t('chatBigger'), 'aria-label': t('chatBigger'), onclick: step(1) }, 'A+'), bell);
+    h('button', { class: 'quiet', title: t('chatBigger'), 'aria-label': t('chatBigger'), onclick: step(1) }, 'A+'), bell,
+    isGM() && !S.mapMode && h('a', { class: 'button quiet', href: `/admin/api/t/${ROUTE.slug}/chat/export`, download: '', title: t('chatExportHint'), 'aria-label': t('chatExportHint') }, '⇩'));
 }
 /**
  * A short soft "ding", made on the spot (no sound file), for every message from someone else. Dings that come close together (several
@@ -1164,6 +1164,21 @@ function renderChatWho() {
   chatWho.replaceChildren(h('option', { value: '' }, t('noChar')), ...S.actors.filter((a) => a.perm === 'edit').map((a) => h('option', { value: a.id }, a.name)));
   chatWho.value = S.actorId ?? '';
 }
+/** Scrolled up to the top: the older messages, by pages, down to the very first (pass 5 §4.1). What was on screen stays where it was. */
+let loadingOlder = false;
+const loadOlderChat = guard(async () => {
+  if (loadingOlder || !S.chatMore || !S.chat.length) return;
+  loadingOlder = true;
+  try {
+    const r = await api('GET', `/chat?before=${S.chat[0].id}`);
+    const have = new Set(S.chat.map((m) => m.id)), older = r.messages.filter((m) => !have.has(m.id));
+    S.chatMore = r.more;
+    if (!older.length) return;
+    const fromBottom = chatList.scrollHeight - chatList.scrollTop;
+    S.chat.unshift(...older); renderChat();
+    chatList.scrollTop = chatList.scrollHeight - fromBottom;
+  } finally { loadingOlder = false; }
+});
 const doRoll = guard(async (text, actorId = S.actorId, extra = {}) => {
   const m = await api('POST', '/chat', { text, actorId, ...extra });
   upsert(S.chat, m); renderChat();
@@ -1173,7 +1188,8 @@ const sameSpeaker = (a, b) => !!a && !!b && a.userId === b.userId && (a.actorId 
   && ['text', 'roll'].includes(a.body.t) && ['text', 'roll'].includes(b.body.t) && Math.abs((b.ts ?? 0) - (a.ts ?? 0)) < 300_000;
 function renderChat() {
   const stick = chatAtBottom(chatList);
-  chatList.replaceChildren(...S.chat.map((m, i) => msgNode(m, sameSpeaker(S.chat[i - 1], m))));
+  chatList.replaceChildren(S.chatMore ? h('button', { class: 'quiet older', onclick: loadOlderChat }, t('olderMessages')) : S.chat.length > 0 && h('div', { class: 'chat-start dim' }, t('chatStart')),
+    ...S.chat.map((m, i) => msgNode(m, sameSpeaker(S.chat[i - 1], m))));
   if (stick) chatList.scrollTop = chatList.scrollHeight;
   clampFx();
 }

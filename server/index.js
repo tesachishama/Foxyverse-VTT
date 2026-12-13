@@ -437,7 +437,7 @@ admin('POST', '/upload-url', handleUploadUrl);
 tbl('GET', '/state', 'player', ({ user, table }) => {
   const gm = user.role === 'gm';
   const scene = db.prepare('SELECT * FROM scenes WHERE active = 1 AND table_id = ?').get(table.id);
-  const chat = db.prepare('SELECT * FROM chat WHERE table_id = ? ORDER BY id DESC LIMIT 200').all(table.id).filter((m) => canSeeChat(user, m)).reverse().slice(-100);
+  const chat = chatPage(user, table, Infinity, CHAT_PAGE * 2);
   return {
     me: user, table: tableView(table),
     users: slotsOf(table.id).map(slotView),
@@ -453,8 +453,37 @@ tbl('GET', '/state', 'player', ({ user, table }) => {
     compendium: (() => { const names = gm ? null : namesSeenBy(user, table.id); return db.prepare('SELECT * FROM compendium WHERE table_id = ? ORDER BY kind, name COLLATE NOCASE').all(table.id).filter((c) => canSeeComp(user, c, names)).map((c) => compView(c, user)); })(),
     npcs: npcsOf(table.id, user),
     actors: db.prepare('SELECT * FROM actors WHERE table_id = ? ORDER BY name').all(table.id).filter((a) => canSeeActor(user, a)).map((a) => actorView(a, user)),
-    chat: chat.map((m) => chatView(m, user)),
+    chat: chat.list.map((m) => chatView(m, user)), chatMore: chat.more, // older messages: GET /chat?before=<id> (pass 5 §4.1)
   };
+});
+// ---- the chat's history (pass 5 §4.1): nothing is ever deleted but by the GM; the page loads the last messages, then older ones by pages
+// as the reader scrolls up, down to the very first.
+const CHAT_PAGE = 50;
+/** Up to n messages u may see, older than message id "before", oldest first; more: are there older ones still? */
+function chatPage(u, table, before, n) {
+  const out = []; let cursor = Number.isFinite(before) ? before : Number.MAX_SAFE_INTEGER;
+  for (;;) { // whispers to the GM are skipped for players: read by chunks until the page is full
+    const rows = db.prepare('SELECT * FROM chat WHERE table_id = ? AND id < ? ORDER BY id DESC LIMIT ?').all(table.id, cursor, n * 2);
+    for (const m of rows) { if (canSeeChat(u, m)) out.push(m); if (out.length > n) break; }
+    if (out.length > n || rows.length < n * 2) break;
+    cursor = rows[rows.length - 1].id;
+  }
+  return { list: out.slice(0, n).reverse(), more: out.length > n };
+}
+tbl('GET', '/chat', 'player', ({ user, table, url }) => {
+  const before = Number(url.searchParams.get('before')), n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || CHAT_PAGE));
+  const page = chatPage(user, table, Number.isSafeInteger(before) && before > 0 ? before : Infinity, n);
+  return { messages: page.list.map((m) => chatView(m, user)), more: page.more };
+});
+// The GM downloads the whole history as JSON, with the real names (like the table backup); players cannot (GM door only).
+tbl('GET', '/chat/export', 'gm', ({ res, table }) => {
+  const messages = db.prepare('SELECT * FROM chat WHERE table_id = ? ORDER BY id').all(table.id).map((m) => {
+    const v = chatView(m, GM);
+    return { id: v.id, ts: v.ts, date: new Date(v.ts).toISOString(), user: v.byGm ? GM.name : v.userName, actorId: v.actorId, actor: v.actorId ? getRow('actors', v.actorId)?.name ?? null : null, whisper: v.whisper, body: v.body };
+  });
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${table.slug}-chat-${new Date().toISOString().slice(0, 10)}.json"`, 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify({ table: table.name, exported: new Date().toISOString(), count: messages.length, messages }, null, 1));
+  return STREAM;
 });
 tbl('GET', '/events', 'player', ({ res, user, table, by }) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
@@ -1662,7 +1691,7 @@ function importTable(d, { name, slug }) {
       db.prepare('UPDATE tokens SET z = ?, hpbar = ? WHERE id = (SELECT max(id) FROM tokens)').run(num(t?.z, 0), t?.hpbar === 'all' ? 'all' : 'gm');
     }
     const remapActor = (id) => (id == null ? null : actorMap.get(id) ?? null);
-    for (const m of list(d.chat).slice(-5000)) {
+    for (const m of list(d.chat)) { // the whole history (pass 5 §4.1: no more limit of 5000)
       const body = m?.body && typeof m.body === 'object' ? structuredClone(m.body) : { t: 'info', text: '' };
       for (const p of list(body.parts)) if (p && 'actorId' in p) p.actorId = remapActor(p.actorId);
       for (const a of list(body.applied)) if (a && 'actorId' in a) a.actorId = remapActor(a.actorId);
