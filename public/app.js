@@ -829,6 +829,7 @@ function enterTab(id) { if (id === 'system') S.draft = null; if (id === 'comp') 
 /** Show a tab: bring its floating window to the front, or make it the docked one. */
 function openTab(id) {
   if (floats.has(id)) { enterTab(id); renderPanel(id); raiseFloat(id); return; }
+  if (dockFolded()) return popOut(id); // the left side is folded: the tab opens in a window (pass 5 §6.13)
   S.tab = id; enterTab(id); renderDock();
 }
 function renderDock() {
@@ -844,6 +845,7 @@ function renderDock() {
     })),
     panelEl, footEl);
   renderPanel(); renderFoot();
+  if (sideModes.dock === 'dynamic') paneOf('dock')?.querySelector(':scope > .strip')?.replaceWith(dockStrip()); // which tabs float
 }
 const PANELS = () => ({ stats: statsPanel, map: mapPanel, sheets: sheetsPanel, notes: notesPanel, journal: journalPanel, rules: rulesPanel, table: tablePanel, sound: soundPanel, comp: compPanel, system: systemPanel });
 /** Is this tab on screen (docked or floating)? */
@@ -964,14 +966,28 @@ addEventListener('resize', debounce(() => { for (const { win } of floats.values(
 const sideModes = { chat: 'pinned', dock: 'pinned' };
 for (const k of Object.keys(sideModes)) { try { if (localStorage.getItem(k + 'Mode') === 'dynamic') sideModes[k] = 'dynamic'; } catch { /* no storage: pinned */ } }
 const paneOf = (key) => (key === 'chat' ? chatPane : dockPane);
+function setSideMode(key, mode) {
+  sideModes[key] = mode;
+  try { localStorage.setItem(key + 'Mode', mode); } catch { /* private window */ }
+  mountSide(key);
+}
 function sideToggle(key) {
   const pinned = sideModes[key] === 'pinned';
-  return h('button', { class: 'quiet side-toggle', title: t(pinned ? 'paneToDynamic' : 'paneToPinned'), onclick: () => {
-    sideModes[key] = pinned ? 'dynamic' : 'pinned';
-    try { localStorage.setItem(key + 'Mode', sideModes[key]); } catch { /* private window */ }
-    mountSide(key);
-  } }, pinned ? (key === 'chat' ? '»' : '«') : '📌');
+  return h('button', { class: 'quiet side-toggle', title: t(pinned ? (key === 'dock' ? 'dockFold' : 'paneToDynamic') : 'paneToPinned'), onclick: () => setSideMode(key, pinned ? 'dynamic' : 'pinned') },
+    pinned ? (key === 'chat' ? '»' : '«') : '📌');
 }
+/**
+ * The left side folded (pass 5 §6.13): a strip of tab icons. A click on an icon opens that tab in a window; the side opens again only
+ * with its own button (», at the top of the strip), never on hover. (The map library has one tab: its icon unfolds the side.)
+ */
+const dockFolded = () => sideModes.dock === 'dynamic' && !S.mapMode;
+function dockStrip() {
+  return h('div', { class: 'strip dock-strip' },
+    h('button', { type: 'button', class: 'quiet strip-unfold', title: t('dockUnfold'), 'aria-label': t('dockUnfold'), onclick: () => setSideMode('dock', 'pinned') }, '»'),
+    tabList().map(([id, label]) => h('button', { type: 'button', class: 'strip-tab' + (floats.has(id) ? ' floating' : ''), title: S.mapMode ? label : `${label} — ${t('openWindow')}`, 'aria-label': label,
+      onclick: () => (S.mapMode ? setSideMode('dock', 'pinned') : popOut(id)) }, TAB_ICON[id] ? icon(TAB_ICON[id], 'ico tab-ico') : h('span', { class: 'strip-letter' }, STRIP_GLYPH[id] ?? label[0]))));
+}
+const STRIP_GLYPH = { sound: '♪' }; // tabs without an icon of their own
 /** Something that belongs to a side lives outside it for a moment (a "+" window, a slot menu, a dialog): keep the side open. */
 const sideBusy = () => !!document.querySelector('.add-menu, .slot-menu, .modal');
 function openSide(key, on) {
@@ -986,15 +1002,17 @@ function mountSide(key) {
   const keep = key === 'chat' && chatList?.isConnected ? (chatList.clientHeight ? chatScroll(chatList) : chatList._scroll ?? { bottom: true }) : null; // hidden (folded): where it was last read
   const strip = key === 'chat'
     ? h('div', { class: 'strip', title: t('chat') }, h('span', { class: 'strip-icon' }, '💬'), h('span', { class: 'unread hidden' }))
-    : h('div', { class: 'strip', title: t('panels') }, tabList().map(([id]) => TAB_ICON[id] && icon(TAB_ICON[id], 'ico tab-ico')));
+    : dockStrip();
   const wrap = key === 'chat' ? h('div', { class: 'chat-wrap side-wrap' }, h('div', { class: 'chat-head' }, h('b', {}, t('chat')), chatTools(), sideToggle('chat')), chatEl) : dockEl;
   pane.className = `side ${key === 'chat' ? 'right' : 'left'} ${dynamic ? 'dynamic' : 'pinned'}`;
   fill(pane, strip, wrap);
   wrap.querySelector(':scope > .resize-edge')?.remove(); wrap.append(resizeEdge(key));
   if (key === 'dock' && audio) renderFoot(); // its toggle lives in the footer (the first mount happens before audio exists)
-  pane.onmouseenter = () => { if (sideModes[key] === 'dynamic') openSide(key, true); };
+  // the chat opens on hover or focus; the folded left side does not (its icons open windows, its » button unfolds it)
+  const hover = key === 'chat' || S.mapMode;
+  pane.onmouseenter = () => { if (hover && sideModes[key] === 'dynamic') openSide(key, true); };
   pane.onmouseleave = () => { if (sideModes[key] === 'dynamic' && !pane.contains(document.activeElement) && !sideBusy()) openSide(key, false); };
-  pane.onfocusin = () => { if (sideModes[key] === 'dynamic') openSide(key, true); };
+  pane.onfocusin = (e) => { if (sideModes[key] === 'dynamic' && (hover || !e.target.closest('.strip'))) openSide(key, true); };
   pane.onfocusout = () => setTimeout(() => { if (sideModes[key] === 'dynamic' && !pane.contains(document.activeElement) && !pane.matches(':hover') && !sideBusy()) openSide(key, false); }, 50);
   if (!dynamic) bubbles.clear();
   if (keep) { restoreChatScroll(chatList, keep); requestAnimationFrame(() => restoreChatScroll(chatList, keep)); } // again once the new width is laid out

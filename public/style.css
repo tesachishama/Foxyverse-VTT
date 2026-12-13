@@ -494,3 +494,10 @@ table.stats input.locked, .quick input.locked { opacity: .75; background: transp
 .tx-mini { display: grid; gap: 2px; flex: 1; min-width: 0; } .tx-mini > textarea { width: 100%; box-sizing: border-box; }
 .tx-mini .tx-bar button { min-width: 26px; padding: 0 4px; font-size: 13px; }
 .md-img { display: block; max-width: 100%; max-height: 420px; margin: 6px 0; border-radius: 8px; cursor: zoom-in; } .md-img.big { position: fixed; inset: 2vh 2vw; width: 96vw; height: 96vh; max-height: none; object-fit: contain; background: rgba(31, 0, 19, .95); z-index: 1020; cursor: zoom-out; margin: 0; }
+/* the folded left side (pass 5 §6.13): its icons open the tabs in windows; » unfolds it */
+.dock-strip { cursor: default !important; }
+.dock-strip button { background: transparent; border: 0; padding: 4px; color: var(--lilac); border-radius: 8px; display: grid; place-items: center; width: 34px; min-height: 30px; }
+.dock-strip button:hover { background: var(--raised); color: var(--blush); }
+.dock-strip .strip-tab.floating { color: var(--ember); }
+.dock-strip .strip-unfold { font-size: 16px; font-weight: 700; color: var(--ember); margin-bottom: 4px; }
+.strip-letter { font-size: 16px; line-height: 1; }
