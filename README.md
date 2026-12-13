@@ -199,13 +199,13 @@ The bio has class, element, level and **race**; their labels can be renamed per 
 ### 4. Layout and rolling
 Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or be **dynamic**:
 a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat).
-**Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat.
+**Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat. Pinning the chat again keeps where it was scrolled (at the bottom if it was there).
 The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar (just as wide as its title) and back. Windows come back where they were after a reload (remembered in this browser).
 
 Shift+Enter makes a new line in the chat. Each message shows the speaker's token (about 48 px, ringed with the player's colour) next to the name, and the player's name after the
 character's: `Gwen (Sam)` (nothing for the GM). Messages in a row from the same person as the same character do not repeat the token. The *As* selector chooses who speaks.
 In the chat header, **A− / A+** change the size of the chat's text and cards, and **🔔 / 🔕** turns the sound played for every new message from someone else on or off (both remembered
-in this browser). *Sam is typing…* shows under the messages while someone types (one event when they start, one when they stop or send).
+in this browser). Several messages in a row each get their ding, one after the other (browsers only allow sound once the page has been clicked or typed in). *Sam is typing…* shows under the messages while someone types (one event when they start, one when they stop or send).
 Casting a spell from a sheet puts the **spell's effect** under the result of its roll card, success or failure, with its roll buttons; past 5 lines it is cut, and **See more** shows it all.
 **GM narration:** each sheet has an **`@` alias** (its name without spaces, e.g. `GwenDoline`; a number is added if two sheets would share it; only the GM sees and edits it; `mj` and `gm` are reserved).
 Type `@` for the list (typing part of a name finds it too): `@GwenDoline Hello` makes Gwen speak, `@mj The door creaks` narrates in italics, the speaker stays until the next `@`, and the whole text is one message.

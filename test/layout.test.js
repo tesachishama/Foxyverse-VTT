@@ -62,3 +62,13 @@ test('ROADMAP 4 §3.1 side widths: the dock grows to the right, the chat to the 
   assert.equal(sideWidth('dock', 400, 400, 1000), 600);
   assert.deepEqual(SIDE_DEFAULT, { dock: 400, chat: 340 });
 });
+
+test('pass 5 §1.5: chat dings in a row are spaced, never on top of each other (they sounded like one)', async () => {
+  const { dingStart, DING_GAP } = await import('../public/layout.js');
+  assert.equal(dingStart(10, -Infinity), 10);              // the first one: now
+  assert.equal(dingStart(10.05, 10), 10 + DING_GAP);        // the next message right after: a little later
+  assert.equal(dingStart(12, 10), 12);                      // long after: now
+  let last = -Infinity; const starts = [];
+  for (let i = 0; i < 3; i++) { last = dingStart(5, last); starts.push(last); } // three messages arriving together
+  assert.equal(new Set(starts).size, 3);
+});

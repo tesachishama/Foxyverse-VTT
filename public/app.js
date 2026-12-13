@@ -9,7 +9,7 @@ import { signed, tierLabel, damageText, matchesSearch, bumpMod, MOD_STEPS, sheet
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups } from './tp.js';
-import { tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
+import { dingStart, tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
 import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt } from './select.js';
 import { splitSheets } from './sheets.js';
@@ -874,6 +874,8 @@ function openSide(key, on) {
 function mountSide(key) {
   const pane = paneOf(key); if (!pane) return;
   const dynamic = sideModes[key] === 'dynamic';
+  // the chat is moved into the new frame: keep where it was scrolled (a moved element starts again at the top), at the bottom if it was there
+  const keep = key === 'chat' && chatList?.isConnected ? (chatList.clientHeight ? chatScroll(chatList) : chatList._scroll ?? { bottom: true }) : null; // hidden (folded): where it was last read
   const strip = key === 'chat'
     ? h('div', { class: 'strip', title: t('chat') }, h('span', { class: 'strip-icon' }, '💬'), h('span', { class: 'unread hidden' }))
     : h('div', { class: 'strip', title: t('panels') }, tabList().map(([id]) => TAB_ICON[id] && icon(TAB_ICON[id], 'ico tab-ico')));
@@ -887,7 +889,11 @@ function mountSide(key) {
   pane.onfocusin = () => { if (sideModes[key] === 'dynamic') openSide(key, true); };
   pane.onfocusout = () => setTimeout(() => { if (sideModes[key] === 'dynamic' && !pane.contains(document.activeElement) && !pane.matches(':hover') && !sideBusy()) openSide(key, false); }, 50);
   if (!dynamic) bubbles.clear();
+  if (keep) { restoreChatScroll(chatList, keep); requestAnimationFrame(() => restoreChatScroll(chatList, keep)); } // again once the new width is laid out
 }
+const chatScroll = (el) => ({ top: el.scrollTop, bottom: chatAtBottom(el) });
+const chatAtBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+const restoreChatScroll = (el, k) => { el.scrollTop = k.bottom ? el.scrollHeight : k.top; };
 // Side widths (ROADMAP 4 §3.1): drag the inner edge, remembered in this browser; a double click on the edge puts the default back.
 const sideVar = (key) => (key === 'chat' ? '--chat-w' : '--dock-w');
 function applySideWidths() {
@@ -940,6 +946,7 @@ function peekChat() {
 // ------------------------------------------------------------------ chat
 function buildChat() {
   chatList = h('div', { class: 'chat-list' });
+  chatList.addEventListener('scroll', () => { if (chatList.clientHeight) chatList._scroll = chatScroll(chatList); }, { passive: true }); // the last place it was read at
   chatWho = h('select', { class: 'who', title: t('speakingAs'), onchange: (e) => { S.actorId = Number(e.target.value) || null; localStorage.setItem('speakAs', S.actorId ?? ''); } });
   chatInput = h('textarea', { class: 'chat-input', rows: 1, placeholder: isGM() ? t('chatHintGm') : t('chatHint'), maxlength: 6000 });
   const sugg = h('div', { class: 'suggest hidden' });
@@ -1001,14 +1008,24 @@ function chatTools() {
     h('button', { class: 'quiet', title: t('chatSmaller'), 'aria-label': t('chatSmaller'), onclick: step(-1) }, 'A−'),
     h('button', { class: 'quiet', title: t('chatBigger'), 'aria-label': t('chatBigger'), onclick: step(1) }, 'A+'), bell);
 }
-/** A short soft "ding", made on the spot (no sound file). Browsers only play it once the page has been clicked. */
-let dingCtx = null;
-function ding() {
+/**
+ * A short soft "ding", made on the spot (no sound file), for every message from someone else. Dings that come close together (several
+ * messages in a row) are played one after the other (dingStart), not on top of each other, where they sounded like a single one.
+ * The audio context is opened at the first click or key (browsers keep a context made without one silent, then played the waiting
+ * dings all at once when it woke up).
+ */
+let dingCtx = null, dingLast = -Infinity;
+const dingUnlock = () => { try { dingCtx ??= new AudioContext(); if (dingCtx.state === 'suspended') dingCtx.resume().catch(() => {}); } catch { /* no audio */ } };
+for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, dingUnlock, { capture: true, passive: true });
+async function ding() {
   if (!chatPrefs.sound) return;
   try {
     dingCtx ??= new AudioContext();
-    if (dingCtx.state === 'suspended') dingCtx.resume().catch(() => {});
-    const o = dingCtx.createOscillator(), g = dingCtx.createGain(), t0 = dingCtx.currentTime;
+    if (dingCtx.state !== 'running') { await dingCtx.resume(); if (dingCtx.state !== 'running') return; } // not allowed yet: no sound, no backlog
+    const t0 = dingStart(dingCtx.currentTime, dingLast);
+    if (t0 - dingCtx.currentTime > 1.5) return; // a burst: enough dings queued
+    dingLast = t0;
+    const o = dingCtx.createOscillator(), g = dingCtx.createGain();
     o.type = 'sine'; o.frequency.setValueAtTime(880, t0); o.frequency.exponentialRampToValueAtTime(1320, t0 + 0.08);
     g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.12, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
     o.connect(g).connect(dingCtx.destination); o.start(t0); o.stop(t0 + 0.4);
@@ -1049,7 +1066,7 @@ const doRoll = guard(async (text, actorId = S.actorId, extra = {}) => {
 const sameSpeaker = (a, b) => !!a && !!b && a.userId === b.userId && (a.actorId ?? null) === (b.actorId ?? null) && a.whisper === b.whisper
   && ['text', 'roll'].includes(a.body.t) && ['text', 'roll'].includes(b.body.t) && Math.abs((b.ts ?? 0) - (a.ts ?? 0)) < 300_000;
 function renderChat() {
-  const stick = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 80;
+  const stick = chatAtBottom(chatList);
   chatList.replaceChildren(...S.chat.map((m, i) => msgNode(m, sameSpeaker(S.chat[i - 1], m))));
   if (stick) chatList.scrollTop = chatList.scrollHeight;
   clampFx();
