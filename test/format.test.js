@@ -55,3 +55,28 @@ test('ROADMAP 4 §7.1 compendium order: A to Z, Z to A (accents ignored), newest
   assert.deepEqual(names(sortEntries(list, 'old')), ['dague', 'épée', 'Arc']);
   assert.equal(list[0].name, 'épée'); // the list itself is not changed
 });
+
+test('pass 5 §4.2 chat timestamps: the time today, the day before, the year when it is another one', async () => {
+  const { stampText } = await import('../public/format.js');
+  const now = new Date(2026, 11, 13, 18, 0).getTime();
+  assert.equal(stampText(new Date(2026, 11, 13, 9, 5).getTime(), now), '09:05');
+  assert.equal(stampText(new Date(2026, 11, 12, 23, 59).getTime(), now, 'fr'), '12/12 23:59');
+  assert.equal(stampText(new Date(2026, 11, 12, 23, 59).getTime(), now, 'en'), 'Dec 12 23:59');
+  assert.equal(stampText(new Date(2025, 0, 2, 8, 0).getTime(), now, 'fr'), '02/01/2025 08:00');
+});
+
+test('pass 5 §4.5 a roll card shows the label and the type of the roll', async () => {
+  const { rollHeading } = await import('../public/format.js');
+  assert.equal(rollHeading({ label: "Coup d'épée", title: 'Dégâts physiques' }), "Coup d'épée — Dégâts physiques");
+  assert.equal(rollHeading({ label: '', title: 'Force' }), 'Force');
+  assert.equal(rollHeading({ label: 'force', title: 'Force' }), 'force');
+});
+
+test('pass 5 §5.1 the modifier buttons: one at a time, a second click turns it off, the free field adds to it', async () => {
+  const { pickStep, rollModifier, MOD_BONUS, MOD_MALUS } = await import('../public/format.js');
+  assert.deepEqual(MOD_BONUS, [-1, -3, -5, -10]); assert.deepEqual(MOD_MALUS, [1, 3, 5, 10]);
+  assert.equal(pickStep(0, -3), -3); assert.equal(pickStep(-3, 5), 5); assert.equal(pickStep(5, 5), 0);
+  assert.equal(rollModifier(0, ''), ''); assert.equal(rollModifier(-3, ''), '-3'); assert.equal(rollModifier(5, ''), '+5');
+  assert.equal(rollModifier(-3, '+2'), '-1'); assert.equal(rollModifier(-3, '3'), '');
+  assert.equal(rollModifier(0, '+str'), '+str'); assert.equal(rollModifier(3, 'str'), '+3+str'); assert.equal(rollModifier(-1, '-1d4'), '-1-1d4');
+});

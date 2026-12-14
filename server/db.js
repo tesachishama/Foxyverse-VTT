@@ -4,6 +4,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateSystem } from './rules.js';
 import { uniqueAlias } from './narration.js';
+import { repeatedBlock, looksDoubled } from '../public/textedit.js';
+import { rollRows } from './rollstats.js';
 
 export const DATA_DIR = process.env.DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
 export const UPLOAD_DIR = join(DATA_DIR, 'uploads');
@@ -145,6 +147,24 @@ addColumn('explored', 'color', 'BLOB'); // the half cells seen in colour (the ot
 // rev goes up on every save: the shared notes are only saved over the version the page started from (no silent overwrite).
 db.exec(`CREATE TABLE IF NOT EXISTS notes (table_id INTEGER NOT NULL REFERENCES game_tables(id) ON DELETE CASCADE, owner TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0, by_name TEXT, PRIMARY KEY (table_id, owner))`);
+// 0.6.0: a bug doubled the shared notes (an editor that had opened on an empty text "merged" the text with itself on save). Repair, once:
+// a note that is only the same block (2+ lines) said N times keeps one copy. Anything less certain is only listed in the log, never changed.
+export function repairDoubledNotes(database) {
+  if (database.prepare("SELECT 1 FROM settings WHERE key = 'r5notesDedup'").get()) return null;
+  let repaired = 0; const doubtful = [];
+  database.exec('BEGIN');
+  for (const n of database.prepare('SELECT n.table_id, n.owner, n.body, t.slug FROM notes n LEFT JOIN game_tables t ON t.id = n.table_id').all()) {
+    const r = repeatedBlock(n.body);
+    if (r) { database.prepare('UPDATE notes SET body = ? WHERE table_id = ? AND owner = ?').run(r.block, n.table_id, n.owner); repaired++; }
+    else if (looksDoubled(n.body)) doubtful.push(`table "${n.slug}", ${n.owner === 'shared' ? 'shared notes' : n.owner === 'gm' ? "GM's notes" : `notes of player slot ${n.owner.slice(5)}`}`);
+  }
+  database.prepare("INSERT INTO settings (key, value) VALUES ('r5notesDedup', '1')").run();
+  database.exec('COMMIT');
+  console.log(`Notes repaired (doubled by the 0.5 notes bug): ${repaired}.`);
+  if (doubtful.length) console.log(`Notes that may have been doubled but were left as they are (check them by hand): ${doubtful.join('; ')}.`);
+  return { repaired, doubtful };
+}
+repairDoubledNotes(db);
 // ROADMAP 4 §6: a scene without a drawn grid (it still works the same), several background images (switched by the GM), the tokens' order
 // (front / back), and the GM's freeze (players cannot move their tokens)
 addColumn('scenes', 'nogrid', 'INTEGER NOT NULL DEFAULT 0');
@@ -184,6 +204,82 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'r3noElemental'").get()) {
   db.prepare("INSERT INTO settings (key, value) VALUES ('r3noElemental', '1')").run();
   db.exec('COMMIT');
 }
+
+// ---- 0.6.0: the default actions formula becomes max(1, lvl\5) + agi\10 + bonact (the minimum of 1 is on the level part only). Each table
+// has its own copy of the rules: the formula changes only where it is still exactly the old default (an edited formula is never touched). Once.
+export const OLD_ACT = 'max(1, lvl\\5 + agi\\10) + bonact', NEW_ACT = 'max(1, lvl\\5) + agi\\10 + bonact';
+/** The system with the old default actions formula replaced (a new object), or null when nothing changes. */
+export function withNewActions(sys) {
+  if (!(sys?.derived ?? []).some((d) => d.id === 'act' && d.formula === OLD_ACT)) return null;
+  return { ...sys, derived: sys.derived.map((d) => (d.id === 'act' && d.formula === OLD_ACT ? { ...d, formula: NEW_ACT } : d)) };
+}
+if (!db.prepare("SELECT 1 FROM settings WHERE key = 'r5actions'").get()) {
+  db.exec('BEGIN');
+  for (const t of db.prepare('SELECT id, slug, system FROM game_tables').all()) {
+    let sys; try { sys = JSON.parse(t.system); } catch { continue; }
+    const next = withNewActions(sys); if (!next) continue;
+    db.prepare('UPDATE game_tables SET system = ? WHERE id = ?').run(JSON.stringify(next), t.id);
+    console.log(`Table "${t.slug}": default actions formula updated to ${NEW_ACT}.`);
+  }
+  for (const s of db.prepare('SELECT id, data FROM systems').all()) { // saved systems (library) too
+    let sys; try { sys = JSON.parse(s.data); } catch { continue; }
+    const next = withNewActions(sys); if (next) db.prepare('UPDATE systems SET data = ? WHERE id = ?').run(JSON.stringify(next), s.id);
+  }
+  db.prepare("INSERT INTO settings (key, value) VALUES ('r5actions', '1')").run();
+  db.exec('COMMIT');
+}
+
+// pass 5 §3.6-3.8: journal entries pinned on a map (scene "pins"), a default token size for journal entries, and who sees an NPC token's HP bar
+addColumn('scenes', 'pins', "TEXT NOT NULL DEFAULT '[]'");
+addColumn('journals', 'token_size', 'REAL NOT NULL DEFAULT 1');
+addColumn('tokens', 'hpbar', "TEXT NOT NULL DEFAULT 'gm'"); // 'gm' (GM only, and players who can see the sheet) | 'all'
+// pass 5 §3.3: a map of the library (a scene outside tables) can belong to one or more campaigns
+db.exec(`CREATE TABLE IF NOT EXISTS scene_campaigns (scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+  campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE, PRIMARY KEY (scene_id, campaign_id))`);
+
+// pass 5 §5.8: every roll result, recorded when rolled (server/rollstats.js); kept with the table, not with the chat message (a roll deleted
+// from the chat stays in the statistics). chat_id has no foreign key on purpose.
+db.exec(`CREATE TABLE IF NOT EXISTS rolls (id INTEGER PRIMARY KEY, table_id INTEGER NOT NULL REFERENCES game_tables(id) ON DELETE CASCADE,
+  chat_id INTEGER, ts INTEGER NOT NULL, user_id INTEGER, user_name TEXT NOT NULL DEFAULT '', actor_id INTEGER, actor_name TEXT,
+  type TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', formula TEXT NOT NULL DEFAULT '',
+  total REAL NOT NULL DEFAULT 0, first INTEGER, faces INTEGER, outcome TEXT, reroll INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS idx_rolls_table ON rolls(table_id, ts);
+CREATE INDEX IF NOT EXISTS idx_rolls_chat ON rolls(chat_id);`);
+const ROLL_COLS = ['table_id', 'chat_id', 'ts', 'user_id', 'user_name', 'actor_id', 'actor_name', 'type', 'kind', 'label', 'formula', 'total', 'first', 'faces', 'outcome', 'reroll'];
+/** Record roll rows (rollstats.rollRows). */
+export function insertRolls(database, rows) {
+  const ins = database.prepare(`INSERT INTO rolls (${ROLL_COLS.join(', ')}) VALUES (${ROLL_COLS.map(() => '?').join(',')})`);
+  for (const r of rows) ins.run(...ROLL_COLS.map((k) => r[k] ?? null));
+  return rows.length;
+}
+/** The roll rows a chat message makes, with the sheet's current name when it still exists. */
+export function rowsOfChat(database, m) {
+  let body; try { body = JSON.parse(m.body); } catch { return []; }
+  if (body?.t !== 'roll') return [];
+  const actor = m.actor_id ? database.prepare('SELECT name FROM actors WHERE id = ?').get(m.actor_id) : null;
+  return rollRows(body, { tableId: m.table_id, chatId: m.id, ts: m.ts, userId: m.user_id, userName: m.user_name, actorId: m.actor_id, actorName: actor?.name ?? body.actorName ?? null, reroll: (body.rerolls ?? 0) > 0 });
+}
+/**
+ * Once (pass 5 §5.8): the rolls already in the chats fill the statistics. Idempotent: a chat message that already has rows is skipped,
+ * so running it again adds nothing. Returns how many rows were added.
+ */
+export function fillRollsFromChat(database, { force = false } = {}) {
+  if (!force && database.prepare("SELECT 1 FROM settings WHERE key = 'r6rollStats'").get()) return 0;
+  let n = 0;
+  database.exec('BEGIN');
+  try {
+    const has = database.prepare('SELECT 1 FROM rolls WHERE chat_id = ? LIMIT 1');
+    for (const m of database.prepare("SELECT * FROM chat WHERE table_id IS NOT NULL AND body LIKE '%\"t\":\"roll\"%' ORDER BY id").all()) {
+      if (has.get(m.id)) continue;
+      n += insertRolls(database, rowsOfChat(database, m));
+    }
+    database.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('r6rollStats', '1')").run();
+    database.exec('COMMIT');
+  } catch (e) { database.exec('ROLLBACK'); throw e; }
+  if (n) console.log(`Roll statistics: ${n} rolls taken from the chat history.`);
+  return n;
+}
+fillRollsFromChat(db);
 
 const systems = new Map(); // table id -> parsed system (cache)
 export function getSystem(tableId) {

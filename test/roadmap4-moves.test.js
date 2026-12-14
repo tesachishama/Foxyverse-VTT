@@ -19,9 +19,13 @@ test('paths: blocked segment, length, cells (a diagonal step is one cell), point
   assert.ok(s.every((q, i) => !i || q.d > s[i - 1].d));
 });
 
-test('paths: the animation is quick and never lasts more than a second', () => {
-  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 500, y: 0 }], 100), 400); // 5 cells
-  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 100000, y: 0 }], 100), 1000);
+test('paths: the animation runs at the table speed and never lasts longer than 12 cells', () => {
+  // pass 5 §2.3: 6 cells a second by default (half the old speed), capped at 12 cells (2 s); the cap follows the table's speed
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 600, y: 0 }], 100), 1000); // 6 cells
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 100000, y: 0 }], 100), 2000);
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 600, y: 0 }], 100, 12), 500);
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 100000, y: 0 }], 100, 12), 1000);
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 300, y: 0 }], 100, 3), 1000);
 });
 
 test('paths: a drag keeps a waypoint only when the last one cannot see the new position; segments never cross a wall', () => {
@@ -93,4 +97,18 @@ test('server: a move from a TP ghost checks its path from the linked cell', asyn
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.path[0], [750, 150]); // the way starts at the ghost (the jump), not where the token stood
   assert.equal((await move({ x: 50, y: 50, via: 'a' })).status, 409); // it stands on no TP cell any more (850, 150)
+});
+
+test('pass 5 §2.5: a step-by-step way back to its start is a move: checked, sent to every page with its path', async () => {
+  await gm('POST', `/scenes/${scene.id}/activate`); // the scene of "tok" (the test before showed another one)
+  const at = (await gm('GET', '/state')).body.tokens.find((t) => t.id === tok.id);
+  const move = (body) => pip('PATCH', `/tokens/${tok.id}`, body);
+  const sse = await srv.events(`/api/t/${T.slug}/events`, pip.cookie);
+  const r = await move({ x: at.x, y: at.y, path: [[at.x, at.y + 200], [at.x - 50, at.y + 200]] }); // a loop, back home
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.path, [[at.x, at.y], [at.x, at.y + 200], [at.x - 50, at.y + 200], [at.x, at.y]]);
+  assert.deepEqual((await sse.next((e) => e.type === 'token' && e.data?.id === tok.id)).path, r.body.path);
+  sse.close();
+  assert.equal((await move({ x: at.x, y: at.y, path: [[250, 150]] })).status, 409); // through the wall and back: refused
+  assert.equal((await move({ x: at.x, y: at.y })).body.path, undefined); // no way at all: not a move
 });

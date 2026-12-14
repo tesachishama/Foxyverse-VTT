@@ -125,7 +125,7 @@ table.stats td { padding: 2px 4px 2px 0; } table.stats button.roll { width: 100%
 details { border-bottom: 1px solid var(--line); padding: 6px 0; } summary { cursor: pointer; font: 600 16px var(--serif); }
 .md p, .md ul { margin: 6px 0; } .md h4 { margin: 10px 0 2px; color: var(--lilac); } .md ul { padding-left: 18px; }
 .formula-row { display: grid; gap: 3px; margin-bottom: 8px; } .result { font-size: 12px; } .result.ok { color: var(--ok); } .result.err { color: var(--bad); }
-.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--ok); padding: 8px 14px; border-radius: 8px; z-index: 9; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--ok); padding: 8px 14px; border-radius: 8px; z-index: 1002; }
 .toast.bad { border-color: var(--bad); }
 
 @media (max-width: 760px) {
@@ -150,7 +150,7 @@ button:disabled { opacity: .35; cursor: not-allowed; }
 .sound { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; margin: 6px 0; } .sound.on { border-color: var(--ember); box-shadow: inset 3px 0 0 var(--ember); }
 .sound input[type=range] { width: 110px; accent-color: var(--ember); }
 .handout { max-width: 100%; border-radius: 6px; border: 1px solid var(--line); margin-bottom: 8px; display: block; }
-.modal { position: fixed; inset: 0; background: rgba(31, 0, 19, .8); display: grid; place-items: center; z-index: 20; padding: 16px; }
+.modal { position: fixed; inset: 0; background: rgba(31, 0, 19, .8); display: grid; place-items: center; z-index: 1000; padding: 16px; }
 .modal-card { position: relative; background: var(--plum); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: 640px; max-height: 88dvh; overflow-y: auto; width: 100%; }
 .modal-card .close { position: absolute; right: 10px; top: 8px; font-size: 22px; } .modal-card h3 { font-size: 22px; margin-bottom: 10px; color: var(--ember); }
 
@@ -169,8 +169,8 @@ button:disabled { opacity: .35; cursor: not-allowed; }
 .slot-part { color: var(--lilac); opacity: .35; cursor: pointer; transition: opacity .12s; } .slot-part:hover { opacity: .9; } .slot-part.equipped { color: var(--ember); opacity: 1; }
 .other-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .chip { background: var(--raised); border: 1px solid var(--ember); border-radius: 12px; padding: 0 9px; cursor: pointer; font-size: 12px; }
-.slot-tip { position: fixed; z-index: 30; background: var(--void); border: 1px solid var(--ember); border-radius: 6px; padding: 3px 8px; font-size: 12px; pointer-events: none; display: none; }
-.slot-menu { position: fixed; z-index: 31; background: var(--plum); border: 1px solid var(--ember); border-radius: 8px; padding: 6px; display: grid; gap: 4px; max-width: 280px; max-height: 50vh; overflow-y: auto; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.slot-tip { position: fixed; z-index: 1010; background: var(--void); border: 1px solid var(--ember); border-radius: 6px; padding: 3px 8px; font-size: 12px; pointer-events: none; display: none; }
+.slot-menu { position: fixed; z-index: 1011; background: var(--plum); border: 1px solid var(--ember); border-radius: 8px; padding: 6px; display: grid; gap: 4px; max-width: 280px; max-height: 50vh; overflow-y: auto; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 .slot-menu-title { font: 600 14px var(--serif); color: var(--ember); padding: 0 4px; } .slot-menu button { text-align: left; } .pad-s { padding: 4px 6px; }
 .inv-item { border: 1px solid var(--line); border-radius: 8px; padding: 5px 7px; margin-bottom: 6px; } .inv-item.on { border-color: var(--ember); box-shadow: inset 3px 0 0 var(--ember); }
 .inv-head { display: flex; gap: 6px; align-items: center; } .inv-head select.slotpick { max-width: 42%; }
@@ -289,7 +289,7 @@ button.on { outline: 0; background: var(--blush); border-color: var(--blush); co
 .suggest button.on { background: var(--raised); color: var(--blush); border: 0; }
 
 /* ROADMAP 2 — sheet "+" window, compendium search, weapon damage line */
-.add-menu { position: fixed; z-index: 31; width: 290px; max-height: 60vh; overflow-y: auto; background: var(--plum); border: 2px solid var(--lilac); border-radius: 16px;
+.add-menu { position: fixed; z-index: 1011; width: 290px; max-height: 60vh; overflow-y: auto; background: var(--plum); border: 2px solid var(--lilac); border-radius: 16px;
   padding: 8px; display: grid; gap: 6px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
 .add-menu-title { font: 600 14px var(--serif); color: var(--lilac); text-align: center; margin-top: 2px; }
 .add-results { display: grid; gap: 4px; } .add-results button { text-align: left; border-radius: 12px; font-weight: 400; overflow-wrap: anywhere; }
@@ -311,6 +311,7 @@ input.search { width: 100%; margin: 0 0 8px; }
 .dock-foot .side-toggle, .chat-head .side-toggle { padding: 0 8px; font-size: 15px; }
 
 /* floating tab windows: drag by the title bar, resize from the corner */
+/* windows stack from 15 up to below 1000 (public/app.js renumbers them); menus, dialogs and messages sit above every window */
 .float-win { position: fixed; z-index: 15; display: flex; flex-direction: column; min-width: 260px; min-height: 180px; background: var(--plum);
   border: 2px solid var(--lilac); border-radius: 16px; box-shadow: 0 10px 32px rgba(0, 0, 0, .55); resize: both; overflow: hidden; }
 .float-head { display: flex; align-items: center; gap: 6px; padding: 5px 8px 5px 12px; border-bottom: 2px solid var(--lilac); cursor: move; user-select: none; touch-action: none; color: var(--blush); }
@@ -346,7 +347,7 @@ fieldset.inv-body { border: 0; margin: 6px 0 0; padding: 0; min-width: 0; }
 fieldset.inv-body.locked input, fieldset.inv-body.locked textarea, fieldset.inv-body.locked select { opacity: .75; }
 .inv-name { cursor: pointer; padding: 4px 0; }
 .lock-line { justify-content: flex-end; }
-.bio-labels { display: grid; grid-template-columns: auto 1fr 1fr; gap: 4px 8px; align-items: center; }
+.bio-labels { display: grid; grid-template-columns: auto 1fr 1fr auto; gap: 4px 8px; align-items: center; }
 /* ROADMAP 3 §3.3: folding compendium groups */
 .fold-head { cursor: pointer; user-select: none; justify-content: flex-start !important; gap: 6px; align-items: center; }
 .fold-head > .quiet, .fold-head > button { margin-left: auto; }
@@ -359,7 +360,7 @@ h4.fold-head { display: flex; }
 .eye-dialog { display: grid; gap: 6px; } .reveal-box { margin-top: 6px; }
 .npc-show { display: flex; justify-content: center; }
 .npc-portrait { max-width: 100%; max-height: 50vh; border-radius: 10px; cursor: zoom-in; }
-.npc-portrait.big { position: fixed; inset: 2vh 2vw; width: 96vw; height: 96vh; max-height: none; object-fit: contain; background: rgba(31, 0, 19, .95); z-index: 60; cursor: zoom-out; }
+.npc-portrait.big { position: fixed; inset: 2vh 2vw; width: 96vw; height: 96vh; max-height: none; object-fit: contain; background: rgba(31, 0, 19, .95); z-index: 1020; cursor: zoom-out; }
 /* a downloaded sound that came from YouTube */
 .badge.yt { color: #ff8a8a; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; font-size: 11px; }
 /* ROADMAP 3 §4.2: sound groups and tags */
@@ -372,18 +373,20 @@ h4.fold-head { display: flex; }
 .chat-list, .bubbles { zoom: var(--chat-scale, 1); }
 .chat-tools { display: inline-flex; gap: 2px; margin-left: auto; margin-right: 4px; } .chat-tools button { padding: 0 6px; font-size: 13px; }
 /* the speaker's token: about 48 px, ringed with the player's colour; a grouped message keeps the column, not the picture */
-.msg .chat-avatar, .bubble .chat-avatar { width: 48px; height: 48px; box-shadow: 0 0 0 2px var(--ring, var(--lilac)); }
-.msg .chat-avatar.none { width: 0; height: 0; box-shadow: none; }
+/* the player's ring sits over the picture's own edge (outline drawn above the image, 1 px inside it): no gap between the two, whatever
+   the edge of the picture (soft, antialiased, a thin transparent rim) */
+.msg .chat-avatar, .bubble .chat-avatar { width: 48px; height: 48px; outline: 3px solid var(--ring, var(--lilac)); outline-offset: -1px; }
+.msg .chat-avatar.none { width: 0; height: 0; outline: none; }
 .msg .chat-avatar.gap { height: 0; visibility: hidden; }
 .msg.said.cont { padding-top: 3px; padding-bottom: 3px; }
-.suggest .chat-avatar { width: 28px; height: 28px; box-shadow: none; }
+.suggest .chat-avatar { width: 28px; height: 28px; outline: none; }
 .roll-head .msg-head .chat-avatar { margin-right: 2px; }
 /* a spell's effect on its card: 5 lines at most, a soft fade at the bottom, "See more" opens it */
 .spell-box { border-top: 1px dashed var(--line); padding-top: 4px; display: grid; gap: 2px; }
 .spell-name { font-family: var(--serif); color: var(--lilac); }
-.spell-fx { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
+.spell-fx { max-height: calc(5 * 1.45em); overflow: hidden; } /* five lines; Markdown blocks inside (pass 5 §6.11) */
 .spell-fx.clamped { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); }
-.spell-fx.open { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+.spell-fx.open { max-height: none; overflow: visible; }
 .see-more { justify-self: start; font-size: 12px; padding: 0 6px; } .see-more.hidden { display: none; }
 /* "X is typing…" */
 .typing { min-height: 18px; padding: 0 10px; font-size: 12px; font-style: italic; color: var(--lilac); }
@@ -428,3 +431,76 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 .yt-job.error { color: var(--bad); } .yt-job.done { color: var(--ok); }
 .badge.live { color: var(--ok); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; font-size: 11px; }
 .ytdlp { font-size: 12px; }
+
+/* pass 5 §4.1: the top of the chat (older messages, or its very start) */
+.chat-list .older { display: block; margin: 4px auto 8px; font-size: 12px; }
+.chat-list .chat-start { text-align: center; font-size: 11px; margin: 4px 0 8px; }
+/* pass 5 §4.2: the time of each message, when the chat's 🕑 is on */
+.msg .ts { display: none; font-size: 11px; color: var(--lilac); opacity: .7; font-variant-numeric: tabular-nums; margin: 0 4px; }
+.chat-times .msg .ts { display: inline; }
+.chat-tools button.on { color: var(--ember); }
+/* pass 5 §4.4: a rerolled card keeps its first result, struck through */
+.res .was { font-size: .78em; opacity: .65; margin: 0 4px; }
+/* pass 5 §4.7: the GM's sign that a name or a picture is hidden from players */
+.mask-sign { width: 14px; height: 14px; vertical-align: middle; opacity: .9; flex: none; }
+.chat-tools .ding-vol { width: 56px; align-self: center; }
+/* pass 5 §5.1: the modifier buttons, a bonus row (dark green) and a malus row (dark red); the picked one stands out */
+.mod-steps { flex-direction: column; align-items: flex-start; gap: 3px; }
+.mod-line { display: inline-flex; gap: 2px; }
+.mod-line .step { padding: 0 5px; font-size: 12px; min-width: 34px; border-radius: 8px; color: #fff; }
+.mod-line.bonus .step { background: rgba(31, 90, 51, .5); border-color: rgba(46, 122, 71, .5); }
+.mod-line.malus .step { background: rgba(110, 26, 34, .5); border-color: rgba(147, 38, 47, .5); }
+.mod-line .step.on { outline: 2px solid var(--blush); outline-offset: 1px; filter: brightness(1.45); font-weight: 700; }
+/* pass 5 §5.2: the multiplier and "ignores defenses" next to Apply, one compact line */
+.apply-opts { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.apply-opts input.mult { width: 3.2em; padding: 1px 4px; font-size: 12px; text-align: center; }
+.apply-opts .check { gap: 3px; }
+/* pass 5 §5.8: the GM's roll statistics */
+.roll-stats .stat-facts { display: flex; gap: 10px; }
+.roll-stats .stat-fact { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 6px; border: 1px solid var(--line); border-radius: 10px; }
+.roll-stats .stat-fact b { font-size: 20px; }
+.roll-stats .rate { display: grid; grid-template-columns: 9em 1fr 4em; align-items: center; gap: 6px; margin: 3px 0; }
+.roll-stats .rate .bar { height: 10px; background: rgba(0,0,0,.35); border-radius: 5px; overflow: hidden; }
+.roll-stats .rate .bar i { display: block; height: 100%; background: var(--ok); }
+.roll-stats .rate.bad .bar i { background: var(--bad); }
+.roll-stats .rate.crit .bar i { filter: brightness(1.25) saturate(1.4); }
+.roll-stats .rate b { text-align: right; }
+.die-hist { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 2px; height: 120px; align-items: end; }
+.die-hist .col { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; text-align: center; }
+.die-hist .col i { display: block; background: var(--lilac); border-radius: 3px 3px 0 0; min-height: 1px; }
+.die-hist .col span { font-size: 9px; color: var(--lilac); }
+.mod-label { display: grid; gap: 2px; font-size: 12px; color: var(--lilac); } .mod-label input.mod { font-size: 14px; }
+/* the whole picture of a character (pass 5 §6.3): the sheet, the compendium and the pop-ups; the round token stays on the map and in the chat */
+.avatar.full { width: 96px; height: auto; min-height: 56px; max-height: 150px; border-radius: 10px; align-self: flex-start; }
+.avatar.full.empty { height: 56px; width: 56px; }
+.avatar.full img { width: 100%; height: auto; max-height: 146px; object-fit: contain; display: block; }
+.npc img, .npc .avatar { border-radius: 8px; object-fit: contain; background: var(--void); }
+.npc img { height: auto; max-height: 96px; }
+/* reorder by drag and drop (pass 5 §6.7): the handle takes no scrolling (touch screens) */
+.drag-handle { display: inline-grid; place-items: center; width: 18px; height: 22px; flex: none; cursor: grab; touch-action: none; color: var(--lilac); opacity: .65; user-select: none; }
+.drag-handle:hover { opacity: 1; } .drag-ico { width: 13px; height: 11px; }
+.sort-list > .dragging { opacity: .45; } .sort-list > .dragging .drag-handle { cursor: grabbing; }
+.sort-list > .drop-before { box-shadow: 0 -3px 0 var(--ember); } .sort-list > .drop-after { box-shadow: 0 3px 0 var(--ember); }
+/* the stats padlock (pass 5 §6.8) */
+.stats-lock { font-size: 14px; padding: 0 6px; } .stats-lock.open { color: var(--ember); }
+table.stats input.locked, .quick input.locked { opacity: .75; background: transparent; border-color: transparent; color: var(--blush); }
+.spell input.locked, .spell select.locked { opacity: .8; border-color: transparent; background: transparent; color: var(--blush); }
+.spell select.locked { appearance: none; -webkit-appearance: none; padding-right: 4px; }
+.tx-empty { justify-self: start; background: transparent; border: 1px dashed var(--line); color: var(--lilac); font-size: 12px; padding: 3px 10px; border-radius: 8px; cursor: text; } .tx-empty:hover { color: var(--blush); border-color: var(--lilac); }
+/* descriptions of spells and items rendered as Markdown (pass 5 §6.11) */
+.md-text { white-space: normal; overflow-wrap: anywhere; } .md-text .md > :first-child { margin-top: 0; } .md-text .md > :last-child { margin-bottom: 0; }
+.spell-fx .md p, .md-text .md p { margin: 2px 0; }
+.inv-notes { padding: 2px 4px 4px; }
+.tx-mini { display: grid; gap: 2px; flex: 1; min-width: 0; } .tx-mini > textarea { width: 100%; box-sizing: border-box; }
+.tx-mini .tx-bar button { min-width: 26px; padding: 0 4px; font-size: 13px; }
+.md-img { display: block; max-width: 100%; max-height: 420px; margin: 6px 0; border-radius: 8px; cursor: zoom-in; } .md-img.big { position: fixed; inset: 2vh 2vw; width: 96vw; height: 96vh; max-height: none; object-fit: contain; background: rgba(31, 0, 19, .95); z-index: 1020; cursor: zoom-out; margin: 0; }
+/* the folded left side (pass 5 §6.13): its icons open the tabs in windows; » unfolds it */
+.dock-strip { cursor: default !important; }
+.dock-strip button { background: transparent; border: 0; padding: 4px; color: var(--lilac); border-radius: 8px; display: grid; place-items: center; width: 34px; min-height: 30px; }
+.dock-strip button:hover { background: var(--raised); color: var(--blush); }
+.dock-strip .strip-tab.floating { color: var(--ember); }
+.dock-strip .strip-unfold { font-size: 16px; font-weight: 700; color: var(--ember); margin-bottom: 4px; }
+.strip-letter { font-size: 16px; line-height: 1; }
+/* the bed (pass 5 §6.14) */
+.sec > h3 > .bed-btn { position: absolute; left: -4px; right: auto; top: -2px; padding: 0 4px; } .bed-btn .tool-ico { width: 20px; height: 20px; }
+.msg.rest .tool-ico { width: 16px; height: 16px; vertical-align: -3px; } .msg.rest.undone { opacity: .7; } .msg.rest .undo { padding: 0 6px; font-size: 12px; margin-left: 4px; }

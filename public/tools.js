@@ -15,6 +15,7 @@ export const TOOLS = [
 export const TOOL_BUTTONS = [
   { id: 'undo', icon: 'tool_undo', label: 'undo' },
   { id: 'fit', icon: 'tool_fit', label: 'fitMap' },
+  { id: 'ruler', icon: 'tool_ruler', label: 'toolRuler' }, // everyone (pass 5 §3.5)
 ];
 /** The wall tool's shapes (its sub-menu); the boxes tangible / opaque / door go with them. */
 export const WALL_SHAPES = [

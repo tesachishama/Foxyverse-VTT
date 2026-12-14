@@ -83,3 +83,7 @@ export function sideWidth(side, start, dx, viewport) {
   const w = side === 'chat' ? start - dx : start + dx;
   return Math.round(Math.min(Math.max(240, Math.min(900, (viewport || 1200) * 0.6)), Math.max(240, w)));
 }
+
+/** When the next chat "ding" starts (seconds, audio clock): now, or a little after the last one so two dings never merge into one. */
+export const DING_GAP = 0.22;
+export const dingStart = (now, last) => Math.max(now, last + DING_GAP);

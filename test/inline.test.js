@@ -44,3 +44,19 @@ test('ROADMAP 4 §2.7: *italic*, **bold**, __underline__ (nested too); formulas 
   assert.deepEqual(md.kids.map((k) => k.tag), ['h4', 'ul', 'ol', 'p']);
   assert.equal(md.kids[2].attrs.start, '3');
 });
+
+test('pass 5 §1.13: ***bold and italic***; **_x_**, *__x__* and formulas break nothing', () => {
+  const shape = (n) => (typeof n === 'string' ? n : `<${n.tag}>${n.kids.map((k) => (k.nodeType === 3 ? k.text : shape(k))).join('')}</${n.tag}>`);
+  const r = (s) => inline(s, () => {}).map(shape).join('');
+  assert.equal(r('a ***both*** b'), 'a <strong><em>both</em></strong> b');
+  assert.equal(r('***x***'), '<strong><em>x</em></strong>');
+  assert.equal(r('**bold *and italic***'), '<strong>bold <em>and italic</em></strong>');
+  assert.equal(r('**_x_**'), '<strong>_x_</strong>');                 // "_" is no mark here: kept as typed, bold all the same
+  assert.equal(r('*__x__*'), '<em><u>x</u></em>');
+  assert.equal(r('__*x*__'), '<u><em>x</em></u>');
+  assert.equal(r('2*3*4'), '2*3*4');
+  assert.equal(r('[fingers]*2'), '[fingers]*2');
+  assert.equal(r('2***3***4'), '2***3***4');
+  assert.equal(r('**a** and *b* and ***c***'), '<strong>a</strong> and <em>b</em> and <strong><em>c</em></strong>');
+  assert.equal(r('*** not marks ***'), '*** not marks ***');
+});

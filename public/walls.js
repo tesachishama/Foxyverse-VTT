@@ -86,8 +86,12 @@ export function pathSamples(pts, step) {
   for (const d of [...marks].sort((a, b) => a - b)) out.push({ ...pointAlong(pts, d), d });
   return out;
 }
-/** How long the move's animation lasts: constant speed (about 12 cells a second), never more than a second. */
-export const animDuration = (pts, grid) => Math.min(1000, (pathLength(pts) / (grid || 70)) * 80);
+/**
+ * How long a move's animation lasts (ms): constant speed, the table's (cells a second, 6 by default), and never longer than 12 cells
+ * at that speed (2 s at 6 cells a second): the cap follows the speed.
+ */
+export const MOVE_SPEED = 6;
+export const animDuration = (pts, grid, speed = MOVE_SPEED) => { const v = Math.min(60, Math.max(0.5, Number(speed) || MOVE_SPEED)); return (Math.min(12, pathLength(pts) / (grid || 70)) / v) * 1000; };
 /** A path received from a client: at most MAX_PATH finite points, or null. */
 export function cleanPath(raw) {
   if (!Array.isArray(raw)) return null;
@@ -144,3 +148,23 @@ export function mergeOnRelease(walls, refs, near) {
 // ---------------------------------------------------------------- lights (small GM tokens)
 /** Light radius, in cells, in steps of half a cell (0 to 100). */
 export const radiusStep = (r) => Math.min(100, Math.max(0, Math.round((Number(r) || 0) * 2) / 2));
+
+// ---- several walls in the inspector at once (pass 5 §3.4)
+/** Which walls a flag applies to: "door" to all; "open" and "locked" to doors; "move" and "sight" to plain walls. */
+export const flagApplies = (w, k) => (k === W.door ? true : k === W.open || k === W.locked ? !!w[W.door] : !w[W.door]);
+/** The state of flag k (an index of W) over the walls at these indexes: true, false, 'mixed', or null when it applies to none of them. */
+export function wallsFlag(walls, indexes, k) {
+  const vals = indexes.map((i) => walls[i]).filter((w) => w && flagApplies(w, k)).map((w) => !!w[k]);
+  if (!vals.length) return null;
+  return vals.every((v) => v === vals[0]) ? vals[0] : 'mixed';
+}
+/** The walls with flag k set to v on the walls at these indexes (where it applies). A new list; the others are untouched. */
+export function setWallsFlag(walls, indexes, k, v) {
+  const set = new Set(indexes);
+  return walls.map((w, i) => {
+    if (!set.has(i) || !flagApplies(w, k)) return w;
+    const n = w.slice(); n[k] = v ? 1 : 0;
+    if (k === W.door && v) { n[W.move] = 1; n[W.sight] = 1; } // a door blocks everything while closed
+    return n;
+  });
+}

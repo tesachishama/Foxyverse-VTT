@@ -58,3 +58,18 @@ test('3 lights: radius in half-cell steps; an anti-light removes light, except p
   assert.ok(computeVision(dark, eye, [pcTorch, { ...anti, playersWin: true }]).canSee(400, 500)); // "player lights win"
   assert.ok(!computeVision(dark, eye, [torch, { ...anti, playersWin: true }]).canSee(400, 500)); // GM / NPC lights still lose
 });
+
+test('pass 5 §3.4 several walls: a flag is on, off or mixed over the selection, and set on all of them where it applies', async () => {
+  const { wallsFlag, setWallsFlag } = await import('../public/walls.js');
+  const walls = [makeWall(0, 0, 1, 0, 'wall'), makeWall(0, 0, 0, 1, 'both'), makeWall(1, 1, 2, 1, 'wall', true), makeWall(5, 5, 6, 6, 'tangible')];
+  assert.equal(wallsFlag(walls, [0, 1], W.sight), true);
+  assert.equal(wallsFlag(walls, [0, 1], W.move), 'mixed');
+  assert.equal(wallsFlag(walls, [0, 1], W.open), null); // no door among them
+  assert.equal(wallsFlag(walls, [0, 2], W.door), 'mixed');
+  const next = setWallsFlag(walls, [0, 1, 2], W.move, true);
+  assert.equal(wallsFlag(next, [0, 1], W.move), true);
+  assert.equal(next[3], walls[3]); // not selected: untouched
+  assert.equal(next[2][W.move], 1); // a door keeps its own flags
+  const opened = setWallsFlag(walls, [0, 2], W.open, true);
+  assert.equal(opened[2][W.open], 1); assert.equal(opened[0][W.open], 0);
+});

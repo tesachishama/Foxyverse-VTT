@@ -1,4 +1,5 @@
 // Small shared helpers for the client. No framework, no build step.
+import { imageLine } from './textedit.js';
 
 /** Hyperscript: h('div', {class:'x', onclick}, child, [children]). Text is always inserted as text (no innerHTML). */
 export function h(tag, props = {}, ...kids) {
@@ -82,6 +83,27 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
+    rollStats: "Stats des jets", rollStatsHint: "Statistiques de tous les jets de la table, enregistrés à chaque jet (un jet supprimé du chat compte toujours).", statsFrom: "Du", statsTo: "au", statsAllPlayers: "Tous les joueurs", statsAllSheets: "Toutes les fiches", statsAllTypes: "Tous les types", statsClear: "Effacer les filtres", statsCount: "Jets", statsAverage: "Moyenne", statsRerolls: "Relances", statsChecks: "Tests de stat", statsFirstDie: "Premier dé", statsExpected: "attendu", statsTooMany: "Trop de faces pour un graphique",
+    passiveHint: "Passif, en demi-points (deux entraînements = un point) ; le total est arrondi à l'inférieur",
+    bioExists: "Ce champ existe déjà", bioLevelLocked: "Le niveau sert dans les formules (lvl) : il peut être renommé, pas supprimé",
+    resetFavors: "Réinitialiser les faveurs", resetFavorsHint: "Remet les faveurs de tous les PJ et PNJ de la table à leur maximum", confirmResetFavors: "Remettre les faveurs de tous les PJ et PNJ de la table à leur maximum ?", favorsReset: "Faveurs remises au maximum ({n} fiches)",
+    favorFromTokenHint: "La faveur est prise sur la fiche du token sélectionné (une fiche que tu peux modifier)", favorNeedsToken: "Sélectionne d'abord un de tes tokens : sa fiche paie la faveur. Rien n'a été dépensé.", favorOneToken: "Sélectionne un seul token pour payer la faveur. Rien n'a été dépensé.", favorNotYours: "Ce token n'est pas à toi : la faveur doit venir d'une fiche que tu peux modifier. Rien n'a été dépensé.", favorNone: "{name} n'a plus de faveur. Rien n'a été dépensé.",
+    multHint: "Multiplicateur : chaque coup multiplié (arrondi au supérieur), puis la défense retranchée. 0 immunisé, 0.5 résistant, 1 normal, 2 point faible", ignoreDef: "ignore les défenses", ignoreDefHint: "Sans réduction par la DP / DM", badMult: "Multiplicateur invalide (un nombre ≥ 0, ex. 0.5)", multImmune: "immunisé", multResist: "résistant", multNormal: "normal", multWeak: "point faible",
+    modBonusHint: "Bonus (le d20 est sous la stat : −3 rend le test plus facile). Un seul bouton à la fois ; recliquer l'éteint.", modMalusHint: "Malus (+3 rend le test plus difficile). Un seul bouton à la fois ; recliquer l'éteint.", modFreeHint: "Modificateur libre, ajouté au bouton choisi ; remis à zéro après le jet",
+    pause: "Pause", resume: "Reprendre",
+    dingVolume: "Volume des notifications (à part de la musique)",
+    nameHidden: "Nom masqué aux joueurs", imageHidden: "Image masquée aux joueurs",
+    originalRoll: "Résultat d'origine, avant la relance",
+    bubblePin: "Clic : réépingler le chat",
+    chatTimeHint: "Afficher l'heure des messages",
+    olderMessages: "↑ Messages plus anciens", chatStart: "— début de la discussion —", chatExportHint: "Télécharger tout l'historique du chat (.json, avec les vrais noms)",
+    hpBar: "Barre de vie", hpBarGm: "MJ seul", hpBarAll: "Tout le monde", hpBarHint: "Qui voit la barre de vie sous le token. « MJ seul » : le MJ et les joueurs qui peuvent voir la fiche.",
+    tokenSize: "Taille du token", tokenSizeHint: "Taille (en cases) du token quand on le pose sur la carte",
+    sel_pins: "Entrées de journal", pinOnMap: "Épingler sur la carte", pinStyle: "Forme", pinPin: "Épingle", pinToken: "Token", pinHint: "Clic sur la carte : poser l'entrée (Échap : annuler). Les joueurs ne la voient que s'ils peuvent lire l'entrée.", pinTitle: "Entrée de journal", openEntry: "Ouvrir", noScene: "Aucune scène affichée",
+    toolRuler: "Règle", rulerHint: "glisser pour mesurer en cases, clic : étape, double-clic / clic droit / Échap : finir ; les autres la voient",
+    wallsCount: "{n} murs", mixed: "mixte",
+    mapFilter: "Campagne :", allCampaigns: "Toutes les campagnes", otherMaps: "Autres cartes",
+    renameScene: "Renommer la scène",
     name: 'Nom', logout: 'Changer de joueur',
     tables: 'Tables', chooseTable: 'Choisis ta table', noTables: "Aucune table publique pour l'instant. Demande le lien à ton MJ.",
     pickPlayer: 'Qui es-tu ?', taken: 'déjà en jeu', you: 'toi', noSlots: "Le MJ n'a pas encore créé de joueur à cette table.", tableNotFound: "Il n'y a pas de table à cette adresse.",
@@ -117,16 +139,16 @@ const DICT = {
     seeMore: 'Voir plus', chatSmaller: 'Texte du chat plus petit', chatBigger: 'Texte du chat plus grand', chatSoundHint: 'Son à chaque nouveau message des autres (clic : couper / remettre)', typingOne: '{names} écrit…', typingMany: '{names} écrivent…',
     resizeSide: 'Glisser : largeur · double-clic : largeur par défaut',
     searchSheets: 'Chercher une fiche (nom ou @alias)…', modStepHint: 'Ajouter au modificateur', hideName: 'Masquer le nom aux joueurs', hideNameHint: 'Les joueurs voient « ??? » partout (jeton, chat, compendium, pop-ups). Toi, tu vois toujours le vrai nom.', hideImage: 'Masquer l’image aux joueurs', hideImageHint: 'Les joueurs voient une image par défaut à la place du portrait et du jeton.',
-    emptyText: 'Rien d’écrit pour l’instant.', editorHint: 'Markdown : **gras**, *italique*, __souligné__, # titre, - liste, 1. liste, [pdmg 2d6 | libellé]', bold: 'Gras', italic: 'Italique', underline: 'Souligné', heading: 'Titre', bulletList: 'Liste à puces', numberedList: 'Liste numérotée', rollButton: 'Bouton de jet', rollLabel: 'Libellé', rollType: 'Type de jet', formula: 'Formule', preview: 'Aperçu :', insert: 'Insérer',
+    emptyText: 'Rien d’écrit pour l’instant.', emptyTextEdit: 'Rien d’écrit : cliquer pour écrire', insertImage: 'Insérer une image', rest: 'Lit', restHint: 'Se reposer : PV et mana au maximum (un message dans le chat, avec annuler)', restDone: '{name} a regagné {hp} PV et {mp} mana et est maintenant au maximum.', restUndone: '(annulé)', restUndoHint: 'Remettre les PV et la mana d’avant', imageUpload: 'Envoyer une image', imageHint: 'PNG, JPEG, WebP ou GIF (5 Mo au plus pour les joueurs) ; l’image va dans le texte à la place du curseur.', imageAdded: 'Image ajoutée : enregistre le texte pour la garder.', editorHint: 'Markdown : **gras**, *italique*, __souligné__, # titre, - liste, 1. liste, [pdmg 2d6 | libellé]', bold: 'Gras', italic: 'Italique', underline: 'Souligné', heading: 'Titre', bulletList: 'Liste à puces', numberedList: 'Liste numérotée', rollButton: 'Bouton de jet', rollLabel: 'Libellé', rollType: 'Type de jet', formula: 'Formule', preview: 'Aperçu :', insert: 'Insérer',
     notesTab: 'Notes', notesMine: 'Mes notes', notesGm: 'Notes du MJ', notesMineHint: 'Privées : toi seul les vois, sur tous tes appareils.', notesGmHint: 'Privées : seuls les MJ de cette table les voient.', notesShared: 'Notes communes', notesSharedHint: 'Toute la table (et le MJ) les lit et les modifie.', lastEditBy: 'modifiées par {name} le', notesChangedMeanwhile: '{name} a enregistré les notes communes pendant que tu écris. À l’enregistrement, tu pourras fusionner.', notesConflict: '{name} a modifié les notes communes depuis que tu as commencé. Fusionner les deux versions (tu les reliras avant d’enregistrer) ou recharger la sienne (tes changements sont perdus) ?', merge: 'Fusionner', reloadTheirs: 'Recharger', mergeConflicts: '{n} passage(s) modifié(s) des deux côtés : les deux versions sont gardées l’une après l’autre. Relis avant d’enregistrer.', entrySettings: 'Réglages',
     uvttImport: "Importer une carte Dungeondraft (.dd2vtt)", uvttHint: "Fichier .uvtt, .dd2vtt (Dungeondraft) ou .df2vtt (DungeonFog) : l’image, la grille, les murs (tangibles et opaques) et les portes. Le nom vient du champ ci-dessus, sinon du fichier.", uvttDone: "Carte importée : {walls} murs et {doors} portes.",
     live: "Radio", ytOldHint: "Ancien son YouTube (lecteur intégré, retiré) : clique pour le télécharger une fois, il redevient jouable.", yt_probing: "lien en cours de lecture…", yt_downloading: "téléchargement", yt_saving: "enregistrement…", yt_done: "prêt", yt_error: "erreur", ytdlpHint: "yt-dlp récupère les sons YouTube. YouTube change souvent : s'il ne marche plus, mets-le à jour ici (pas besoin de reconstruire l'image).", ytdlpBusy: "yt-dlp : mise à jour…", ytdlpMissing: "pas installé", ytdlpUpdate: "Mettre à jour yt-dlp",
     sort_az: "A → Z", sort_za: "Z → A", sort_new: "Création (récent d’abord)", sort_old: "Création (ancien d’abord)", openWindow: "Ouvrir dans une fenêtre", gmLong: "MJ (tous les MJ de la table)",
     frozenBanner: "Le MJ a figé les jetons : personne ne bouge pour l’instant.", freeze: "Figer", unfreeze: "Dégeler", freezeHint: "Empêche les joueurs de bouger leurs jetons (le serveur refuse). Toi, tu bouges tout.", sceneImage: "Image de fond affichée (pour tout le monde)", order: "Ordre", toFront: "Devant", toBack: "Derrière", toFrontHint: "Au premier plan, au-dessus des autres jetons", toBackHint: "À l’arrière-plan, sous les autres jetons", fromLink: "Depuis un lien", pasteLink: "Colle le lien de l’image (le serveur la télécharge et la garde) :", downloading: "Téléchargement…", noGrid: "Sans grille", noGridHint: "La grille n’est plus dessinée, mais elle marche toujours pareil (déplacements, aimantation).", sceneImages: "Images de fond", sceneImagesHint: "Plusieurs images pour la même scène (jour / nuit, avant / après…). Murs, lumières et jetons ne changent pas. Choisis celle affichée ici ou en haut de la carte.", shown: "affichée", show: "Afficher", addImage: "Image", tokensCopied: "{n} jeton(s) copié(s) : Ctrl+V pour les coller sous le pointeur.",
-    newChar: 'Nouveau personnage', back: 'Retour', del: 'Supprimer', confirmDel: 'Supprimer définitivement ?', placeToken: 'Poser un jeton',
+    newChar: 'Nouveau personnage', back: 'Retour', del: 'Supprimer', confirmDel: 'Supprimer définitivement ?', confirmDelThing: 'Supprimer « {name} » ?', dragToMove: 'Glisser pour déplacer', spellLockedHint: 'Modifiable avec ✎ Modifier', costType: 'Ressource dépensée', statsLockedHint: 'Stats verrouillées : cliquer pour pouvoir les modifier', statsUnlockedHint: 'Stats modifiables : cliquer pour les verrouiller', unnamed: 'sans nom', placeToken: 'Poser un jeton',
     level: 'Niveau', cls: 'Classe', element: 'Élément', owner: 'Joueur',
     hp: 'PV', temp: 'Temp.', mp: 'Mana', fav: 'Faveurs', actions: 'Actions', defP: 'DP', defM: 'DM',
-    base: 'Base', item: 'Objets', passive: 'Passif', total: 'Total', points: 'Points', modifier: 'Modificateur de jet',
+    base: 'Base', item: 'Objets', passive: 'Passif', total: 'Total', points: 'Points', modifier: 'Modificateur de jet', statsTitle: 'Stats',
     talents: 'Talents', spells: 'Sorts', items: 'Équipement', notes: 'Background', currency: 'Monnaie', add: 'Ajouter', cast: 'Lancer', use: 'Utiliser',
     armed: 'Armé', continuous: 'Continu', equipped: 'Équipé', qty: 'Qté', bonuses: 'Bonus (ex. for+2 agi-1)', cost: 'Coût', effect: 'Effet', effectHint: 'Effet : **gras**, boutons [pdmg 2d30 | physique], [str +2|label]', tier: 'Palier',
     critSuccess: 'Réussite critique', success: 'Réussite', failure: 'Échec', critFailure: 'Échec critique',
@@ -134,7 +156,9 @@ const DICT = {
     scenes: 'Scènes', newScene: 'Nouvelle scène', mapImage: 'Image de la carte', activate: 'Afficher aux joueurs', active: 'Active', grid: 'Grille (px)', offset: 'Décalage X / Y',
     addToken: 'Ajouter un jeton', tokenName: 'Nom du jeton', players: 'Joueurs', gm: 'MJ', player: 'Joueur',
     size: 'Taille', hidden: 'Caché', linked: 'Personnage lié', none: '— aucun —', tokenImage: 'Image du jeton',
-    derived: 'Valeurs dérivées', quick: 'Jets rapides', rulesText: 'Texte des règles', rawJson: 'JSON complet', validate: 'Tester', save: 'Enregistrer', reset: 'Réinitialiser', export: 'Exporter', import: 'Importer',
+    derived: 'Valeurs dérivées', quick: 'Jets rapides', rulesText: 'Texte des règles', rawJson: 'JSON complet', mapRules: 'Carte', moveSpeed: 'Vitesse des tokens (cases par seconde)', moveSpeedHint: 'La vitesse à laquelle un token suit son chemin sur la carte, sur toutes les pages (6 par défaut ; une animation ne dure jamais plus que 12 cases à cette vitesse).', onlyMention: 'Le message ne dit rien : écrivez ce que dit le personnage après son @.', unknownError: 'Une erreur est survenue (sans message). Réessayez ; si cela continue, rechargez la page.',
+    mapTooBig: 'Cette carte est trop grande pour un navigateur ({size} px) : rien n’a été envoyé. Réduisez-la à environ {advised} px sur son plus grand côté.',
+    imageUnreadable: 'Le navigateur ne peut pas ouvrir cette image (taille lue : {size} px). Rien n’a été envoyé : essayez une image plus petite (environ 8000 px de côté au plus) ou un autre format.', rawJsonBad: 'Le JSON complet n’est pas valide :', manualSheets: 'Mode manuel (la valeur tapée remplace la formule) :', validate: 'Tester', save: 'Enregistrer', reset: 'Réinitialiser', export: 'Exporter', import: 'Importer',
     formulaTest: 'Tester une formule', saved: 'Enregistré', empty: 'Rien ici pour le moment.', roll: 'Jet', rolling: 'Jet',
     invWeapons: 'Armes', invArmor: 'Armures et équipement', invConsumable: 'Consommables', invBag: 'Sacs', invOther: 'Autres objets',
     equipSlots: "Emplacements d'équipement", unequipped: 'Non équipé', slots: 'Emplacement', slotsExpr: 'Emplacements possibles', noExpr: "Aucune expression : l'objet ne peut être que porté (« Autre »).",
@@ -158,7 +182,7 @@ const DICT = {
     search: 'Rechercher', newOne: 'Nouveau', fromCompendium: 'Depuis le compendium', noMatch: 'Aucun résultat.', compEmpty: 'Rien de cette catégorie dans le compendium.',
     toolTp: 'Case de TP', tpGroup: 'Groupe', tpNewGroup: '+ nouveau groupe', tpLinked: 'Liée au groupe', tpHint: 'Un token posé ici apparaît en fantôme sur les autres cases du groupe ; le joueur peut prendre le fantôme pour continuer de l’autre côté.',
     okBtn: 'OK', damage: 'Dégâts', tookDamage: 'a pris {n} dégâts',
-    paneToDynamic: 'Replier automatiquement', paneToPinned: 'Garder ouvert', panels: 'Onglets', popOut: 'Détacher en fenêtre', dockBack: 'Remettre dans les onglets',
+    paneToDynamic: 'Replier automatiquement', dockFold: 'Replier les onglets (leurs icônes ouvrent des fenêtres)', dockUnfold: 'Déplier les onglets', paneToPinned: 'Garder ouvert', panels: 'Onglets', popOut: 'Détacher en fenêtre', dockBack: 'Remettre dans les onglets',
     floating: 'en fenêtre', allFloating: 'Tous les onglets sont en fenêtres.',
     toolTWall: 'Mur tangible', toolAntiLight: 'Anti-lumière', wallKind: 'Type de mur dessiné', wallBoth: 'Mur + tangible', wallTitle: 'Mur',
     isDoor: 'Porte', doorOpen: 'Ouverte', doorLocked: 'Verrouillée', doorLockedHint: 'Seul le MJ peut l’ouvrir ou la fermer.',
@@ -212,8 +236,8 @@ const DICT = {
     openJournal: "Ouvrir dans le journal",
     journalVisibleHint: "Montrer aux joueurs dans leur compendium",
     race: "Race",
-    bioLabels: "Libellés de la bio",
-    bioLabelsHint: "Le nom des champs de la bio sur les fiches, dans chaque langue. Vide = le nom par défaut.",
+    bioLabels: "Champs de la bio",
+    bioLabelsHint: "Les champs de la bio des fiches : ajouter, renommer (dans chaque langue ; vide = le nom par défaut), supprimer. Le niveau ne se supprime pas (lvl dans les formules), ni un champ utilisé par une formule. Les fiches gardent la valeur d'un champ supprimé.",
     popOutSheet: "Ouvrir la fiche dans une fenêtre",
     pcs: "PJ",
     tokenShort: "Jeton",
@@ -221,7 +245,7 @@ const DICT = {
     unlockItem: "Modifier cet équipement (débloque ses champs)",
     lockItem: "Enregistrer (verrouille les champs)",
     manualMode: "Mode manuel (MJ)",
-    manualHint: "MJ seulement : saisir à la main PV max, mana max, faveurs max, actions et défenses de cette fiche. Vide = la formule.",
+    manualHint: "MJ seulement : saisir à la main PV max, mana max, faveurs max, actions et défenses de cette fiche. Vide = la formule ; une valeur la remplace ; +X ou -X (ou +formule) s'ajoute au résultat de la formule.",
     foldHint: "Double-clic : replier / déplier",
     freeReroll: "Relancer (gratuit)",
     freeRerollHint: "MJ seulement : relance sans dépenser de faveur",
@@ -248,6 +272,27 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
+    rollStats: "Roll stats", rollStatsHint: "Statistics of every roll of the table, recorded at each roll (a roll deleted from the chat still counts).", statsFrom: "From", statsTo: "to", statsAllPlayers: "All players", statsAllSheets: "All sheets", statsAllTypes: "All types", statsClear: "Clear the filters", statsCount: "Rolls", statsAverage: "Average", statsRerolls: "Rerolls", statsChecks: "Stat checks", statsFirstDie: "First die", statsExpected: "expected", statsTooMany: "Too many faces for a chart",
+    passiveHint: "Passive, in half points (two trainings = one point); the total is rounded down",
+    bioExists: "This field already exists", bioLevelLocked: "The level feeds the formulas (lvl): it can be renamed, not deleted",
+    resetFavors: "Reset favors", resetFavorsHint: "Puts the favors of every PC and NPC of the table back to their maximum", confirmResetFavors: "Put the favors of every PC and NPC of the table back to their maximum?", favorsReset: "Favors back to their maximum ({n} sheets)",
+    favorFromTokenHint: "The favor comes from the sheet of the selected token (a sheet you can edit)", favorNeedsToken: "Select one of your tokens first: its sheet pays the favor. Nothing was spent.", favorOneToken: "Select a single token to pay the favor. Nothing was spent.", favorNotYours: "This token is not yours: the favor must come from a sheet you can edit. Nothing was spent.", favorNone: "{name} has no favor left. Nothing was spent.",
+    multHint: "Multiplier: each hit multiplied (rounded up), then the defense taken off. 0 immune, 0.5 resistant, 1 normal, 2 weak spot", ignoreDef: "ignores defenses", ignoreDefHint: "No reduction by DP / DM", badMult: "Invalid multiplier (a number ≥ 0, e.g. 0.5)", multImmune: "immune", multResist: "resistant", multNormal: "normal", multWeak: "weak spot",
+    modBonusHint: "Bonus (roll-under d20: −3 makes the check easier). One button at a time; click it again to turn it off.", modMalusHint: "Malus (+3 makes the check harder). One button at a time; click it again to turn it off.", modFreeHint: "Free modifier, added to the picked button; back to zero after the roll",
+    pause: "Pause", resume: "Resume",
+    dingVolume: "Notification volume (apart from the music)",
+    nameHidden: "Name hidden from players", imageHidden: "Picture hidden from players",
+    originalRoll: "First result, before the reroll",
+    bubblePin: "Click: pin the chat again",
+    chatTimeHint: "Show when each message was sent",
+    olderMessages: "↑ Older messages", chatStart: "— start of the chat —", chatExportHint: "Download the whole chat history (.json, with the real names)",
+    hpBar: "HP bar", hpBarGm: "GM only", hpBarAll: "Everyone", hpBarHint: "Who sees the HP bar under the token. \"GM only\": the GM and the players who can see the sheet.",
+    tokenSize: "Token size", tokenSizeHint: "Size (in cells) of the token when it is put on the map",
+    sel_pins: "Journal entries", pinOnMap: "Pin on the map", pinStyle: "Look", pinPin: "Pin", pinToken: "Token", pinHint: "Click on the map to put the entry down (Esc: cancel). Players only see it if they may read the entry.", pinTitle: "Journal entry", openEntry: "Open", noScene: "No scene on screen",
+    toolRuler: "Ruler", rulerHint: "drag to measure in cells, click: a step, double-click / right click / Esc: end; the others see it",
+    wallsCount: "{n} walls", mixed: "mixed",
+    mapFilter: "Campaign:", allCampaigns: "All campaigns", otherMaps: "Other maps",
+    renameScene: "Rename the scene",
     name: 'Name', logout: 'Switch player',
     tables: 'Tables', chooseTable: 'Pick your table', noTables: 'No public table yet. Ask your GM for the link.',
     pickPlayer: 'Who are you?', taken: 'already playing', you: 'you', noSlots: 'The GM has not created any player at this table yet.', tableNotFound: 'There is no table at this address.',
@@ -283,16 +328,16 @@ const DICT = {
     seeMore: 'See more', chatSmaller: 'Smaller chat text', chatBigger: 'Bigger chat text', chatSoundHint: 'A sound for every new message from others (click: mute / unmute)', typingOne: '{names} is typing…', typingMany: '{names} are typing…',
     resizeSide: 'Drag: width · double-click: default width',
     searchSheets: 'Search a sheet (name or @alias)…', modStepHint: 'Add to the modifier', hideName: 'Hide the name from players', hideNameHint: 'Players see "???" everywhere (token, chat, compendium, pop-ups). You always see the real name.', hideImage: 'Hide the picture from players', hideImageHint: 'Players see a default picture instead of the portrait and the token.',
-    emptyText: 'Nothing written yet.', editorHint: 'Markdown: **bold**, *italic*, __underlined__, # heading, - list, 1. list, [pdmg 2d6 | label]', bold: 'Bold', italic: 'Italic', underline: 'Underlined', heading: 'Heading', bulletList: 'Bullet list', numberedList: 'Numbered list', rollButton: 'Roll button', rollLabel: 'Label', rollType: 'Roll type', formula: 'Formula', preview: 'Preview:', insert: 'Insert',
+    emptyText: 'Nothing written yet.', emptyTextEdit: 'Nothing written: click to write', insertImage: 'Insert an image', rest: 'Bed', restHint: 'Rest: HP and mana back to their maximum (a message in the chat, with undo)', restDone: '{name} regained {hp} HP and {mp} mana and is now at full.', restUndone: '(undone)', restUndoHint: 'Put back the HP and mana from before', imageUpload: 'Upload an image', imageHint: 'PNG, JPEG, WebP or GIF (5 MB at most for players); the image goes into the text at the caret.', imageAdded: 'Image added: save the text to keep it.', editorHint: 'Markdown: **bold**, *italic*, __underlined__, # heading, - list, 1. list, [pdmg 2d6 | label]', bold: 'Bold', italic: 'Italic', underline: 'Underlined', heading: 'Heading', bulletList: 'Bullet list', numberedList: 'Numbered list', rollButton: 'Roll button', rollLabel: 'Label', rollType: 'Roll type', formula: 'Formula', preview: 'Preview:', insert: 'Insert',
     notesTab: 'Notes', notesMine: 'My notes', notesGm: 'GM notes', notesMineHint: 'Private: only you see them, on all your devices.', notesGmHint: 'Private: only the GMs of this table see them.', notesShared: 'Shared notes', notesSharedHint: 'The whole table (and the GM) reads and edits them.', lastEditBy: 'changed by {name} on', notesChangedMeanwhile: '{name} saved the shared notes while you are writing. When you save, you can merge.', notesConflict: '{name} changed the shared notes since you started. Merge both versions (you will read it before saving) or reload theirs (your changes are lost)?', merge: 'Merge', reloadTheirs: 'Reload', mergeConflicts: '{n} part(s) changed on both sides: both versions are kept one after the other. Read it before saving.', entrySettings: 'Settings',
     uvttImport: "Import a Dungeondraft map (.dd2vtt)", uvttHint: ".uvtt, .dd2vtt (Dungeondraft) or .df2vtt (DungeonFog) file: the image, the grid, the walls (tangible and opaque) and the doors. The name comes from the field above, else from the file.", uvttDone: "Map imported: {walls} walls and {doors} doors.",
     live: "Radio", ytOldHint: "An old YouTube sound (embedded player, removed): click to download it once, it plays again.", yt_probing: "reading the link…", yt_downloading: "downloading", yt_saving: "saving…", yt_done: "ready", yt_error: "error", ytdlpHint: "yt-dlp fetches YouTube sounds. YouTube changes often: if it stops working, update it here (no need to rebuild the image).", ytdlpBusy: "yt-dlp: updating…", ytdlpMissing: "not installed", ytdlpUpdate: "Update yt-dlp",
     sort_az: "A → Z", sort_za: "Z → A", sort_new: "Created (newest first)", sort_old: "Created (oldest first)", openWindow: "Open in a window", gmLong: "GM (every GM of the table)",
     frozenBanner: "The GM froze the tokens: nobody moves for now.", freeze: "Freeze", unfreeze: "Unfreeze", freezeHint: "Stops players from moving their tokens (the server refuses). You still move everything.", sceneImage: "Background image shown (for everybody)", order: "Order", toFront: "Front", toBack: "Back", toFrontHint: "To the front, above the other tokens", toBackHint: "To the back, under the other tokens", fromLink: "From a link", pasteLink: "Paste the image's link (the server downloads and keeps it):", downloading: "Downloading…", noGrid: "No grid", noGridHint: "The grid is not drawn any more, but it still works the same (moves, snapping).", sceneImages: "Background images", sceneImagesHint: "Several images for the same scene (day / night, before / after…). Walls, lights and tokens stay. Pick the one shown here or at the top of the map.", shown: "shown", show: "Show", addImage: "Image", tokensCopied: "{n} token(s) copied: Ctrl+V pastes them under the pointer.",
-    newChar: 'New character', back: 'Back', del: 'Delete', confirmDel: 'Delete for good?', placeToken: 'Place token',
+    newChar: 'New character', back: 'Back', del: 'Delete', confirmDel: 'Delete for good?', confirmDelThing: 'Delete “{name}”?', dragToMove: 'Drag to move', spellLockedHint: 'Change it with ✎ Edit', costType: 'Resource spent', statsLockedHint: 'Stats locked: click to change them', statsUnlockedHint: 'Stats can be changed: click to lock them', unnamed: 'unnamed', placeToken: 'Place token',
     level: 'Level', cls: 'Class', element: 'Element', owner: 'Player',
     hp: 'HP', temp: 'Temp', mp: 'Mana', fav: 'Favors', actions: 'Actions', defP: 'DP', defM: 'DM',
-    base: 'Base', item: 'Items', passive: 'Passive', total: 'Total', points: 'Points', modifier: 'Roll modifier',
+    base: 'Base', item: 'Items', passive: 'Passive', total: 'Total', points: 'Points', modifier: 'Roll modifier', statsTitle: 'Stats',
     talents: 'Talents', spells: 'Spells', items: 'Equipment', notes: 'Background', currency: 'Currency', add: 'Add', cast: 'Cast', use: 'Use',
     armed: 'Armed', continuous: 'Continuous', equipped: 'Equipped', qty: 'Qty', bonuses: 'Bonuses (e.g. str+2 agi-1)', cost: 'Cost', effect: 'Effect', effectHint: 'Effect: **bold**, buttons [pdmg 2d30 | physical], [str +2|label]', tier: 'Tier',
     critSuccess: 'Critical success', success: 'Success', failure: 'Failure', critFailure: 'Critical failure',
@@ -300,7 +345,9 @@ const DICT = {
     scenes: 'Scenes', newScene: 'New scene', mapImage: 'Map image', activate: 'Show to players', active: 'Active', grid: 'Grid (px)', offset: 'Offset X / Y',
     addToken: 'Add token', tokenName: 'Token name', players: 'Players', gm: 'GM', player: 'Player',
     size: 'Size', hidden: 'Hidden', linked: 'Linked character', none: '— none —', tokenImage: 'Token image',
-    derived: 'Derived values', quick: 'Quick rolls', rulesText: 'Rules text', rawJson: 'Raw JSON', validate: 'Test', save: 'Save', reset: 'Reset', export: 'Export', import: 'Import',
+    derived: 'Derived values', quick: 'Quick rolls', rulesText: 'Rules text', rawJson: 'Raw JSON', mapRules: 'Map', moveSpeed: 'Token speed (cells a second)', moveSpeedHint: 'How fast a token runs along its way on the map, on every page (6 by default; an animation never lasts longer than 12 cells at that speed).', onlyMention: 'The message says nothing: write what the character says after their @.', unknownError: 'Something went wrong (no message). Try again; if it goes on, reload the page.',
+    mapTooBig: 'This map is too big for a browser ({size} px): nothing was sent. Make it about {advised} px on its longest side.',
+    imageUnreadable: 'The browser cannot open this image (size read: {size} px). Nothing was sent: try a smaller image (about 8000 px a side at most) or another format.', rawJsonBad: 'The raw JSON is not valid:', manualSheets: 'Manual mode (the typed value replaces the formula):', validate: 'Test', save: 'Save', reset: 'Reset', export: 'Export', import: 'Import',
     formulaTest: 'Test a formula', saved: 'Saved', empty: 'Nothing here yet.', roll: 'Roll', rolling: 'Roll',
     invWeapons: 'Weapons', invArmor: 'Armor and gear', invConsumable: 'Consumables', invBag: 'Bags', invOther: 'Other items',
     equipSlots: 'Equipment slots', unequipped: 'Unequipped', slots: 'Slot', slotsExpr: 'Usable slots', noExpr: 'No expression: the item can only be carried ("Other").',
@@ -324,7 +371,7 @@ const DICT = {
     search: 'Search', newOne: 'New', fromCompendium: 'From the compendium', noMatch: 'No match.', compEmpty: 'Nothing of this category in the compendium.',
     toolTp: 'TP cell', tpGroup: 'Group', tpNewGroup: '+ new group', tpLinked: 'Linked group', tpHint: 'A token standing here shows as a ghost on the other cells of the group; the player can pick up the ghost to go on from there.',
     okBtn: 'OK', damage: 'Damage', tookDamage: 'took {n} damage',
-    paneToDynamic: 'Fold away automatically', paneToPinned: 'Keep open', panels: 'Tabs', popOut: 'Pop out into a window', dockBack: 'Put back in the tabs',
+    paneToDynamic: 'Fold away automatically', dockFold: 'Fold the tabs away (their icons open windows)', dockUnfold: 'Unfold the tabs', paneToPinned: 'Keep open', panels: 'Tabs', popOut: 'Pop out into a window', dockBack: 'Put back in the tabs',
     floating: 'in a window', allFloating: 'Every tab is in a window.',
     toolTWall: 'Tangible wall', toolAntiLight: 'Anti-light', wallKind: 'Kind of wall drawn', wallBoth: 'Wall + tangible', wallTitle: 'Wall',
     isDoor: 'Door', doorOpen: 'Open', doorLocked: 'Locked', doorLockedHint: 'Only the GM can open or close it.',
@@ -378,8 +425,8 @@ const DICT = {
     openJournal: "Open in the journal",
     journalVisibleHint: "Show to players in their compendium",
     race: "Race",
-    bioLabels: "Bio labels",
-    bioLabelsHint: "The names of the sheet's bio fields, in each language. Empty = the default name.",
+    bioLabels: "Bio fields",
+    bioLabelsHint: "The bio fields of the sheets: add, rename (in each language; empty = the default name), delete. The level cannot be deleted (lvl in formulas), nor a field a formula uses. Sheets keep the value of a deleted field.",
     popOutSheet: "Open the sheet in a window",
     pcs: "PCs",
     tokenShort: "Token",
@@ -387,7 +434,7 @@ const DICT = {
     unlockItem: "Edit this item (unlocks its fields)",
     lockItem: "Save (locks the fields)",
     manualMode: "Manual mode (GM)",
-    manualHint: "GM only: type this sheet's max HP, max mana, max favors, actions and defenses by hand. Empty = the formula.",
+    manualHint: "GM only: type this sheet's max HP, max mana, max favors, actions and defenses by hand. Empty = the formula; a value replaces it; +X or -X (or +formula) is added to the formula's result.",
     foldHint: "Double click: fold / unfold",
     freeReroll: "Reroll (free)",
     freeRerollHint: "GM only: reroll without spending a favor",
@@ -435,16 +482,17 @@ export function setKnownRollTypes(system) {
 const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /**
- * Inline text: **bold**, *italic*, __underlined__ (a Foxyverse convention: in standard Markdown it means bold) and [type formula|label]
+ * Inline text: **bold**, *italic*, ***both***, __underlined__ (a Foxyverse convention: in standard Markdown it means bold) and [type formula|label]
  * roll buttons. onRoll(commandString) is called on click. Formulas are never formatted: the inside of a roll button stays as it is, a
  * text that is a command ("/pdmg 2*3") stays plain, and a "*" touching a letter or digit on its outer side ("2*3", "[fingers]*2") is not
  * an italic mark. Safe: only text nodes and a few known elements are made, never raw HTML.
  */
 const INLINE = new RegExp([
   String.raw`\[([\p{L}_]+)\s*([^\]|]*)(?:\|([^\]]*))?\]`,                                       // 1-3 roll button
-  String.raw`\*\*(?=\S)(.+?)(?<=\S)\*\*`,                                                    // 4 bold
-  String.raw`(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])`,                       // 5 underline
-  String.raw`(?<![\p{L}\p{N}*\]\\])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])`,             // 6 italic
+  String.raw`(?<![\p{L}\p{N}*\]\\])\*\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*\*(?![\p{L}\p{N}*])`,     // 4 bold and italic (***x***)
+  String.raw`(?<![\p{L}\p{N}\]\\])\*\*(?=\*?[^\s*])(.+?)(?<=[^\s*]\*?)\*\*(?![\p{L}\p{N}*])`,                                              // 5 bold (a closing "**" takes a "*" before it: **a *b***)
+  String.raw`(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])`,                       // 6 underline
+  String.raw`(?<![\p{L}\p{N}*\]\\])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])`,             // 7 italic
 ].join('|'), 'gu');
 export function inline(text, onRoll) {
   text = String(text ?? '');
@@ -454,9 +502,10 @@ export function inline(text, onRoll) {
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[4] != null) out.push(h('strong', {}, inline(m[4], onRoll)));
-    else if (m[5] != null) out.push(h('u', {}, inline(m[5], onRoll)));
-    else if (m[6] != null) out.push(h('em', {}, inline(m[6], onRoll)));
+    if (m[4] != null) out.push(h('strong', {}, h('em', {}, inline(m[4], onRoll))));
+    else if (m[5] != null) out.push(h('strong', {}, inline(m[5], onRoll)));
+    else if (m[6] != null) out.push(h('u', {}, inline(m[6], onRoll)));
+    else if (m[7] != null) out.push(h('em', {}, inline(m[7], onRoll)));
     else if (knownTypes.has(norm(m[1]))) {
       const cmd = `/${m[1]} ${m[2].trim()}${m[3] ? '|' + m[3].trim() : ''}`.replace(/\s+\|/, '|');
       out.push(h('button', { class: 'inline-roll', type: 'button', title: cmd, onclick: () => onRoll(cmd) }, (m[3] || `${m[1]} ${m[2]}`).trim()));
@@ -468,7 +517,8 @@ export function inline(text, onRoll) {
 }
 
 /**
- * The one block renderer (chat, journal, notes, sheets, rules): "# heading" (up to ###), "- list", "1. numbered list", paragraphs,
+ * The one block renderer (chat, journal, notes, sheets, rules): "# heading" (up to ###), "- list", "1. numbered list", paragraphs, images
+ * ("![text](/uploads/….png)" alone on a line, our own uploads only),
  * and the inline marks of inline(). Shared by every text so that they all render the same way.
  */
 export function markdown(text, onRoll) {
@@ -476,6 +526,13 @@ export function markdown(text, onRoll) {
   let list = null, kind = null;
   for (const block of String(text ?? '').split('\n')) {
     const line = block.trimEnd(), num = /^(\d{1,4})[.)]\s+(.*)$/.exec(line);
+    // an image on a line of its own (pass 5 §6.12): only our own uploads, anything else stays text; a click shows it big
+    const img = imageLine(line);
+    if (img) {
+      list = null; kind = null;
+      root.append(h('img', { class: 'md-img', src: img.src, alt: img.alt, title: img.alt || null, loading: 'lazy', onclick: (e) => e.currentTarget.classList.toggle('big') }));
+      continue;
+    }
     if (line.startsWith('- ') || line.startsWith('* ')) {
       if (kind !== 'ul') { root.append((list = h('ul'))); kind = 'ul'; }
       list.append(h('li', {}, inline(line.slice(2), onRoll))); continue;

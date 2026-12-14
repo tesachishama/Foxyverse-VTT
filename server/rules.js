@@ -1,6 +1,7 @@
 // Applies a system definition (system/foxyverse.json, editable in-app) to actors and rolls.
-import { evaluate, evaluateStatic, parseFormula, parseCommand, hasDice, norm, translate, FormulaError, defaultRng } from './engine.js';
+import { evaluate, evaluateStatic, parseFormula, parseCommand, hasDice, norm, translate, annotate, FormulaError, defaultRng } from './engine.js';
 import { canonizeSlotToken } from '../public/slots.js';
+import { MOVE_SPEED } from '../public/walls.js';
 import { randomBytes } from 'node:crypto';
 
 const WORD = /^[a-z_]+$/;
@@ -17,10 +18,26 @@ const REQUIRED_DERIVED = ['maxhp', 'maxmp', 'maxfav', 'act'];
 /** The bio part of a sheet and its labels, renamed per language in the system editor (ROADMAP 3 §2.8). */
 export const BIO_FIELDS = ['race', 'class', 'element', 'level'];
 export const BIO_LABELS = { race: { fr: 'Race', en: 'Race' }, class: { fr: 'Classe', en: 'Class' }, element: { fr: 'Élément', en: 'Element' }, level: { fr: 'Niveau', en: 'Level' } };
-function cleanLabels(raw) {
-  const bio = {};
-  for (const f of BIO_FIELDS) bio[f] = Object.fromEntries(['fr', 'en'].map((l) => [l, str(raw?.bio?.[f]?.[l], 40).trim() || BIO_LABELS[f][l]]));
-  return { bio };
+/**
+ * The bio fields of the system (pass 5 §5.5): the GM adds, renames and deletes them. raw.bio is the list (order and ids); their names in
+ * each language are in raw.labels.bio (ROADMAP 3 §2.8; a name given in the list is used when labels has none). "level" is always there
+ * (formulas read it as lvl): it can be renamed, never deleted. Systems saved before have no list: race, class, element, level.
+ * Returns { bio: [{ id, label: { fr, en } }], labels: { bio: { id: { fr, en } } } }.
+ */
+function cleanBio(raw) {
+  const list = Array.isArray(raw.bio) ? raw.bio : BIO_FIELDS.map((id) => ({ id }));
+  if (list.length > 20) throw new Error('bio: at most 20 fields');
+  const seen = new Set(), bio = [];
+  for (const f of list) {
+    const id = norm(typeof f === 'string' ? f : f?.id ?? '').trim();
+    if (!WORD.test(id) || id.length > 30) throw new Error(`bio field "${id}": names use letters and underscores only (30 at most)`);
+    if (seen.has(id)) throw new Error(`bio field "${id}" is there twice`);
+    seen.add(id);
+    const label = Object.fromEntries(['fr', 'en'].map((l) => [l, str(raw.labels?.bio?.[id]?.[l], 40).trim() || str(f?.label?.[l], 40).trim() || BIO_LABELS[id]?.[l] || id]));
+    bio.push({ id, label });
+  }
+  if (!seen.has('level')) throw new Error('bio: the "level" field cannot be deleted (formulas use it as lvl); rename it instead');
+  return { bio, labels: { bio: Object.fromEntries(bio.map((f) => [f.id, f.label])) } };
 }
 /**
  * The GM's manual mode (ROADMAP 3 §2.3): per sheet, typed values win over the formulas. null = the formula.
@@ -31,15 +48,33 @@ function cleanManual(m) {
   const out = { on: m?.on === true };
   for (const [k, [lo, hi]] of Object.entries(MANUAL_FIELDS)) {
     const v = m?.[k];
-    out[k] = v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : int(v, lo, hi);
+    out[k] = relativeManual(v) ?? (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : int(v, lo, hi));
   }
   return out;
 }
-/** A typed value that replaces a formula, or undefined. */
-const manualValue = (data, key) => (data?.manual?.on && data.manual[key] != null ? Number(data.manual[key]) : undefined);
+/**
+ * Relative manual values (pass 5 §5.7): "+2", "-3" or a formula starting with + or − ("+lvl", "-agi\10") is added to the value the formula
+ * gives; a value without a sign replaces it (as before). "-X" is always relative. Returns the cleaned text, or null when it is not one.
+ */
+export function relativeManual(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim().replace(/^[−–]/, '-').slice(0, 100);
+  if (!/^[+-]/.test(s) || s.length < 2) return null;
+  try { const p = parseFormula('0' + s); if (hasDice(p.main) || p.cmp || p.clamps.length) return null; } catch { return null; }
+  return s;
+}
+/** A manual field as it acts on the computed value: undefined (the formula), a typed value, or the computed value plus a relative one. */
+function withManual(data, key, computed, vars) {
+  if (!data?.manual?.on || data.manual[key] == null) return computed;
+  const v = data.manual[key], [lo, hi] = MANUAL_FIELDS[key] ?? [-1e6, 1e6];
+  if (typeof v === 'string') { let add = 0; try { add = evaluateStatic('0' + v, vars); } catch { /* a bad one adds nothing */ } return Math.min(hi, Math.max(lo, computed + add)); }
+  return Number(v);
+}
 const newId = () => randomBytes(4).toString('hex');
 const int = (v, lo = -1e6, hi = 1e6) => Math.min(hi, Math.max(lo, Math.trunc(Number(v)) || 0));
 const str = (v, n = 200) => String(v ?? '').slice(0, n);
+/** A number in half points (pass 5 §5.6: two trainings make a point), within bounds. */
+const half = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round((Number(String(v ?? '').replace(',', '.')) || 0) * 2) / 2));
 /** One item per slot: when several claim the same slot the first keeps it ("other" can hold any number). */
 function dedupeSlots(items) {
   const taken = new Set();
@@ -48,6 +83,8 @@ function dedupeSlots(items) {
 }
 /** The picture of a character on the map, in the chat and the NPC list: its token, else its portrait. */
 export const tokenImage = (data) => data?.token || data?.portrait || null;
+/** The whole picture (the sheet, the compendium, the pop-ups: pass 5 §6.3): its portrait, else its token. */
+export const fullImage = (data) => data?.portrait || data?.token || null;
 export const isEquipped = (it) => (it.usedSlots?.length ?? 0) > 0;
 const setAll = (vars, names, v) => names.forEach((n) => { vars[n] = v; });
 
@@ -108,14 +145,39 @@ export function validateSystem(raw) {
   const spellStat = (v, fallback) => { const n = norm(v ?? fallback); if (!statNames.has(n)) throw new Error(`spells: "${n}" is not a stat id or alias`); return n; };
   const spells = { armedStat: spellStat(raw.spells?.armedStat, 'foc'), unarmedStat: spellStat(raw.spells?.unarmedStat, 'int') };
   const rules = (raw.rules ?? []).slice(0, 100).map((r) => ({ title: str(r.title, 100), body: str(r.body, 20000) }));
-  return { id: norm(raw.id || 'custom'), name: str(raw.name || 'Custom system', 60), version: int(raw.version ?? 1, 0, 1e6), stats, character, spells, derived, quickRolls, rollTypes, knowledgeTiers: tiers, rules, labels: cleanLabels(raw.labels) };
+  // pass 5 §2.3: how fast tokens run along their way on the map, in cells a second (tables saved before have none: the default)
+  const sp = Number(raw.moveSpeed), moveSpeed = raw.moveSpeed != null && raw.moveSpeed !== '' && Number.isFinite(sp) ? Math.min(60, Math.max(0.5, Math.round(sp * 10) / 10)) : MOVE_SPEED;
+  const { bio, labels } = cleanBio(raw);
+  return { id: norm(raw.id || 'custom'), name: str(raw.name || 'Custom system', 60), version: int(raw.version ?? 1, 0, 1e6), stats, character, spells, derived, quickRolls, rollTypes, knowledgeTiers: tiers, rules, bio, labels, moveSpeed };
+}
+
+/**
+ * Where the system's formulas use a name (pass 5 §5.5: a bio field used in a formula cannot be deleted): ["derived maxhp", "quick roll speed"].
+ * "level" counts as used by every formula reading lvl (and its aliases).
+ */
+export function formulaUses(sys, name) {
+  const want = name === 'level' ? new Set(BUILTIN.lvl) : new Set([norm(name)]), where = [];
+  const uses = (f) => { try { const p = parseFormula(f); return namesIn([p.main, p.cmp?.rhs, ...p.clamps.map((c) => c.e)]).some((n) => want.has(n)); } catch { return false; } };
+  for (const d of sys.derived ?? []) if (uses(d.formula)) where.push(`derived ${d.id}`);
+  for (const q of sys.quickRolls ?? []) if (uses(q.formula)) where.push(`quick roll ${q.id}`);
+  return where;
+}
+/** The variable names of parsed formula nodes. */
+function namesIn(nodes, out = []) {
+  for (const n of nodes) {
+    if (!n || typeof n !== 'object') continue;
+    if (Array.isArray(n)) { namesIn(n, out); continue; }
+    if (n.k === 'var') out.push(n.name);
+    namesIn(Object.values(n), out);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- actors
 export function defaultActorData(sys) {
   const stats = {};
   sys.stats.forEach((s) => { stats[s.id] = { base: sys.character.baseStat, passive: 0 }; });
-  const data = { bio: { race: '', class: '', element: '', level: 1 }, stats, hp: { cur: 0, temp: 0 }, mp: { cur: 0 }, fav: { cur: 0 },
+  const data = { bio: Object.fromEntries((sys.bio ?? BIO_FIELDS.map((id) => ({ id }))).map((f) => [f.id, f.id === 'level' ? 1 : ''])), stats, hp: { cur: 0, temp: 0 }, mp: { cur: 0 }, fav: { cur: 0 },
     bonact: 0, bonspe: 0, darkvision: false, hideName: false, hideImage: false, talents: [], spells: [], items: [], currency: { pc: 0, pa: 0, po: 0 }, notes: '' };
   return fillResources(sys, data);
 }
@@ -152,11 +214,11 @@ export function followMax(before, after, data) {
 export function sanitizeActorData(raw, sys) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const stats = {};
-  sys.stats.forEach((s) => { stats[s.id] = { base: int(r.stats?.[s.id]?.base ?? sys.character.baseStat, 0, 999), passive: int(r.stats?.[s.id]?.passive, -999, 999) }; });
+  sys.stats.forEach((s) => { stats[s.id] = { base: int(r.stats?.[s.id]?.base ?? sys.character.baseStat, 0, 999), passive: half(r.stats?.[s.id]?.passive, -999, 999) }; }); // passives in half points (pass 5 §5.6)
   const list = (a, fn) => (Array.isArray(a) ? a.slice(0, 200).map(fn) : []);
   const statIds = new Set(sys.stats.map((s) => s.id));
   return {
-    bio: { race: str(r.bio?.race, 60), class: str(r.bio?.class, 60), element: str(r.bio?.element, 60), level: int(r.bio?.level ?? 1, 1, 999) },
+    bio: cleanActorBio(r.bio, sys),
     portrait: /^\/uploads\/[a-f0-9]{64}\.(png|jpg|webp|gif)$/.test(r.portrait ?? '') ? r.portrait : '',
     token: /^\/uploads\/[a-f0-9]{64}\.(png|jpg|webp|gif)$/.test(r.token ?? '') ? r.token : '', // round framed picture for the map and chat (default: cropped from the portrait)
     stats,
@@ -164,8 +226,10 @@ export function sanitizeActorData(raw, sys) {
     mp: { cur: int(r.mp?.cur, 0, 999999) },
     fav: { cur: int(r.fav?.cur, 0, 999) },
     bonact: int(r.bonact, -99, 99), bonspe: int(r.bonspe, -999, 999),
+    tokenSize: Math.min(10, Math.max(0.25, Number(r.tokenSize) || 1)), // the size of its tokens when placed, in cells (pass 5 §3.7)
     darkvision: r.darkvision === true, // sees its whole vision zone without light (in black and white where it is dark)
     hideName: r.hideName === true, hideImage: r.hideImage === true, // the GM hides this NPC's name / picture from players (ROADMAP 4 §4.5-4.6; only the GM changes them)
+    statsLocked: r.statsLocked !== false, // the padlock of the stats section (pass 5 §6.8): locked unless unlocked, so a stray click changes nothing
     manual: cleanManual(r.manual), // the GM's manual mode: typed maxima, actions and defenses (only the GM changes it, see server/index.js)
     // a ticked talent is a passive modifier on every stat check (see talentModifier)
     talents: list(r.talents, (t) => ({ id: str(t?.id, 16) || newId(), name: str(t?.name, 80), tier: int(t?.tier ?? 0, 0, 20), enabled: t?.enabled === true, description: str(t?.description, 4000) })),
@@ -187,25 +251,39 @@ export function sanitizeActorData(raw, sys) {
   };
 }
 
+/**
+ * A sheet's bio (pass 5 §5.5): the system's fields, plus the values of fields the GM deleted since (kept in the data, not shown, so that
+ * nothing is lost if the field comes back). level is a whole number; the others are text.
+ */
+function cleanActorBio(raw, sys) {
+  const r = raw && typeof raw === 'object' ? raw : {}, out = {};
+  for (const f of sys.bio ?? BIO_FIELDS.map((id) => ({ id }))) out[f.id] = f.id === 'level' ? int(r.level ?? 1, 1, 999) : str(r[f.id], 60);
+  out.level ??= int(r.level ?? 1, 1, 999);
+  for (const [k, v] of Object.entries(r).slice(0, 40)) if (!(k in out) && WORD.test(k) && (typeof v === 'string' || typeof v === 'number')) out[k] = str(v, 60);
+  return out;
+}
+
 /** Stat totals, defenses, derived values and the variable table formulas run against. */
 export function actorContext(sys, data) {
   const vars = {}, stats = {}, equipped = (data.items ?? []).filter(isEquipped);
   for (const s of sys.stats) {
     const base = Number(data.stats?.[s.id]?.base) || 0, passive = Number(data.stats?.[s.id]?.passive) || 0;
     const item = equipped.reduce((a, i) => a + (Number(i.bonuses?.[s.id]) || 0), 0);
-    stats[s.id] = { base, passive, item, total: base + passive + item };
+    stats[s.id] = { base, passive, item, total: Math.floor(base + passive + item) }; // a half point counts once there are two
     setAll(vars, [s.id, ...s.aliases], stats[s.id].total);
   }
-  const pdef = manualValue(data, 'pdef') ?? equipped.reduce((a, i) => a + (Number(i.pdef) || 0), 0);
-  const mdef = manualValue(data, 'mdef') ?? equipped.reduce((a, i) => a + (Number(i.mdef) || 0), 0);
   setAll(vars, BUILTIN.lvl, Number(data.bio?.level) || 1);
   setAll(vars, BUILTIN.bonact, Number(data.bonact) || 0);
   setAll(vars, BUILTIN.bonspe, Number(data.bonspe) || 0);
+  const pdef = withManual(data, 'pdef', equipped.reduce((a, i) => a + (Number(i.pdef) || 0), 0), vars);
+  const mdef = withManual(data, 'mdef', equipped.reduce((a, i) => a + (Number(i.mdef) || 0), 0), vars);
   setAll(vars, BUILTIN.pdef, pdef); setAll(vars, BUILTIN.mdef, mdef);
   const derived = {}, errors = {};
   for (const d of sys.derived) {
-    let v = manualValue(data, d.id);
-    if (v === undefined) { v = 0; try { v = evaluateStatic(d.formula, vars); } catch (e) { errors[d.id] = e.message; } }
+    let v = 0;
+    const typed = data?.manual?.on && data.manual[d.id] != null && typeof data.manual[d.id] !== 'string'; // a plain typed value: no formula at all
+    if (!typed) { try { v = evaluateStatic(d.formula, vars); } catch (e) { errors[d.id] = e.message; } }
+    v = withManual(data, d.id, v, vars);
     derived[d.id] = v; setAll(vars, [d.id, ...d.aliases], v);
   }
   setAll(vars, BUILTIN.curhp, Number(data.hp?.cur) || 0);
@@ -259,6 +337,9 @@ export function executeRoll(sys, cmd, actorData, rng = defaultRng) {
   if (!type) throw new Error(`Unknown roll type "${cmd.type}"`);
   const ctx = actorData ? actorContext(sys, actorData) : { vars: {}, stats: {} };
   let formula = cmd.formula || type.preset || '', talents = null;
+  // a quick roll with a modifier (the sheet's +3 / -2, or "/speed +2"): added to its formula, which used to be replaced by the modifier alone.
+  // A formula with dice still replaces it ("/speed 2d6").
+  if (type.preset && cmd.formula && !hasDice(parseFormula(cmd.formula).main)) formula = /^[+-]/.test(cmd.formula.trim()) ? `${type.preset}${cmd.formula.trim()}` : `${type.preset}+${cmd.formula.trim()}`;
   if (type.kind === 'stat') {
     if (!actorData) throw new Error('Pick a character first to roll a stat');
     if (!formula) formula = '1d20';
@@ -284,24 +365,32 @@ export function executeRoll(sys, cmd, actorData, rng = defaultRng) {
     results.push(out);
   }
   return {
-    kind: type.kind, type: type.id, label: cmd.label || '', title: type.label, dtype: type.dtype, formula, translated: translate(formula, ctx.vars),
+    kind: type.kind, type: type.id, label: cmd.label || '', title: type.label, dtype: type.dtype, formula, translated: translate(formula, ctx.vars), annotated: annotate(formula, ctx.vars), // "1d20 + str (14)" (pass 5 §4.6)
     count: cmd.count, results, sum: results.reduce((a, r) => a + r.total, 0), talents: talents?.total ? talents : undefined,
     cmd: { type: cmd.type, formula: cmd.formula, count: cmd.count, label: cmd.label },
   };
 }
 
-/** Apply the effect of a roll body (damage/heal/...) to actor data. Returns { data, report }. */
-export function applyRoll(sys, data, body) {
+/** A multiplier typed next to "Apply" (pass 5 §5.2): 0 (immune), 0.5 (resistant), 1, 2 (weak spot)...; anything else is 1. */
+export const cleanMult = (v) => { const n = Number(v); return v === undefined || v === null || v === '' || !Number.isFinite(n) ? 1 : Math.min(100, Math.max(0, Math.round(n * 1000) / 1000)); };
+/**
+ * Apply the effect of a roll body (damage/heal/...) to actor data. Returns { data, report }.
+ * opts (pass 5 §5.2): mult multiplies each roll first (rounded up), then the defense comes off (never below 0); ignoreDefense: no DP / DM.
+ */
+export function applyRoll(sys, data, body, { mult = 1, ignoreDefense = false } = {}) {
   const next = structuredClone(data);
   const c = actorContext(sys, next);
   const maxhp = c.derived.maxhp, maxmp = c.derived.maxmp;
-  const amounts = body.results.map((r) => Math.max(0, r.total));
-  const report = { kind: body.kind };
+  const k = cleanMult(mult);
+  const amounts = body.results.map((r) => Math.ceil(Math.max(0, r.total) * k - 1e-9));
+  const report = { kind: body.kind, ...(k !== 1 ? { mult: k } : {}) };
+  const sum = k === 1 ? body.sum : amounts.reduce((n, a) => n + a, 0); // heals: each roll multiplied (rounded up), then added
 
   if (body.kind === 'damage') {
     // "pdmg 3 2d20" is three rolls: the armor (DP or DM) comes off each roll on its own (never below 0), then they add up.
-    const armor = body.dtype === 'physical' ? c.pdef : body.dtype === 'magical' ? c.mdef : 0;
-    const rolls = amounts.map((a) => ({ raw: a, armor: Math.min(a, armor), dealt: Math.max(0, a - armor) }));
+    const armor = ignoreDefense ? 0 : body.dtype === 'physical' ? c.pdef : body.dtype === 'magical' ? c.mdef : 0;
+    if (ignoreDefense && body.dtype !== 'true') report.noDefense = true;
+    const rolls = amounts.map((a, i) => ({ ...(k !== 1 ? { base: Math.max(0, body.results[i].total) } : {}), raw: a, armor: Math.min(a, armor), dealt: Math.max(0, a - armor) }));
     const dealt = rolls.reduce((n, r) => n + r.dealt, 0);
     report.rolls = rolls;
     const tempLost = Math.min(next.hp.temp, dealt); next.hp.temp -= tempLost;
@@ -309,12 +398,12 @@ export function applyRoll(sys, data, body) {
     next.hp.cur = Math.max(0, next.hp.cur - rest);
     Object.assign(report, { dealt, tempLost, hpLost, hp: next.hp.cur, ko: next.hp.cur <= 0 });
   } else if (body.kind === 'heal') {
-    const before = next.hp.cur; next.hp.cur = Math.min(maxhp, next.hp.cur + body.sum);
+    const before = next.hp.cur; next.hp.cur = Math.min(maxhp, next.hp.cur + sum);
     Object.assign(report, { healed: next.hp.cur - before, hp: next.hp.cur });
   } else if (body.kind === 'theal') {
-    next.hp.temp += body.sum; report.temp = next.hp.temp;
+    next.hp.temp += sum; report.temp = next.hp.temp;
   } else if (body.kind === 'mana') {
-    const before = next.mp.cur; next.mp.cur = Math.min(maxmp, next.mp.cur + body.sum);
+    const before = next.mp.cur; next.mp.cur = Math.min(maxmp, next.mp.cur + sum);
     Object.assign(report, { restored: next.mp.cur - before, mp: next.mp.cur });
   } else throw new Error('This roll has nothing to apply');
   // Exact changes made, so this one application can be undone later without touching anything else (see undoApply).
@@ -346,3 +435,21 @@ export function castSpell(sys, data, spellId) {
 }
 
 export { FormulaError, parseCommand };
+
+/**
+ * A rest (pass 5 §6.14, the sheet's bed): HP and mana back to their maximum (one already above it is left as it is). Returns the new
+ * data and { hp, mp } gained, with the values before and after, so that the rest can be undone exactly.
+ */
+export function restActor(sys, data) {
+  const next = structuredClone(data), max = resourceMaxes(sys, data);
+  const before = { hp: Number(data.hp?.cur) || 0, mp: Number(data.mp?.cur) || 0 };
+  next.hp.cur = Math.max(before.hp, max.hp); next.mp.cur = Math.max(before.mp, max.mp);
+  const after = { hp: next.hp.cur, mp: next.mp.cur };
+  return { data: next, rest: { hp: after.hp - before.hp, mp: after.mp - before.mp, before, after } };
+}
+/** Undo a rest: HP and mana go back exactly to what they were before it, whatever happened since. */
+export function undoRest(data, rest) {
+  const next = structuredClone(data);
+  next.hp.cur = Number(rest?.before?.hp) || 0; next.mp.cur = Math.max(0, Number(rest?.before?.mp) || 0);
+  return next;
+}

@@ -29,3 +29,11 @@ test('aliases: no spaces, a number on duplicates, never mj / gm', () => {
   assert.equal(uniqueAlias('MJ', []), 'MJ2');
   assert.equal(uniqueAlias('   ', []), 'Fiche');
 });
+
+test('pass 5 §1.12: a message that is only "@alias" says nothing: refused by the page (onlyMentions) and by the narration (no parts)', async () => {
+  const { onlyMentions } = await import('../public/format.js');
+  const al = ['GwenDoline', 'Bob'];
+  for (const x of ['@GwenDoline', '  @gwendoline  ', '@Bob:', '@mj', '@GwenDoline @Bob', '@gm\n']) assert.equal(onlyMentions(x, al), true, x);
+  for (const x of ['@GwenDoline hi', 'hello', '@Nobody', '@Bobby', 'mail@Bob', '@Bob ?!x', '']) assert.equal(onlyMentions(x, al), false, x);
+  assert.deepEqual(p('@Gwen'), []); // the server refuses an empty narration
+});

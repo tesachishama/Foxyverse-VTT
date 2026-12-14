@@ -207,3 +207,94 @@ test('a spell description can be locked (saved) and is kept as is', () => {
   const sp = sanitizeActorData({ spells: [{ name: 'Spark', effect: 'Fire', locked: true }, { name: 'Ward' }] }, sys).spells;
   assert.equal(sp[0].locked, true); assert.equal(sp[0].effect, 'Fire'); assert.equal(sp[1].locked, false);
 });
+
+test('pass 5 §1.6: a quick roll with a modifier adds it to its formula; dice still replace it; stats and spells keep theirs', () => {
+  const a = make({ stats: { agility: 25 } });
+  assert.equal(roll('/speed +3', a, fixed(0)).formula, '1d6 + agi%5 + bonspe+3');
+  assert.equal(roll('/speed -2', a, fixed(0)).formula, '1d6 + agi%5 + bonspe-2');
+  assert.equal(roll('/speed', a, fixed(0)).formula, '1d6 + agi%5 + bonspe');
+  assert.equal(roll('/speed 2d6', a, fixed(0)).formula, '2d6');
+  assert.equal(roll('/speed +3', a, fixed(0)).results[0].total, roll('/speed', a, fixed(0)).results[0].total + 3); // the formula and the modifier
+  assert.equal(roll('/agi -3|Fireball', a, fixed(0)).formula, '1d20-3'); // a spell roll (a stat check) keeps its d20
+  assert.equal(roll('/str +2', a, fixed(0)).formula, '1d20+2');
+});
+
+test('pass 5 §2.3: the token speed is part of the rules; tables saved before have none and get 6 cells a second', () => {
+  const raw = JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8'));
+  assert.equal(validateSystem(raw).moveSpeed, 6);
+  delete raw.moveSpeed; assert.equal(validateSystem(raw).moveSpeed, 6);   // an older table
+  assert.equal(validateSystem({ ...raw, moveSpeed: 3.5 }).moveSpeed, 3.5);
+  assert.equal(validateSystem({ ...raw, moveSpeed: 500 }).moveSpeed, 60);
+  assert.equal(validateSystem({ ...raw, moveSpeed: 0 }).moveSpeed, 0.5);
+  assert.equal(validateSystem({ ...raw, moveSpeed: 'fast' }).moveSpeed, 6);
+});
+
+test('pass 5 §5.2 apply with a multiplier: each hit multiplied (rounded up), then the defense comes off; ignoring defenses; heals too', async () => {
+  const { cleanMult } = await import('../server/rules.js');
+  const { damageText } = await import('../public/format.js');
+  const sys = validateSystem(JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8')));
+  const a = defaultActorData(sys);
+  a.items = [{ name: 'Mail', type: 'armor', pdef: 5, usedSlots: ['torso'] }];
+  const d = sanitizeActorData(a, sys);
+  const hit = { kind: 'damage', dtype: 'physical', results: [{ total: 21 }, { total: 3 }], sum: 24 };
+  const half = applyRoll(sys, d, hit, { mult: 0.5 }).report;
+  assert.deepEqual(half.rolls.map((r) => [r.base, r.raw, r.armor, r.dealt]), [[21, 11, 5, 6], [3, 2, 2, 0]]);
+  assert.equal(half.dealt, 6); assert.equal(half.mult, 0.5);
+  assert.equal(damageText(half, (n) => `took ${n}`), 'took 6 (21×0.5=11−5 + 3×0.5=2−2)');
+  assert.equal(applyRoll(sys, d, hit, { mult: 0 }).report.dealt, 0); // immune
+  assert.equal(applyRoll(sys, d, hit, { mult: 2 }).report.dealt, 37 + 1); // 42-5 + 6-5
+  const raw = applyRoll(sys, d, hit, { ignoreDefense: true }).report;
+  assert.equal(raw.dealt, 24); assert.equal(raw.noDefense, true);
+  d.hp.cur = 1;
+  assert.equal(applyRoll(sys, d, { kind: 'heal', results: [{ total: 3 }], sum: 3 }, { mult: 1.5 }).report.healed, 5);
+  assert.deepEqual([cleanMult('x'), cleanMult(''), cleanMult('0'), cleanMult(-2), cleanMult('0.5')], [1, 1, 0, 0, 0.5]);
+});
+
+test('pass 5 §5.5 bio fields: added, renamed, deleted; level stays; deleted values are kept in the data', async () => {
+  const { formulaUses } = await import('../server/rules.js');
+  const base = JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8'));
+  const old = validateSystem(base);
+  assert.deepEqual(old.bio.map((f) => f.id), ['race', 'class', 'element', 'level']);
+  const next = validateSystem({ ...base, bio: [{ id: 'level' }, { id: 'race' }, { id: 'age', label: { fr: 'Âge', en: 'Age' } }], labels: { bio: { level: { fr: 'Rang' } } } });
+  assert.deepEqual(next.bio.map((f) => f.id), ['level', 'race', 'age']);
+  assert.equal(next.labels.bio.level.fr, 'Rang'); assert.equal(next.labels.bio.level.en, 'Level'); assert.equal(next.labels.bio.age.fr, 'Âge');
+  assert.throws(() => validateSystem({ ...base, bio: [{ id: 'race' }] }), /level/);
+  assert.throws(() => validateSystem({ ...base, bio: [{ id: 'level' }, { id: 'level' }] }), /twice/);
+  assert.throws(() => validateSystem({ ...base, bio: [{ id: 'level' }, { id: 'bad id!' }] }), /letters/);
+  const d = sanitizeActorData({ bio: { race: 'Elf', class: 'Mage', element: 'Fire', level: 4 } }, next);
+  assert.deepEqual(d.bio, { level: 4, race: 'Elf', age: '', class: 'Mage', element: 'Fire' }); // class and element are no longer fields: kept
+  assert.equal(defaultActorData(next).bio.age, '');
+  assert.deepEqual(formulaUses(next, 'level'), ['derived maxhp', 'derived maxmp', 'derived maxfav', 'derived act']);
+  assert.deepEqual(formulaUses(validateSystem({ ...base, derived: [...base.derived, { id: 'x', formula: 'race + 1' }] }), 'race'), ['derived x']);
+  assert.deepEqual(formulaUses(next, 'race'), []);
+});
+
+test('pass 5 §5.6 passives in half points: kept as halves, the stat total rounded down', () => {
+  const sys = validateSystem(JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8')));
+  const d = sanitizeActorData({ stats: { strength: { base: 10, passive: 1.5 }, agility: { base: 10, passive: '0,5' }, focus: { base: 10, passive: 1.3 }, social: { base: 10, passive: -0.5 } } }, sys);
+  assert.equal(d.stats.strength.passive, 1.5); assert.equal(d.stats.agility.passive, 0.5); assert.equal(d.stats.focus.passive, 1.5);
+  const c = actorContext(sys, d);
+  assert.equal(c.stats.strength.total, 11); assert.equal(c.stats.agility.total, 10); assert.equal(c.stats.social.total, 9);
+  assert.equal(c.vars.str, 11);
+  d.stats.agility.passive = 1;
+  assert.equal(actorContext(sys, d).stats.agility.total, 11); // the second half point makes one
+});
+
+test('pass 5 §5.7 manual mode, relative: +X / -X (or a formula with a sign) is added to the computed value; a plain value replaces it', async () => {
+  const { relativeManual } = await import('../server/rules.js');
+  const sys = validateSystem(JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8')));
+  const a = defaultActorData(sys); a.bio.level = 3;
+  a.items = [{ name: 'Mail', type: 'armor', pdef: 4, usedSlots: ['torso'] }];
+  const base = actorContext(sys, sanitizeActorData(a, sys));
+  const withM = (manual) => actorContext(sys, sanitizeActorData({ ...a, manual: { on: true, ...manual } }, sys));
+  assert.equal(withM({ maxhp: '+5' }).derived.maxhp, base.derived.maxhp + 5);
+  assert.equal(withM({ maxhp: '−5' }).derived.maxhp, base.derived.maxhp - 5); // a typographic minus works too
+  assert.equal(withM({ maxhp: '+lvl*2' }).derived.maxhp, base.derived.maxhp + 6);
+  assert.equal(withM({ maxhp: 50 }).derived.maxhp, 50);
+  assert.equal(withM({ pdef: '-1' }).pdef, 3); assert.equal(withM({ pdef: '-10' }).pdef, 0); // never below the field's minimum
+  assert.equal(withM({ act: '+1' }).derived.act, base.derived.act + 1);
+  assert.equal(sanitizeActorData({ manual: { on: true, maxhp: '-3' } }, sys).manual.maxhp, '-3');
+  assert.equal(sanitizeActorData({ manual: { on: true, maxhp: '+1d6' } }, sys).manual.maxhp, null); // no dice
+  assert.equal(sanitizeActorData({ manual: { on: true, maxhp: '12' } }, sys).manual.maxhp, 12);
+  assert.equal(relativeManual('+'), null); assert.equal(relativeManual('5'), null);
+});

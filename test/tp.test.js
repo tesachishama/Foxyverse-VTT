@@ -61,3 +61,15 @@ test('5 a ghost gives its token\'s light from the ghost (dark scene, wall betwee
   assert.ok(look({ x: 105, y: 105, vision: 100, light: 2, pc: true }, [{ ...anti, playersWin: true }]).after.canSee(860, 105));
   assert.ok(!look({ x: 105, y: 105, vision: 100, light: 2 }, [{ ...anti, playersWin: true }]).after.canSee(860, 105)); // an NPC's light still loses
 });
+
+test('pass 5 §2.6: a keyboard move a wall blocks is made by a ghost that can make it', async () => {
+  const { ghostForStep } = await import('../public/tp.js');
+  const sc = { grid: 100, width: 1000, height: 800, walls: [[200, 0, 200, 800, 0, 0, 0, 1, 1]], tps: [{ id: 'a', x: 150, y: 450, group: 'g' }, { id: 'b', x: 750, y: 450, group: 'g' }, { id: 'c', x: 950, y: 50, group: 'g' }] };
+  assert.deepEqual(ghostForStep(sc, { x: 150, y: 450 }, 100, 0), { id: 'b', x: 750, y: 450 }); // the first ghost that can
+  assert.equal(ghostForStep({ ...sc, tps: [] }, { x: 150, y: 450 }, 100, 0), null);              // no TP cell
+  assert.equal(ghostForStep(sc, { x: 450, y: 450 }, 100, 0), null);                            // not standing on one
+  const walled = { ...sc, walls: [...sc.walls, [800, 0, 800, 800, 0, 0, 0, 1, 1], [1000, 0, 1000, 800, 0, 0, 0, 1, 1]] };
+  assert.equal(ghostForStep(walled, { x: 150, y: 450 }, 100, 0), null);                          // every ghost blocked too
+  assert.equal(ghostForStep({ ...sc, tps: [sc.tps[0], sc.tps[2]] }, { x: 150, y: 450 }, 100, 0), null); // c would leave the map
+  assert.equal(ghostForStep({ ...sc, tps: [sc.tps[0], sc.tps[2]] }, { x: 150, y: 450 }, 0, 100)?.id, 'c'); // but c can go down
+});

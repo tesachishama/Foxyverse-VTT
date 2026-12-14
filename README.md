@@ -162,61 +162,78 @@ Open **`/admin`** (the GM home). Create a **table**: a name and an address (`vtt
 A **listed** table appears on the players' home page `/`; an unlisted one is only reachable through its link (handy so that one table cannot peek at another of the same campaign).
 At the table, **Table** tab, *Players*: add one **player slot** per player (name and colour) and send them the link. A player opens it, answers *Who are you?* by picking their slot, and plays. No password.
 A slot is held by one browser at a time; closing the page frees it after **60 seconds** (a reload or a network blip keeps it). *Disconnect* frees it at once (ghost connections), *Switch player* at the bottom lets a player pick again.
-The GM home also holds the **map library**: maps prepared outside any table (walls, lights, grid), copied into a table with *Copy to…*. A table scene can be copied back into the library with `⇪`.
+The GM home also holds the **map library**: maps prepared outside any table (walls, lights, grid), copied into a table with *Copy to…*. A table scene can be copied back into the library with `⇪` (it joins the table's campaign).
+A library map can belong to **one or more campaigns** (*Campaigns* on its line, or in its editor); the library **filters by campaign** (remembered in this browser), and a table's *from the library* list shows the maps of **its campaign first**.
 
 ### 2. Build a scene (GM, Table tab)
 Create a scene with a map image (PNG, JPEG, WebP or GIF), uploaded or **from a link** (🔗: the server downloads the image and keeps it like an upload, see [Images from a link](#images-from-a-link)).
+**Map size:** browsers cannot open very big images (a 27 648 × 19 200 px map fails). A map image is checked **before it is sent**: its size is read from the file itself,
+and one over **16 384 px on a side or 268 Mpx** is refused with a message giving the size found (aim for about **8000 px** on the longest side); an image the browser cannot open
+is refused too, with its size. The same goes for maps from a link (the server checks and keeps nothing) and for the image inside a `.uvtt` / `.dd2vtt` file.
 A scene can have **several background images** (day / night, before / after...): add them under *Background images* in the scene settings, and switch with the selector at the top of the map; it changes for everybody, walls, lights and tokens stay. **No grid** hides the grid lines of a scene; snapping and moves work the same.
 **Dungeondraft maps (.dd2vtt):** *Import a Dungeondraft map* (Table tab, under the scenes; and in the map library) takes a `.uvtt`, `.dd2vtt` (Dungeondraft) or `.df2vtt` (DungeonFog) file and makes a new scene
 with its image, its grid, its **walls** (tangible and opaque) and its **doors** (closed or open as saved; a closed door blocks movement, sight and light). Lights in the file are not imported.
 The scene is named after the field above the button, else after the file. The image counts against `UPLOAD_MAX_MB`.
+New scenes and library maps get a **100 px grid** (a Universal VTT import keeps its file's grid). **Rename** a scene in the *Table* tab: its name is the title of the scene's section.
 **Freeze** (❄, top of the map): while it is on, players cannot move their tokens (the server refuses, and they see a banner); the GM still moves everything. Set the **grid size** in pixels so it matches your map, and the offset if the grid does not start at the corner.
 The dropdown at the top right of the map lets you **prepare any scene** while players keep seeing the active one; *Show to players* switches everybody over.
 Mouse wheel zooms, right/middle-drag pans, two-finger pinch works on touch screens, the arrows button fits the map.
 
 ### 3. Characters and tokens
-**Sheets** tab, *New character* (GM only). Click the round picture to set a **portrait** (the whole character) and frame its round **token** (drag and zoom; or send a ready-made token): the token is what the map, the chat and the NPC list show. Fill stats, level and equipment. In *Player rights* at the bottom of the sheet, give each player **Edit**, **View only** or **None** (the sheet is then invisible to them); then **Place token**: the token **follows the mouse** and is put down with a click on the map (on the grid, by the snapping mode); Esc cancels. Nothing appears for players before that click.
+**Sheets** tab, *New character* (GM only; creating a sheet never changes who speaks in the chat). Click the picture to set a **portrait** (the whole character) and frame its round **token** (drag and zoom; or send a ready-made token): the token is what the map, the chat and the sheet list show; the **whole picture** (the portrait, else the token) is what the open sheet, the compendium's NPCs and the pop-ups show (a hidden picture stays hidden: the server masks it). Fill stats, level and equipment. In *Player rights* at the bottom of the sheet, give each player **Edit**, **View only** or **None** (the sheet is then invisible to them); then **Place token**: the token **follows the mouse** and is put down with a click on the map (on the grid, by the snapping mode); Esc cancels. Nothing appears for players before that click.
 The GM's sheet list has two automatic sections: **PCs** (a player can edit the sheet) and **NPCs** (the others), each line with the sheet's token, its HP (live), `⧉` (open in a window) and `⊕ Token`.
 The **search box** above it filters both sections by name or `@` alias.
 **Hiding an NPC (GM):** two boxes in the sheet's header, *Hide the name from players* and *Hide the picture from players*. Players then see `???` and a default picture (`public/icons/unknown.svg`) everywhere: token, chat (the past messages too), compendium, pop-ups, and the sheet itself if they may view it. The server does it when it sends each piece of data to a player, from the sheet's id; chat messages never store a sheet's name, so ticking the box later also covers the history. A player who has the *Edit* right on the sheet is not concerned. Backups keep the real names.
 Any sheet you can at least see opens in its **own window** with `⧉` (several at once, read-only when you can only view it); double-click a window's title to fold it.
-Double-click a token to open its sheet. Players move the tokens of the sheets they can edit. Tokens snap to the grid.
+Double-click a token to open its sheet. Players move the tokens of the sheets they can edit. Tokens snap to the grid; a **small token** (size 0.5) snaps to **half cells** (four fit in a cell, like the *Half cell* mode of the drawing tools). Hold **Alt** when you let go of a token to put it down anywhere.
 **Moving a token:** while you drag it, nothing is sent; on release the move goes to the server **once**, with the way the token went (going round a wall corner is fine:
-the server checks every segment of the way against tangible walls and closed doors, and one blocked segment refuses the whole move). Once accepted, every page shows
-the token running quickly **along that way** (never more than about a second). Arrow keys send one move per key press.
+the server checks every segment of the way against tangible walls and closed doors, and one blocked segment refuses the whole move). On release the token goes back
+to where it started; once the move is accepted, **every page, yours included**, shows it running **along that way** (speed set in the table's rules, see
+[System editor](#system-editor)). Arrow keys send one move per key press, one after the other (each starts where the previous one ends; a key held down queues
+a couple of steps). If a wall stops an arrow-key move and the token stands on a **teleport cell**, one of its ghosts that can make that move makes it (as when you drag a ghost).
 **Step by step:** start the move with **Ctrl** held (**⌘** on a Mac) and click each waypoint (Alt: off the grid): the way shows as a dashed line with its length in cells
-(a diagonal step counts as one cell), red where a wall blocks it. **Double-click** or **Enter** sends it, **Backspace** removes the last point, **Esc** cancels.
-Select a token (GM) to edit its name, size, linked character, **vision** (cells, 100 by default, 0 = no vision), **light**, its **state**, whether it **shares its sight with all players**, colour, image, or hide it.
+(a diagonal step counts as one cell), red where a wall blocks it. **Double-click** or **Enter** sends it, **Backspace** or a **right click** removes the last point (a right-button drag still moves the map), **Esc** cancels. A way that comes back to where it started is a move like any other (checked, shown on every page, and it reveals what is seen along it).
+**Token size:** each sheet sets the size of its tokens (*Token size*, in cells, in its header); a token put down from the sheet takes it.
+Select a token (GM) to edit its name, size, linked character, **HP bar** (who sees the bar under it: **GM only**, the default, which also lets players who can see the sheet see it; or **Everyone**: the server then sends that token's HP to every player, and to nobody else otherwise), **vision** (cells, 100 by default, 0 = no vision), **light**, its **state**, whether it **shares its sight with all players**, colour, image, or hide it.
 A token whose sheet is at 0 HP or less turns **black and white** (50 % opacity) for everyone and **sees nothing**; the state can force *dead* or *alive*.
 The sheet's **Darkvision** box lets its tokens see without light (see [Fog, vision and darkness](#fog-vision-and-darkness)). The GM also sets each sheet's **`@` alias** there (see below).
-The free text at the bottom of the sheet is the **Background** (the data keeps its old key `notes`). Next to the **roll modifier**, the buttons `−10 −5 −3 −1 +1 +3 +5 +10` add their value to it (the field stays editable).
-The bio has class, element, level and **race**; their labels can be renamed per language in the *System* tab (*Bio labels*).
-**Manual mode (GM):** a box next to *HP / Mana / Favors*, per sheet, unlocks typing max HP, max mana, max favors, actions and both defenses by hand (empty = the formula). Only the GM can turn it on or change it.
+The free text at the bottom of the sheet is the **Background** (the data keeps its old key `notes`). The **Stats** section holds the **roll modifier** field (with its own label); next to it, two rows of buttons: **bonus** `−1 −3 −5 −10` (dark green: the roll-under d20 gets easier) and **malus** `+1 +3 +5 +10` (dark red). **One button at a time**: a click picks it (replacing the previous one), a click on the picked one turns it off. The field adds to the picked button (`−3` and `+1` roll `−2`). **After a roll** both go back to zero.
+The **bio fields** are the system's (race, class, element and level by default): the GM adds, renames and deletes them in the *System* tab (*Bio fields*). See [System editor](#system-editor).
+**🔒 Stats padlock:** a padlock at the top right of the *Stats* section keeps base values, passives and the *Actions +* / speed bonuses from being changed by mistake: they are **locked by default** (older sheets too), a click on 🔒 unlocks them (🔓), another click locks them again; kept with the sheet. Rolling works either way.
+**Bed:** the bed button left of *HP / Mana / Favors* puts **HP and mana back to their maximum** (one already above it is left as it is; favors and temporary HP are not touched). The chat says *Gwen regained 12 HP and 5 mana and is now at full*, with **↶ Undo**, which puts back **exactly** the HP and mana from before the rest (even if they changed since), once. The GM can use it on any sheet, a player on the sheets they may edit (the server checks both the bed and its undo). The icon is a placeholder: replace `public/icons/bed.svg` (same name, square).
+**Passives** take **half points** (`.5`: two trainings make a point); a stat's total is rounded down, so a single `.5` does not count yet.
+**Manual mode (GM):** a box next to *HP / Mana / Favors*, per sheet, unlocks typing max HP, max mana, max favors, actions and both defenses by hand (empty = the formula). A value **without a sign replaces** the formula; **`+X` or `-X`** (or a formula starting with `+` / `−`, e.g. `+lvl`) is **added to** what the formula gives, and the result shows next to the field (`-X` is always relative). Only the GM can turn it on or change it.
 
 ### 4. Layout and rolling
-Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or be **dynamic**:
-a thin strip that opens on hover or when typing (the button at the bottom of the tabs, and at the top of the chat).
-**Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat.
-The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar (just as wide as its title) and back. Windows come back where they were after a reload (remembered in this browser).
+Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or fold away
+(the `«` button at the bottom of the tabs, the `»` at the top of the chat). The folded **chat** is a thin strip that opens on hover or when typing. The folded **left side** is a strip of the tabs' icons:
+**a click on an icon opens that tab in a window** (a tab opened another way, e.g. a double click on a token, opens in a window too); the side unfolds only with the **»** button at the top of the strip, never on hover.
+**Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat, **clicking** it pins the chat again. Pinning the chat again keeps where it was scrolled (at the bottom if it was there).
+The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar (just as wide as its title) and back. A folded window unfolds to the size it had, even after being moved or after the browser window changed size. Menus (the **+** of a sheet's spells and items, the slot picker), dialogs and messages always show above the windows, a sheet in a window works like the sheet in its tab. Windows come back where they were after a reload (remembered in this browser).
 
-Shift+Enter makes a new line in the chat. Each message shows the speaker's token (about 48 px, ringed with the player's colour) next to the name, and the player's name after the
+Shift+Enter makes a new line in the chat. Each message shows the speaker's token (about 48 px, ringed with the player's colour, the ring laid over the picture's edge with no gap) next to the name, and the player's name after the
 character's: `Gwen (Sam)` (nothing for the GM). Messages in a row from the same person as the same character do not repeat the token. The *As* selector chooses who speaks.
-In the chat header, **A− / A+** change the size of the chat's text and cards, and **🔔 / 🔕** turns the sound played for every new message from someone else on or off (both remembered
-in this browser). *Sam is typing…* shows under the messages while someone types (one event when they start, one when they stop or send).
+In the chat header, **A− / A+** change the size of the chat's text and cards, **🕑** shows or hides the **time of each message** (the day too when it is not today), **🔔 / 🔕** turns the sound played for every new message from someone else on or off, and the small slider next to it sets the **notification volume**, apart from the music's (all remembered
+in this browser). **History:** the chat opens on the last 100 messages; **scrolling up** loads older ones by pages, down to the very first (nothing is ever deleted but by the GM). The GM's **⇩** downloads the **whole history** as `.json`, with the real names (like the table backup; players cannot). Several messages in a row each get their ding, one after the other (browsers only allow sound once the page has been clicked or typed in). *Sam is typing…* shows under the messages while someone types (one event when they start, one when they stop or send).
 Casting a spell from a sheet puts the **spell's effect** under the result of its roll card, success or failure, with its roll buttons; past 5 lines it is cut, and **See more** shows it all.
 **GM narration:** each sheet has an **`@` alias** (its name without spaces, e.g. `GwenDoline`; a number is added if two sheets would share it; only the GM sees and edits it; `mj` and `gm` are reserved).
-Type `@` for the list (typing part of a name finds it too): `@GwenDoline Hello` makes Gwen speak, `@mj The door creaks` narrates in italics, the speaker stays until the next `@`, and the whole text is one message.
+Type `@` for the list (typing part of a name finds it too): `@GwenDoline Hello` makes Gwen speak, `@mj The door creaks` narrates in italics, the speaker stays until the next `@`, and the whole text is one message. A message that is only `@Someone` (who speaks, nothing said) is not sent.
 Type in the chat or click buttons on the sheet. `/int`, `/str +2` (a stat check: d20 roll-under with a modifier), `/pdmg 2d6+str`, `/pdmg 10 2d4|label`, `/gm /pdmg 1d8` (GM-only). Long rolls wrap onto several lines.
-The card shows each die, the total, the formula with your stats filled in, and the grade. Select tokens on the map and press **Apply** on a damage / heal / mana card: the GM on any token,
+The card shows each die, the total, the formula with **the value of each variable** (`1d20 + str (14)`), and the grade. A button with a label shows the label **and** the type of roll (*Coup d'épée — Dégâts physiques*). A **rerolled** card still shows the first result, struck through and small.
+**GM:** a small **crossed eye** next to an NPC's name or picture in the chat and the pop-ups means it is hidden from players (they never see the sign). Select tokens on the map and press **Apply** on a damage / heal / mana card: the GM on any token,
 a player on the tokens of sheets they can edit (the server refuses the others). The result reads *took 25 damage (20−5 + 15−5)*: armor comes off **each roll** separately.
-An application can be repeated, and each one has its own `↶` undo (players: on their own sheets). **Reroll** costs the rolling character one favor, GM included (a GM roll with no character is free). The GM also has **Reroll (free)**, which costs nothing (players cannot use it; the server checks).
+Next to *Apply*, one compact line: **×** a multiplier (1 by default; suggestions 0 immune, 0.5 resistant, 1 normal, 2 weak spot) and, for damage a defense reduces, **ignores defenses** (no DP / DM). Each hit is **multiplied first, rounded up**, then the defense comes off (never below 0): *took 6 (21×0.5=11−5 + 3×0.5=2−2)*. Heals and mana are multiplied the same way. Anyone may use them, on the tokens they may apply to (the server checks).
+An application can be repeated, and each one has its own `↶` undo (players: on their own sheets). **Reroll** costs a favor: your own roll, its character's (GM included; a GM roll with no character is free). A player can also **spend a favor on someone else's roll** (or on a roll with no character): the favor comes from the sheet of the **token they selected**, if they may edit it; otherwise a clear message and **nothing is spent** (the server checks). The GM also has **Reroll (free)**, which costs nothing (players cannot use it). **Reset favors** (GM, top of the *Sheets* tab, with a confirmation) puts every PC's and NPC's favors back to their maximum.
+**Roll statistics** (GM, *Roll stats* tab): every roll result is recorded by the server when it is rolled (a roll later deleted from the chat still counts; kept with the table and in its backup; at the first start of 0.6.1 the rolls already in the chats were counted once). Filters by **dates, player, sheet and type of roll**; it shows the number of rolls, the average, rerolls, the **first die's results** (a chart per kind of die, with its average and the expected one) and for **stat checks** the rates of success, failure, critical success and critical failure.
 
-**Talents** are pills with a tier shown as it acts on the d20 (T0 -0, T1 -1, T2 -3, T3 -5, T4 -10) and a description that unfolds. A **ticked** talent applies to every stat check (T2 takes 3 off the d20, an easier roll-under); ticked talents add up; damage and other rolls are untouched. A spell's description can be saved (locked) and unlocked; once locked (or on a view-only sheet) its `[pdmg 2d30 | physique]`-style buttons and **bold** show as on a weapon's damage line, and a click rolls in the chat as that sheet.
+**Talents** are pills with a tier shown as it acts on the d20 (T0 -0, T1 -1, T2 -3, T3 -5, T4 -10) and a description that unfolds. A **ticked** talent applies to every stat check (T2 takes 3 off the d20, an easier roll-under); ticked talents add up; damage and other rolls are untouched. A spell's description can be saved (locked) and unlocked; once locked (or on a view-only sheet) it shows **formatted** ([Markdown](#text-formatting): headings, lists, bold, italic) with its `[pdmg 2d30 | physique]`-style buttons, and a click rolls in the chat as that sheet. A spell's **cost**, its **resource** (mana or HP) and its **armed** / **continuous** boxes are shown but can only be changed in edit mode (**✎ Edit**), like the description. While editing, the description field has the editor's **🎲 roll button** tool above it (and nothing else of the toolbar); an empty locked description shows a small *✎ click to write* invitation.
+**Order and deleting:** spells, items and talents move by **drag and drop** of the small handle (☰) at the start of their line (mouse or finger; items within their section); the order is saved with the sheet. Deleting a talent, a spell or an item always asks first.
 
 ### 5. Equipment
 Each item says where it can be worn with a **slot expression**, and is placed with the slot picker or by clicking the silhouette. See [Equipment slots](#equipment-slots).
 The **+** of a section opens a small window: **New**, or pick an entry of that category **from the compendium** (with a search box).
-Items are **locked** (read-only) by default, like spell descriptions: **✎ Edit** unlocks their fields (stat bonuses included), **🔒 Save** locks them again. Quantity and slot stay usable while locked. A new item starts unlocked.
+Items are **locked** (read-only) by default, like spell descriptions: **✎ Edit** unlocks their fields (stat bonuses included), **🔒 Save** locks them again. Quantity and slot stay usable while locked. A new item starts unlocked. Locked, an item's description shows formatted with its roll buttons; while editing, its field has the **🎲 roll button** tool.
+The **currency** reads **PO, PA, PC** (gold, silver, copper).
 A **weapon** has a **Damage** line of roll buttons, e.g. `[pdmg 2d30 | physical][mdmg 2d30 | magical]` (the text after `|` is the label): closed, the weapon shows the buttons, which roll in the chat like any other.
 
 ### 6. Walls, doors, lights, teleports and fog (GM)
@@ -229,16 +246,18 @@ and **Shared notes**, one text for the whole table and the GM, that anybody edit
 overwritten without asking. Both parts are in the table backup.
 
 **The text editor** (Background of a sheet, notes, journal entries): the text shows formatted, with clickable roll buttons; **✎ Edit** opens the raw text with a toolbar, **🔒 Save** saves
-and shows it formatted again (an empty text opens straight in edit mode). Toolbar: **bold** (Ctrl+B), *italic* (Ctrl+I), underlined (Ctrl+U), heading, bullet list, numbered list, and 🎲 a
-**roll button** (pick the type among the system's, a formula, a label; it shows a preview and inserts `[pdmg 2d6 | label]`). Enter in a list continues it (numbered: the next number),
+and shows it formatted again. Every text starts **locked**, an empty one too: it shows a small *✎ click to write* invitation that opens it. Toolbar: **bold** (Ctrl+B), *italic* (Ctrl+I), underlined (Ctrl+U), heading, bullet list, numbered list, and 🎲 a
+**roll button** (pick the type among the system's, a formula, a label; it shows a preview and inserts `[pdmg 2d6 | label]`), and 🖼 an **image**: *Upload an image* or *From a link* (the server downloads it), PNG, JPEG, WebP or GIF with the usual limits (5 MB for players);
+it goes in at the caret on a line of its own as `![name](/uploads/….png)` and shows in the text (a click shows it big). Players can put images in **their notes and the shared notes** (and their sheets' Background). Enter in a list continues it (numbered: the next number),
 Enter on an empty item ends the list, Ctrl+Enter saves. See [Text formatting](#text-formatting).
 
-*Journal* (GM only): write notes and handouts (the text in place with the editor; *Settings* for the title, picture, visibility and campaign). Each entry belongs to the table (or to no table, from the global compendium) and optionally to a campaign. Players read the entries they may see in their **compendium** (*Journal* group).
+*Journal* (GM only): write notes and handouts (the text in place with the editor; *Settings* for the title, picture, visibility, campaign and **token size**).
+**On the map:** *Pin on the map* (in the entry) puts it on the scene being viewed as a **📌 pin** or a **⊕ token** (its picture, its token size); it follows the pointer until a click. Anyone clicks it to open the entry in a window; the GM drags it (Select), and the inspector changes its look and size or deletes it. **Players only get the pins of entries they may read** (the server filters them; a change of visibility updates their map), and under the fog only where they see the spot. Deleting an entry takes its pins off. Each entry belongs to the table (or to no table, from the global compendium) and optionally to a campaign. Players read the entries they may see in their **compendium** (*Journal* group).
 The **eye** button (journal entries, NPCs) pops an entry open, or an NPC's portrait and name, for the players you tick (or *Everyone*), and for the GM too if you tick *GM*; they close it themselves and nothing is kept after a reload, unless you also tick *make it visible in the compendium*. Only the chosen pages receive it.
 Pop-ups are **windows like the others**: they do not block the page, move by their title, fold to their title with a double click on it, and close with ×.
 *Sound*: upload audio or paste a **YouTube link** (a video is downloaded, a live stream becomes a radio: see [Sound](#sound)), and start sounds for everyone at once. Sort them in **groups** and **sub-groups**, add **tags**, search and sort them.
 *Compendium*: every item and spell named on a sheet enters the table's compendium by itself. Players see the entries on the sheets they can see, plus the ones you tick `👁`,
-and the NPCs you list (name and picture only). The *Global* view shows every table and the entries outside tables, with filters on tables and campaigns; *Add to this table* makes a copy.
+and the NPCs you list (name and picture only). A **player character** (a sheet some player can edit) is never in the NPC lists; the *Global* view shows such sheets in their own *PCs* group. The *Global* view shows every table and the entries outside tables, with filters on tables and campaigns; *Add to this table* makes a copy.
 A selector next to the search sorts the entries **A → Z**, **Z → A**, or by creation date (**newest** or **oldest** first; remembered in this browser). A journal entry opens in its **own window**;
 a player who clicks an NPC sees the same pop-up as the GM's eye (picture and name, hidden ones as `???`).
 Every group (each item category, spells, journal, NPCs) **folds** with a click on its title; groups start folded and the open ones are remembered in this browser; a search opens them all.
@@ -273,15 +292,19 @@ See [Backups and packs](#backups-and-packs) for the file format.
 | Ping, images from a link | yes | yes (images up to 5 MB) |
 | Open / close doors | all | unlocked doors of the active scene |
 | Upload | images, maps, audio | images up to 5 MB |
-| Reroll a roll | costs a favor of the rolling character (free without one), or **Reroll (free)** | own rolls, costs a favor |
+| Reroll a roll | costs a favor of the rolling character (free without one), or **Reroll (free)** | costs a favor: their own roll's character, or (any other roll) the sheet of the token they selected, if they can edit it |
+| Ruler | yes | yes |
+| Roll statistics, chat download (.json), reset favors | yes | no |
 | Manual mode of a sheet, place tokens, the eye | yes | no |
+| Bed (HP and mana to the maximum) and its undo | any sheet | sheets they can edit |
+| Images in texts | everywhere | their notes, the shared notes, Background of the sheets they can edit (5 MB) |
 | Journal | the tab | entries shown to them, in the compendium or the eye's pop-up |
-| Apply / undo damage, heals, mana | any token | tokens of characters they can edit |
+| Apply / undo damage, heals, mana (with a multiplier, ignoring defenses) | any token | tokens of characters they can edit |
 | `@` aliases | see and edit | never see them |
 
 ### Rolls
 `/type [count] formula|label`. A type is a stat id or alias (`con str int per soc agi foc` and French names), a roll type (`pdmg mdmg tdmg heal theal mana roll`, aliases `dgtp dgtm dgtb soin`...) or a quick roll (`speed`).
-A leading number is a repeat count: `/pdmg 10 2d4`. Clicking `[str +2|label]` in a journal, rules text or chat runs the same command.
+A leading number is a repeat count: `/pdmg 10 2d4`. A **quick roll** (`speed`...) given a formula without dice takes it as a **modifier** added to its own formula (`/speed +2` rolls `1d6 + agi%5 + bonspe+2`; the sheet's modifier does the same); a formula with dice replaces it (`/speed 2d6`). Clicking `[str +2|label]` in a journal, rules text or chat runs the same command.
 
 *Stat checks:* if the formula has no dice, `1d20` is put in front (`+2` becomes `1d20+2`). Success when the total is **at most** the stat. The first die decides the grade: rolling its **minimum** raises the grade one step,
 rolling its **maximum** lowers it (so nat 1 on a failure is a success, nat 1 on a success is a critical success, nat max on a success is a failure, on a failure a critical failure). Comparisons (`1d20 < 10`, `1d20 > 15`) grade the same way, reversed for `>`.
@@ -297,7 +320,7 @@ Only **equipped** items count (including items placed in *Other*). `DP` reduces 
 33 slots: `weapon1-3`, `hat`, `face`, `pendant1-3`, `torso`, `rshoulder lshoulder`, `rarm larm`, `rwrist lwrist`, ten finger slots (`rthumb rindex rmiddle rring rpinky`, `lthumb ...`), `belt`, `rleg lleg`, `rankle lankle`, `rfoot lfoot`, and **`other`**
 (carried but not in a slot: a magical tattoo, still gives its bonuses). One item per slot; the picker greys out occupied choices.
 
-An item's **Usable slots** field is an expression (English or French names; accents and case ignored):
+An item's **Usable slots** field is an expression (English or French names; accents and case ignored). Any item may use any slot, whatever its category: a **weapon can take armor slots** (a shield-sword: `[weapons] | larm`).
 
 | Syntax | Meaning |
 |---|---|
@@ -316,7 +339,7 @@ On the silhouette: hover a slot for its name and item, click an equipped slot to
 ### Map tools
 | Tool | How it works |
 |---|---|
-| Select | **drag on the empty map**: selection rectangle; **Shift+click**: add / remove; **Shift+drag**: free-hand lasso (adds). Boxes in *Select…* choose what is picked (tokens, walls, doors, lights, TP cells, revealed areas; all ticked). Drag any part of a selection to **move it all** (on the grid; Alt: free); **Delete** removes it, **Ctrl+Z** undoes. Single items: double-click a token for its sheet, the inspector (right of the map) sets up a wall, door, light or TP cell. Arrow keys / WASD (ZQSD on a French keyboard) move the selected tokens one cell. **Ctrl+C / Ctrl+V** (⌘ on a Mac) copy the selected tokens and paste them under the pointer, with all their settings and the link to their sheet (not while typing in a field). In the token's inspector, **Front / Back** puts it above or under the other tokens (kept). **Alt+click** (or a finger held still on a touch screen) **pings**: rings in your colour, for everybody, for a moment (players can ping too). Pan with right/middle drag |
+| Select | **drag on the empty map**: selection rectangle; **Shift+click**: add / remove; **Shift+drag**: free-hand lasso (adds). Boxes in *Select…* choose what is picked (tokens, walls, doors, lights, TP cells, revealed areas; all ticked). Drag any part of a selection to **move it all** (on the grid; Alt: free); **Delete** removes it, **Ctrl+Z** undoes. Single items: double-click a token for its sheet, the inspector (right of the map) sets up a wall, door, light or TP cell. **Several walls** selected: the inspector shows their boxes (door, tangible, opaque, open, locked); a box whose walls differ shows **mixed**, and a click applies it to all of them (open / locked to the doors, tangible / opaque to the plain walls). Arrow keys / WASD (ZQSD on a French keyboard) move the selected tokens one cell. **Ctrl+C / Ctrl+V** (⌘ on a Mac) copy the selected tokens and paste them under the pointer, with all their settings and the link to their sheet (not while typing in a field): the group keeps **exactly** its layout, and the token nearest its centre lands on the cell under the pointer (on the grid, by the snapping mode); **Ctrl+Alt+V** pastes it freely, its centre under the pointer. In the token's inspector, **Front / Back** puts it above or under the other tokens (kept). **Alt+click** (or a finger held still on a touch screen) **pings**: rings in your colour, for everybody, for a moment (players can ping too). Pan with right/middle drag |
 | Wall | one tool with a sub-menu: the **shape** (line: click points, right-click or Esc finishes; curve: start, end, bend; rectangle and circle: drag) and three boxes (tangible and opaque are ticked by default): **tangible** (blocks players' movement, not the GM's), **opaque** (blocks sight and light), **door** (a line only: each door is one segment, its icon sits in its middle; anyone clicks it to open or close; closed: blocks everything, open: nothing; *Locked* in the inspector: only the GM). With *door* ticked, clicking an existing door opens or closes it |
 | Edit | drag a node: every wall attached to it follows; click a segment to add a node there; two nodes merge only when you let go on top of another |
 | Light | click to place a light (a small GM-only icon); with Select, drag it, and resize it with the handle on its circle (steps of half a cell); tokens can also carry light |
@@ -324,6 +347,7 @@ On the silhouette: hover a slot for its name and item, click an equipped slot to
 | TP cell | click a cell to place a teleport cell; cells of the same **group** are linked (2 or more; group set in the inspector; a new cell joins the picked cell's group) |
 | Reveal | three ways to reveal an area permanently: **rectangle** (drag), **lasso** (draw free hand), **polygon** (click each corner; double-click or click the first corner to close) |
 | Erase | click a wall, light, TP cell or revealed area to delete it |
+| Ruler (everyone) | the button under *fit* (players have it too): **drag** to measure in cells (a diagonal step counts one cell, like moves), or **click** to lay steps then double-click / right click / Esc to end (Alt: off the cell centres). The others see it **live in your colour**; it is sent about 10 times a second at most (the server drops a flood), each page has one ruler (a new one replaces it), it vanishes on the others' pages a few seconds after its last news (let go off the map, tab closed, connection lost), and nothing is stored |
 
 Every wall has two independent properties, **blocks movement** and **blocks sight and light**; the tool's boxes set them for new walls, the inspector changes them afterwards. The tools are icons (square SVGs in `public/icons/tool_*.svg`, replaceable under the same name); hover one for its name.
 **Teleport cells:** a token standing on a TP cell shows as a see-through **ghost** on every linked cell. The ghost gives the vision seen from there, and the player can **click the ghost** (the token jumps there; a ghost stays on the cell it left) or **drag it** (or Ctrl/⌘ for a step-by-step move): the token teleports to that cell and keeps moving (the server checks that it starts from a linked cell, and checks the way's walls from there). Ghosts are never saved, they follow the token.
@@ -336,9 +360,11 @@ Wall ends are magnetic by default so corners close cleanly. **Undo** with the bu
 * **Vision (V):** what the viewing tokens see, each within its `vision` radius (cells; **0 = no vision**, 100 by default) and stopped by walls that block sight. Lights do not extend vision, and vision does not light anything.
 * **What a player sees:** in a dark scene, **V ∩ L**; in a lit scene, V. A token with **darkvision** (sheet toggle) sees its whole V without light, but what lies outside L is shown in **black and white**.
 * **Whose eyes:** the player's tokens in *Edit* (alive). Tokens they can only *View* count too when the scene has **Shared vision** (box next to *Darkness*), or automatically while the player has no living token in *Edit* on the scene.
-  A token with **Shares its sight** gives its vision to everyone (the GM's override). Dead tokens see nothing. A player always sees their own tokens, even in the dark (not the map around them).
+  A token with **Shares its sight** gives its vision to everyone (the GM's override). Dead tokens see nothing. A player always sees their own tokens, even in the dark (not the map around them). A token a player sees **only in part** (the rest behind a wall or in the dark) shows only that part, cut to what is seen. A token a player does not see at all never changes the pointer and takes no click.
 * **Moving reveals nothing until the server accepts it:** during a drag (free or step by step) a player's vision stays where the token started, and the token being moved
-  gives no vision. Once the move is accepted, the vision follows the token **along its way**, cell by cell, and everything seen on the way goes into the exploration memory.
+  gives no vision. Once the move is accepted, the token runs along its way and the vision is **always computed from where the token is drawn**, so both move together;
+  everything seen on the way goes into the exploration memory. Moves that come faster than the animation (keys held down) queue up: the token may lag a little
+  (it hurries to catch up), the vision never lags behind it.
   A refused move reveals nothing. The GM is not concerned. Ghosts standing on TP cells still give their vision; a ghost being dragged gives none.
 * **Exploration memory** (*Table* tab, scene section, on by default): places a player has seen stay **dimmed** instead of going black again, without the tokens; places seen only through darkvision stay black and white.
   It is kept on the server per player and per scene (it survives a reload and follows the player to another device). *Reset exploration…* clears it for one player or everyone.
@@ -347,13 +373,13 @@ Wall ends are magnetic by default so corners close cleanly. **Undo** with the bu
 * Fog is enforced in the browser: the full map image is delivered to every player (as in other virtual tabletops), so do not rely on it to hide secrets from a determined player who reads the network traffic.
 
 ### Images from a link
-Next to an upload, **🔗** takes the link of an image (a map, a portrait, a token, a journal picture): the **server** downloads it and keeps it as an uploaded file, so it never breaks when the link
+Next to an upload, **🔗** takes the link of an image (a map, a portrait, a token, a journal picture, an image in a text): the **server** downloads it and keeps it as an uploaded file, so it never breaks when the link
 goes away and it is part of the backups. The same checks as an upload apply: PNG, JPEG, WebP or GIF (checked by the content, not the name), the same size limits. To protect your network, the server
 refuses links to **local and private addresses** (localhost, 127.x, 10.x, 192.168.x, 172.16-31.x, link-local, IPv6 local...), checks every address a name points to (and every redirect, 3 at
 most) and only uses the usual web ports (80, 443, 8080, 8443). `ALLOW_PRIVATE_FETCH=1` lifts the address rule: only for the automated tests.
 
 ### Text formatting
-One small Markdown renderer is shared by the chat, the journal, notes and sheet texts (it never lets raw HTML through):
+One small Markdown renderer is shared by the chat, the journal, notes and sheet texts (Background, spell and item descriptions, the compendium, a spell's effect on its roll card) (it never lets raw HTML through):
 
 | You type | You get |
 |---|---|
@@ -361,8 +387,10 @@ One small Markdown renderer is shared by the chat, the journal, notes and sheet 
 | `- item` | bullet list |
 | `1. item` | numbered list (it keeps its first number) |
 | `**bold**`, `*italic*` | **bold**, *italic* |
+| `***both***` | ***bold and italic*** (also `**bold *and italic***`) |
 | `__underlined__` | underlined. **A Foxyverse convention**: in standard Markdown `__x__` means bold |
 | `[pdmg 2d6 \| label]` | a roll button |
+| `![name](/uploads/….png)` alone on a line | an image (only files uploaded to this server, see [the text editor](#7-notes-journal-sound-compendium); any other address stays text) |
 
 Formulas are never formatted: the inside of a roll button, a chat command (`/pdmg 2*3`), and a `*` stuck to a letter or a digit on its outer side (`2*3`, `[fingers]*2`) stay as typed.
 The chat shows the inline marks (bold, italic, underlined, buttons); headings and lists are for the longer texts.
@@ -371,7 +399,7 @@ The chat shows the inline marks (bold, italic, underlined, buttons); headings an
 Text with the [formatting](#text-formatting) above, `[str +2|label]` roll buttons, an optional image. Visible to the GM only, everyone (the compendium's `👁` box), or chosen players. The journal tab is the GM's; players read entries in their compendium, or in the eye's pop-up.
 
 ### Sound
-Upload MP3, OGG, WAV, M4A, FLAC or WebM. Sounds start for every connected client in sync (late joiners jump to the right position). Loop and volume per sound; each person has a volume slider and mute.
+Upload MP3, OGG, WAV, M4A, FLAC or WebM. Sounds start for every connected client in sync (late joiners jump to the right position). A sound's **▶** becomes **⏸** while it plays (a real **pause**: ▶ *Resume* goes on from there, for everybody; *Stop* starts it over next time), a radio's becomes **⏹**; it comes back to ▶ once stopped or ended. Loop and volume per sound; each person has a volume slider and mute.
 Browsers block sound until the page has been clicked once, so an *Enable sound* button appears when needed.
 **YouTube** (the server does it all with **yt-dlp** and **ffmpeg**; players never reach YouTube, no ads, no "embedding forbidden"). Paste a link (watch, youtu.be, shorts, live, music...);
 the server looks at it first:
@@ -402,18 +430,23 @@ A backup or a pack is one ordinary ZIP file (any archive tool opens it):
 
 | Entry | Content |
 |---|---|
-| `manifest.json` | `{ "format": "foxyverse-vtt", "formatVersion": 1, "kind": "table" or "pack", "name", "created", "appVersion" }` |
-| `data.json` | the content: rules, slots, scenes, tokens, sheets with their rights, chat, journal, compendium, sounds, notes and campaign references (a backup); the ticked items, spells, sheets, maps, journal entries, sounds and optional system (a pack) |
+| `manifest.json` | `{ "format": "foxyverse-vtt", "formatVersion": 2, "kind": "table" or "pack", "name", "created", "appVersion" }` |
+| `data.json` | the content: rules, slots, scenes, tokens, sheets with their rights, the **whole** chat, journal, compendium, sounds, notes and campaign references (a backup); the ticked items, spells, sheets, maps, journal entries, sounds and optional system (a pack) |
 | `files/<sha256>.<ext>` | every uploaded file the data points to |
 
 Files are written and read **as streams** (a big map or sound is never held whole in memory), with no extra dependency. `formatVersion` goes up when the content changes in a way an older server cannot read:
 a file made by a **newer** version is refused with a message asking to update the server; a file that is not an archive, is damaged (checksums) or holds a file that does not match its name is refused too, and nothing is created.
+0.6.2 adds no new format: the order of spells, items and talents is the order of the sheet's data, the stats padlock is a field of the sheet (missing in older files: locked), images in notes and texts are uploaded files like the others (in the archive under `files/`), and a rest and its undo are chat messages (in backups, not packs). A 0.6.1 server reads these files (it shows a rest as an empty line).
+**Format 2** (0.6.1) adds the library maps of the table's campaign (put back in the library when missing), journal pins, token sizes (sheets and journal entries), HP bar settings, bio fields and the **roll statistics**; packs can carry the campaign's library maps and the pins of the journal entries they hold. Format 1 files still import (their roll statistics are rebuilt from their chat). Roll statistics are play data, like the chat: they are in table backups, not in packs.
 Campaigns are matched **by name** (created when missing). A pack's compendium copies remember their original when it exists on this server. Limits: an archive stays under 4 GB (no ZIP64); `IMPORT_MAX_MB` caps imports.
 
 ### System editor
 Forms for stats (id, label, aliases), character creation values, derived formulas (with a live result against the selected character), quick rolls, roll types, knowledge tiers and rules text, plus a raw JSON view.
-**Bio labels**: the names of the bio fields (race, class, element, level) in French and English (`labels.bio.<field>.{fr,en}` in the JSON).
-The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are letters and underscores only. Defaults: max HP `con*(lvl+1)`, max mana `((int+foc)*3+lvl^2)/4`, favors `(lvl+1)%3`, actions `max(1, lvl\5 + agi\10) + bonact`.
+**Map**: the **token speed**, in cells a second (`moveSpeed`, 6 by default, 0.5 to 60): how fast tokens run along their way on every page; an animation never lasts longer than 12 cells at that speed (2 s at 6). Tables made before 0.6.0 get 6.
+**Bio fields**: the list of the sheets' bio fields (`bio: [{ id }]` in the JSON) and their names in French and English (`labels.bio.<field>.{fr,en}`): add, rename, delete. **level** feeds the formulas (`lvl`): it can be renamed, never deleted; a field used in one of the system's formulas cannot be deleted either (the message says where). Sheets keep the value of a deleted field in their data (not shown), so it comes back with the field.
+The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are letters and underscores only. Defaults: max HP `con*(lvl+1)`, max mana `((int+foc)*3+lvl^2)/4`, favors `(lvl+1)%3`, actions `max(1, lvl\5) + agi\10 + bonact` (the minimum of 1 is on the level part: level 3 and agility 25 give 3).
+Tables made before 0.6.0 had `max(1, lvl\5 + agi\10) + bonact`: at the first start of 0.6.0 it becomes the new one in every table and saved system where it was **still exactly** that (an edited formula is never touched; the log names each table).
+**Save** sends the forms, or the **raw JSON** if you typed in it. Sheets in **manual mode** with a typed value are listed above the derived values: there the typed value wins over the formula. A draft you did not touch follows the rules when they change elsewhere.
 
 ---
 
@@ -433,6 +466,7 @@ The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are 
 | A player cannot move their token somewhere | a tangible wall or a closed door is in the way (the GM can pass) |
 | No sound | click anywhere on the page (browser autoplay rule) or press *Enable sound*; check the mute switch |
 | A YouTube link fails, or a radio stays silent | press **Update yt-dlp** in the Sound tab (YouTube changed something); the error under the link says why; `docker logs` shows the radio's retries |
+| Shared notes written twice (`A B A B`) | a bug before 0.6.0: a page that had opened the notes while they were empty saved them "merged" with themselves. Fixed; at the first start of 0.6.0 the server keeps one copy of every note that is **only** the same block (2+ lines) said N times, once, and logs how many (`Notes repaired ...`). Notes that only *may* be doubled (copies plus more text, one line said twice) are listed in the log (`check them by hand`) and left as they are: edit them in the Notes tab |
 | Cannot find my data | see [Where your data lives](#where-your-data-lives) |
 
 ---
@@ -447,8 +481,9 @@ The derived values `maxhp`, `maxmp`, `maxfav` and `act` are required. Names are 
     server/index.js     HTTP, live updates, API   server/db.js   SQLite schema and migrations
     server/ytdlp.js     YouTube: yt-dlp, downloads, radios   server/netguard.js   images from a link (no local addresses)
     public/             the client (vanilla JS, no build step); the pure modules vision.js, walls.js, tp.js, slots.js, textedit.js,
-                        format.js and layout.js are shared with the server and the tests
-    public/icons/       your icon set (door.svg, light.svg, antilight.svg and tp.svg are placeholders: replace them, same names, square)
+                        format.js, layout.js and ruler.js are shared with the server and the tests; dragsort.js: drag and drop of a sheet's rows
+    server/rollstats.js roll statistics (pure)
+    public/icons/       your icon set (door.svg, light.svg, antilight.svg, tp.svg and bed.svg are placeholders: replace them, same names, square)
     system/             the default Foxyverse system
 
 Credits: the slot grammar, dice rules and icons come from the Foxyverse Owlbear plugin by the same author.

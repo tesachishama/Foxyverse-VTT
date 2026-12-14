@@ -9,11 +9,15 @@ export const tierLabel = (tiers, n) => `T${n} ${signed(tiers?.[n] ?? 0)}`;
 /** Damage rolls of one application, e.g. "20−5 + 15−5". Empty when there is nothing to explain (one roll, no armor). */
 export function damageDetail(rolls) {
   if (!Array.isArray(rolls) || !rolls.length) return '';
-  if (rolls.length === 1 && !rolls[0].armor) return '';
-  return rolls.map((r) => (r.armor ? `${r.raw}−${r.armor}` : String(r.raw))).join(' + ');
+  if (rolls.length === 1 && !rolls[0].armor && rolls[0].base === undefined) return '';
+  // with a multiplier (pass 5 §5.2): "20×0.5=10−5", each roll multiplied (rounded up), then the defense
+  return rolls.map((r) => `${r.base !== undefined ? `${r.base}×${r.mult ?? ''}=`.replace('×=', '×') : ''}${r.raw}${r.armor ? `−${r.armor}` : ''}`).join(' + ');
 }
 /** "took 25 damage (20−5 + 15−5)": the total received, then how it was made. tookWord(n) gives the words around the number. */
-export const damageText = (a, tookWord) => { const d = damageDetail(a.rolls); return tookWord(a.dealt) + (d ? ` (${d})` : ''); };
+export const damageText = (a, tookWord) => {
+  const d = damageDetail(a.mult !== undefined ? (a.rolls ?? []).map((r) => ({ ...r, mult: a.mult })) : a.rolls);
+  return tookWord(a.dealt) + (d ? ` (${d})` : '');
+};
 
 /** Compendium search: entries whose name contains the query (case and accents ignored). */
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -37,5 +41,69 @@ export function sortEntries(list, mode = 'az') {
   const out = [...(list ?? [])];
   if (mode === 'new' || mode === 'old') out.sort((a, b) => (mode === 'new' ? by(b) - by(a) : by(a) - by(b)) || key(a).localeCompare(key(b)));
   else out.sort((a, b) => (mode === 'za' ? -1 : 1) * key(a).localeCompare(key(b)));
+  return out;
+}
+
+/**
+ * A chat message that is only "@alias" mentions (who speaks) and says nothing: not sent (pass 5 §1.12). aliases: the sheets' aliases;
+ * "mj" and "gm" (narration) count too. Same reading as the server's narration (an alias ends at a space or punctuation).
+ */
+export function onlyMentions(text, aliases) {
+  const names = [...aliases.filter(Boolean).map((a) => String(a).trim().toLowerCase()), 'mj', 'gm'].sort((a, b) => b.length - a.length);
+  let rest = String(text ?? '').trim(), found = false;
+  for (;;) {
+    rest = rest.replace(/^[\s:]+/, '');
+    if (!rest.startsWith('@')) break;
+    const low = rest.toLowerCase(), hit = names.find((n) => low.startsWith(n, 1) && (rest.length === n.length + 1 || /[\s,.:;!?)]/.test(rest[n.length + 1])));
+    if (!hit) break;
+    rest = rest.slice(hit.length + 1); found = true;
+  }
+  return found && !rest.replace(/[\s:,.;!?)]+/g, '');
+}
+
+/**
+ * When a chat message was sent (pass 5 §4.2): "14:05" the same day, else "13/12 14:05" (French) or "Dec 13 14:05" (English), with the year
+ * when it is not this year. Local time.
+ */
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function stampText(ts, now = Date.now(), lang = 'fr') {
+  const d = new Date(Number(ts) || 0), n = new Date(now), p = (x) => String(x).padStart(2, '0');
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  if (d.toDateString() === n.toDateString()) return time;
+  const year = d.getFullYear() !== n.getFullYear() ? (lang === 'en' ? `, ${d.getFullYear()}` : `/${d.getFullYear()}`) : '';
+  return lang === 'en' ? `${MONTHS_EN[d.getMonth()]} ${d.getDate()}${year} ${time}` : `${p(d.getDate())}/${p(d.getMonth() + 1)}${year} ${time}`;
+}
+
+/** What a roll card says it is (pass 5 §4.5): the button's label and the roll's type ("Coup d'épée — Dégâts physiques"), or just the type. */
+export const rollHeading = (b) => { const label = String(b?.label ?? '').trim(), title = String(b?.title ?? b?.type ?? '').trim();
+  return label && title && label.toLowerCase() !== title.toLowerCase() ? `${label} — ${title}` : label || title; };
+
+/**
+ * The sheet's modifier buttons (pass 5 §5.1): a bonus row (−1 −3 −5 −10: a roll-under d20 gets easier) and a malus row (+1 +3 +5 +10).
+ * One button at a time: a click picks it (replacing the one before), a click on the picked one turns it off.
+ */
+export const MOD_BONUS = [-1, -3, -5, -10], MOD_MALUS = [1, 3, 5, 10];
+export const pickStep = (cur, n) => (Number(cur) === Number(n) ? 0 : Number(n) || 0);
+/** The modifier sent with a roll: the picked button plus the free field ("+2" and -3 make "-1"; a formula is kept after it). */
+export function rollModifier(step, free) {
+  const k = Number(step) || 0, s = String(free ?? '').trim();
+  if (!s) return k ? (k > 0 ? '+' : '') + k : '';
+  if (/^[+-]?\d+$/.test(s)) { const v = k + Number(s); return v === 0 ? '' : (v > 0 ? '+' : '') + v; }
+  if (!k) return s;
+  return `${k > 0 ? '+' : ''}${k}${/^[+-]/.test(s) ? s : '+' + s}`;
+}
+
+/**
+ * Reorder a sheet's list (pass 5 §6.7: spells, items, talents by drag and drop): a new array where el sits just before target
+ * (or just after it when after is true). Items move within their section: target is an item of the same section, so the other
+ * sections keep their order. Unknown elements, or el dropped on itself: the list as it was (a copy).
+ */
+export function moveNear(list, el, target, after = false) {
+  const out = [...(list ?? [])];
+  const from = out.indexOf(el);
+  if (from < 0 || el === target || !out.includes(target)) return out;
+  out.splice(from, 1);
+  const to = out.indexOf(target) + (after ? 1 : 0);
+  out.splice(to, 0, el);
   return out;
 }

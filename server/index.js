@@ -9,18 +9,21 @@ import { existsSync, writeFileSync, createReadStream, createWriteStream, statSyn
 import { join, dirname, extname, sep, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
-import { db, UPLOAD_DIR, DATA_DIR, getSystem, setSystem, forgetSystem, loadDefaultSystem } from './db.js';
+import { db, UPLOAD_DIR, DATA_DIR, getSystem, setSystem, forgetSystem, loadDefaultSystem, insertRolls, rowsOfChat } from './db.js';
+import { rollRows, rollStats } from './rollstats.js';
 import { parseCommand, evaluate, evaluateStatic, FormulaError } from './engine.js';
-import { validateSystem, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, tokenImage, resourceMaxes, followMax, fillResources } from './rules.js';
+import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, restActor, undoRest, tokenImage, fullImage, resourceMaxes, followMax, fillResources } from './rules.js';
 import { logServerError } from './log.js';
 import { diffSystems } from './sysdiff.js';
 import { parseNarration, uniqueAlias, aliasFrom, NARRATOR } from './narration.js';
 import { normWall, moveBlocked, pathBlocked, cleanPath, radiusStep, W } from '../public/walls.js';
 import { exploreDims } from '../public/vision.js';
 import { ghostStart } from '../public/tp.js';
+import { cleanRulerPts, rulerAllowed } from '../public/ruler.js';
 import { fetchGuarded } from './netguard.js';
 import { createYoutube } from './ytdlp.js';
 import { parseUvtt } from './uvtt.js';
+import { headerImageSize, mapTooBig, MAP_ADVISED_SIDE } from '../public/imagesize.js';
 import { youtubeId, youtubeUrl } from '../public/media.js';
 import { cleanGroup, cleanTags } from '../public/sounds.js';
 import { zipWriter, openZip, ZipError } from './zip.js';
@@ -48,9 +51,23 @@ const inTable = (table, id, tableId) => { const r = getRow(table, id); return r 
 const tokenInTable = (id, tableId) => db.prepare('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE t.id = ? AND s.table_id = ?').get(idOf(id), tableId);
 const tableBySlug = (slug) => db.prepare('SELECT * FROM game_tables WHERE slug = ?').get(String(slug ?? ''));
 const tableView = (t) => ({ slug: t.slug, name: t.name, listed: !!t.listed, frozen: !!t.frozen });
-const sceneView = (s) => ({ id: s.id, name: s.name, image: s.image, width: s.width, height: s.height, grid: s.grid, ox: s.ox, oy: s.oy, active: !!s.active,
+/** The campaigns a library map belongs to (pass 5 §3.3). */
+const mapCampaignIds = (sceneId) => db.prepare('SELECT campaign_id FROM scene_campaigns WHERE scene_id = ? ORDER BY campaign_id').all(sceneId).map((r) => r.campaign_id);
+function setMapCampaigns(sceneId, list) {
+  const known = new Set(db.prepare('SELECT id FROM campaigns').all().map((r) => r.id));
+  db.prepare('DELETE FROM scene_campaigns WHERE scene_id = ?').run(sceneId);
+  for (const id of new Set((Array.isArray(list) ? list : []).map(idOf))) if (known.has(id)) db.prepare('INSERT INTO scene_campaigns (scene_id, campaign_id) VALUES (?,?)').run(sceneId, id);
+}
+const sceneView = (s, u = GM) => ({ id: s.id, name: s.name, ...(s.table_id == null ? { campaignIds: mapCampaignIds(s.id) } : {}), image: s.image, width: s.width, height: s.height, grid: s.grid, ox: s.ox, oy: s.oy, active: !!s.active,
   nogrid: !!s.nogrid, images: jparse(s.images, []),
-  fog: !!s.fog, dark: !!s.dark, sharedVision: !!s.shared, explore: !!s.explore, tps: jparse(s.tps, []), walls: jparse(s.walls, []).map(normWall), lights: jparse(s.lights, []).map((l) => ({ kind: 'light', playersWin: false, ...l })), reveal: jparse(s.reveal, []) });
+  fog: !!s.fog, dark: !!s.dark, sharedVision: !!s.shared, explore: !!s.explore, tps: jparse(s.tps, []), walls: jparse(s.walls, []).map(normWall), lights: jparse(s.lights, []).map((l) => ({ kind: 'light', playersWin: false, ...l })), reveal: jparse(s.reveal, []),
+  pins: pinsFor(s, u) });
+/** Journal entries pinned on the map (pass 5 §3.6): a player gets only the pins of entries they may read. */
+function pinsFor(s, u) {
+  const pins = jparse(s.pins, []);
+  if (u.role === 'gm' || !pins.length) return pins;
+  return pins.filter((p) => { const j = getRow('journals', p.journalId); return j && j.table_id === s.table_id && canSeeJournal(u, j); });
+}
 /** Shown dead (black and white, 50 %, no vision) for everyone: forced by the GM, or automatically when the linked sheet is at 0 HP or less. */
 function tokenDead(t) {
   if (t.life === 'dead') return true;
@@ -64,7 +81,17 @@ const tokenDarkvision = (t) => !!t.actor_id && jparse(getRow('actors', t.actor_i
 function tokenView(t, u = GM) {
   const k = t.actor_id && u?.role !== 'gm' ? maskOf(u, getRow('actors', t.actor_id)) : NO_MASK;
   return { id: t.id, sceneId: t.scene_id, name: k.name ? UNKNOWN_NAME : t.name, x: t.x, y: t.y, z: t.z ?? 0, size: t.size, image: k.image ? UNKNOWN_IMAGE : t.image, color: t.color, actorId: t.actor_id, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight,
-    life: t.life ?? 'auto', dead: tokenDead(t), pc: isPlayerCharacter(t), darkvision: tokenDarkvision(t) };
+    life: t.life ?? 'auto', dead: tokenDead(t), pc: isPlayerCharacter(t), darkvision: tokenDarkvision(t), hpbar: t.hpbar === 'all' ? 'all' : 'gm', ...tokenHp(t, u) };
+}
+/**
+ * The HP bar of a token (pass 5 §3.8). The GM chooses who sees it: "gm" (the GM, and players who can see the sheet: their page has its HP
+ * anyway) or "all". The HP go with the token only to players allowed by "all" who cannot see the sheet; never otherwise.
+ */
+function tokenHp(t, u) {
+  if (u?.role === 'gm' || t.hpbar !== 'all' || !t.actor_id) return {};
+  const a = getRow('actors', t.actor_id); if (!a || canSeeActor(u, a)) return {};
+  const sys = getSystem(a.table_id), data = sanitizeActorData(jparse(a.data, {}), sys);
+  return { hp: { cur: data.hp.cur, max: Number(actorContext(sys, data).derived.maxhp) || 0 } };
 }
 /** A player's token: some player has the edit right on its sheet (its light can beat an anti-light, see public/walls.js). */
 const isPlayerCharacter = (t) => !!t.actor_id && !!db.prepare("SELECT 1 FROM actor_perms WHERE actor_id = ? AND level = 'edit'").get(t.actor_id);
@@ -75,7 +102,7 @@ const isPlayerCharacter = (t) => !!t.actor_id && !!db.prepare("SELECT 1 FROM act
 const soundView = (s) => { const yt = youtubeId(s.url), kind = !yt ? 'file' : s.live ? 'radio' : 'youtube';
   return { id: s.id, name: s.name, url: kind === 'file' ? s.url : youtubeUrl(yt), loop: !!s.loop, volume: s.volume, kind, ...(s.origin ? { origin: s.origin } : {}),
     group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created }; };
-const journalView = (j, u = GM) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), created: j.created, updated: j.updated, ...(u.role === 'gm' ? { campaignId: j.campaign_id ?? null } : {}) });
+const journalView = (j, u = GM) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), created: j.created, updated: j.updated, ...(u.role === 'gm' ? { campaignId: j.campaign_id ?? null } : {}) });
 const canSeeJournal = (u, j) => { const v = jparse(j.visibility, 'gm'); return u.role === 'gm' || v === 'all' || (Array.isArray(v) && v.includes(u.id)); };
 // ---- compendium entries (items and spells). They link to sheets by kind + name, case-insensitive.
 const compKey = (name) => String(name ?? '').trim().toLowerCase();
@@ -101,8 +128,10 @@ function namesSeenBy(u, tableId) {
 }
 /** Players see an entry when the GM ticked "visible", or when it is on a sheet they can edit or view. */
 const canSeeComp = (u, c, names) => u.role === 'gm' || !!c.visible || (names ?? namesSeenBy(u, c.table_id)).has(`${c.kind}:${compKey(c.name)}`);
+/** A player character: some player slot may edit the sheet (public/sheets.js isPC). Never in the NPC lists. */
+const isPCRow = (actorId) => !!db.prepare("SELECT 1 FROM actor_perms WHERE actor_id = ? AND level = 'edit'").get(actorId);
 const npcsOf = (tableId, u = GM) => db.prepare('SELECT * FROM actors WHERE table_id = ? AND shown = 1 ORDER BY name COLLATE NOCASE').all(tableId)
-  .map((a) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : tokenImage(jparse(a.data, {})), created: a.created }; });
+  .filter((a) => !isPCRow(a.id)).map((a) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : fullImage(jparse(a.data, {})), created: a.created }; }); // the whole picture (pass 5 §6.3)
 /**
  * A chat message as u may see it. The speaker's name and picture come from the sheet (by id) when the message is sent, not from what was
  * stored: a renamed sheet shows its new name, and a hidden NPC name or picture is masked in the past messages too (ROADMAP 4 §4.5).
@@ -125,6 +154,8 @@ function chatView(m, u = GM) {
     if (body.cast) { // "X casts Y (cost)": built when sent, with the name u may see
       const c = body.cast;
       body.text = `${own?.name ?? m.user_name} casts ${c.spell} (${c.cost || 'free'})${c.armed ? ' [armed]' : ''}`;
+    } else if (body.rest) { // a rest (pass 5 §6.14): the page words it; the values before stay on the server (for its undo)
+      body.name = own?.name ?? m.user_name; const { hp, mp, undone } = body.rest; body.rest = { hp, mp, ...(undone ? { undone } : {}) };
     } else if (own?.mask.name) body.text = String(body.text ?? '').split(sheet(m.actor_id).name).join(UNKNOWN_NAME); // older messages kept the name in their text
   }
   for (const a of body.applied ?? []) { const l = look(a.actorId); if (l) a.name = l.name; } // "Gwen: took 5 damage"
@@ -207,7 +238,7 @@ const lookShown = new Map(); // token id -> last look sent (dead, darkvision), s
 const pushActor = (row, by) => {
   broadcast(row.table_id, (u) => (canSeeActor(u, row) ? { type: 'actor', op: 'upsert', data: actorView(row, u), by } : null));
   for (const t of db.prepare('SELECT * FROM tokens WHERE actor_id = ?').all(row.id)) {
-    const look = `${tokenDead(t)}|${tokenDarkvision(t)}`;
+    const look = `${tokenDead(t)}|${tokenDarkvision(t)}${t.hpbar === 'all' ? '|' + JSON.stringify(tokenHp(t, { role: 'player', id: -1 })) : ''}`; // a bar shown to all: its HP
     if (lookShown.get(t.id) !== look) { lookShown.set(t.id, look); pushToken(t, null); } // no echo id: every page, the sender's included, updates the look
   }
 };
@@ -225,6 +256,8 @@ const pushNpcs = (tableId) => broadcast(tableId, (u) => ({ type: 'npcs', data: n
 const pushChat = (row) => broadcast(row.table_id, (u) => ({ type: 'chat', op: 'upsert', data: chatView(row, u) }), (u) => canSeeChat(u, row));
 const playingByTable = new Map(); // table id -> Map(sound id -> { startedAt })
 const playingOf = (tableId) => { if (!playingByTable.has(tableId)) playingByTable.set(tableId, new Map()); return playingByTable.get(tableId); };
+const pausedByTable = new Map(); // table id -> Map(sound id -> ms already played): a paused sound starts again from there (pass 5 §4.9)
+const pausedOf = (tableId) => { if (!pausedByTable.has(tableId)) pausedByTable.set(tableId, new Map()); return pausedByTable.get(tableId); };
 
 // ------------------------------------------------------------------ http helpers
 const json = (res, status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
@@ -344,7 +377,7 @@ admin('DELETE', '/tables/:slug', ({ params }) => {
   const cur = tableBySlug(params.slug); if (!cur) throw notFound();
   for (const s of slotsOf(cur.id)) dropPlayer(s.id, 'gone');
   db.prepare('DELETE FROM game_tables WHERE id = ?').run(cur.id); // everything in it goes too (ON DELETE CASCADE)
-  forgetSystem(cur.id); playingByTable.delete(cur.id);
+  forgetSystem(cur.id); playingByTable.delete(cur.id); pausedByTable.delete(cur.id);
   for (const c of [...clients]) if (c.tableId === cur.id) hangUp(c, { type: 'gone' });
   return { ok: true };
 });
@@ -383,6 +416,13 @@ admin('POST', '/upload', handleUpload);
  * private network (server/netguard.js). ALLOW_PRIVATE_FETCH=1 lifts that last rule: for the tests only.
  */
 const ALLOW_PRIVATE_FETCH = process.env.ALLOW_PRIVATE_FETCH === '1';
+/** A map image browsers cannot open (public/imagesize.js): refused before anything is kept, with the size found (the page words the message). */
+function checkMapImage(buf, fallback = {}) {
+  const dim = headerImageSize(buf) ?? (fallback.w && fallback.h ? fallback : null);
+  const big = dim && mapTooBig(dim.w, dim.h);
+  if (big) throw Object.assign(bad(`This map image is too big for browsers (${big.w} × ${big.h} px): make it about ${MAP_ADVISED_SIDE} px on its longest side`), { data: { code: 'mapTooBig', w: big.w, h: big.h } });
+  return dim;
+}
 async function handleUploadUrl({ user, body }) {
   let got;
   try { got = await fetchGuarded(body.url, { maxBytes: user.role !== 'gm' ? MAX_PLAYER_IMG : MAX_UPLOAD, allowPrivate: ALLOW_PRIVATE_FETCH }); }
@@ -390,9 +430,10 @@ async function handleUploadUrl({ user, body }) {
   const images = ['png', 'jpg', 'webp', 'gif'];
   const ext = images.includes(MEDIA[got.type]) && SNIFF[MEDIA[got.type]](got.buf) ? MEDIA[got.type] : images.find((x) => SNIFF[x](got.buf)); // many sites say "octet-stream"
   if (!ext) throw bad('That link is not a PNG, JPEG, WebP or GIF image');
+  const dim = body.map ? checkMapImage(got.buf) : headerImageSize(got.buf); // a map: refused when browsers cannot open it
   const name = `${createHash('sha256').update(got.buf).digest('hex')}.${ext}`;
   if (!existsSync(join(UPLOAD_DIR, name))) writeFileSync(join(UPLOAD_DIR, name), got.buf);
-  return { url: `/uploads/${name}`, kind: 'image' };
+  return { url: `/uploads/${name}`, kind: 'image', width: dim?.w ?? null, height: dim?.h ?? null };
 }
 tbl('POST', '/upload-url', 'player', handleUploadUrl);
 admin('POST', '/upload-url', handleUploadUrl);
@@ -401,24 +442,53 @@ admin('POST', '/upload-url', handleUploadUrl);
 tbl('GET', '/state', 'player', ({ user, table }) => {
   const gm = user.role === 'gm';
   const scene = db.prepare('SELECT * FROM scenes WHERE active = 1 AND table_id = ?').get(table.id);
-  const chat = db.prepare('SELECT * FROM chat WHERE table_id = ? ORDER BY id DESC LIMIT 200').all(table.id).filter((m) => canSeeChat(user, m)).reverse().slice(-100);
+  const chat = chatPage(user, table, Infinity, CHAT_PAGE * 2);
   return {
     me: user, table: tableView(table),
     users: slotsOf(table.id).map(slotView),
     system: getSystem(table.id),
-    scene: scene ? sceneView(scene) : null,
-    scenes: gm ? db.prepare('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').all(table.id).map(sceneView) : [],
+    scene: scene ? sceneView(scene, user) : null,
+    scenes: gm ? db.prepare('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').all(table.id).map((s) => sceneView(s)) : [],
     tokens: gm ? db.prepare('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? ORDER BY t.z, t.id').all(table.id).map((t) => tokenView(t))
       : scene ? db.prepare('SELECT * FROM tokens WHERE scene_id = ? ORDER BY z, id').all(scene.id).filter((t) => !t.hidden).map((t) => tokenView(t, user)) : [],
     sounds: db.prepare('SELECT * FROM sounds WHERE table_id = ? ORDER BY name').all(table.id).map(soundView),
-    playing: [...playingOf(table.id)].map(([id, v]) => ({ id, startedAt: v.startedAt })),
+    playing: [...playingOf(table.id)].map(([id, v]) => ({ id, startedAt: v.startedAt })), paused: [...pausedOf(table.id).keys()],
     serverTime: now(),
     journals: db.prepare('SELECT * FROM journals WHERE table_id = ? ORDER BY title').all(table.id).filter((j) => canSeeJournal(user, j)).map((j) => journalView(j, user)),
     compendium: (() => { const names = gm ? null : namesSeenBy(user, table.id); return db.prepare('SELECT * FROM compendium WHERE table_id = ? ORDER BY kind, name COLLATE NOCASE').all(table.id).filter((c) => canSeeComp(user, c, names)).map((c) => compView(c, user)); })(),
     npcs: npcsOf(table.id, user),
     actors: db.prepare('SELECT * FROM actors WHERE table_id = ? ORDER BY name').all(table.id).filter((a) => canSeeActor(user, a)).map((a) => actorView(a, user)),
-    chat: chat.map((m) => chatView(m, user)),
+    chat: chat.list.map((m) => chatView(m, user)), chatMore: chat.more, // older messages: GET /chat?before=<id> (pass 5 §4.1)
   };
+});
+// ---- the chat's history (pass 5 §4.1): nothing is ever deleted but by the GM; the page loads the last messages, then older ones by pages
+// as the reader scrolls up, down to the very first.
+const CHAT_PAGE = 50;
+/** Up to n messages u may see, older than message id "before", oldest first; more: are there older ones still? */
+function chatPage(u, table, before, n) {
+  const out = []; let cursor = Number.isFinite(before) ? before : Number.MAX_SAFE_INTEGER;
+  for (;;) { // whispers to the GM are skipped for players: read by chunks until the page is full
+    const rows = db.prepare('SELECT * FROM chat WHERE table_id = ? AND id < ? ORDER BY id DESC LIMIT ?').all(table.id, cursor, n * 2);
+    for (const m of rows) { if (canSeeChat(u, m)) out.push(m); if (out.length > n) break; }
+    if (out.length > n || rows.length < n * 2) break;
+    cursor = rows[rows.length - 1].id;
+  }
+  return { list: out.slice(0, n).reverse(), more: out.length > n };
+}
+tbl('GET', '/chat', 'player', ({ user, table, url }) => {
+  const before = Number(url.searchParams.get('before')), n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || CHAT_PAGE));
+  const page = chatPage(user, table, Number.isSafeInteger(before) && before > 0 ? before : Infinity, n);
+  return { messages: page.list.map((m) => chatView(m, user)), more: page.more };
+});
+// The GM downloads the whole history as JSON, with the real names (like the table backup); players cannot (GM door only).
+tbl('GET', '/chat/export', 'gm', ({ res, table }) => {
+  const messages = db.prepare('SELECT * FROM chat WHERE table_id = ? ORDER BY id').all(table.id).map((m) => {
+    const v = chatView(m, GM);
+    return { id: v.id, ts: v.ts, date: new Date(v.ts).toISOString(), user: v.byGm ? GM.name : v.userName, actorId: v.actorId, actor: v.actorId ? getRow('actors', v.actorId)?.name ?? null : null, whisper: v.whisper, body: v.body };
+  });
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${table.slug}-chat-${new Date().toISOString().slice(0, 10)}.json"`, 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify({ table: table.name, exported: new Date().toISOString(), count: messages.length, messages }, null, 1));
+  return STREAM;
 });
 tbl('GET', '/events', 'player', ({ res, user, table, by }) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
@@ -473,6 +543,8 @@ tbl('DELETE', '/slots/:id', 'gm', ({ table, params }) => {
 });
 
 // ---- scenes (in a table, or in the GM's map library when table_id is NULL)
+/** pass 5 §3.1: new scenes and library maps get 100 px cells (a Universal VTT import keeps its file's grid). */
+const DEFAULT_GRID = 100;
 const fin = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 10) / 10 : 0);
 // walls: [x1, y1, x2, y2, door, open, locked, move, sight] (see public/walls.js); older 6-value walls keep blocking sight only
 const cleanWalls = (a) => (Array.isArray(a) ? a.slice(0, 4000).filter(Array.isArray).map((w) => normWall([fin(w[0]), fin(w[1]), fin(w[2]), fin(w[3]), w[4], w[5], w[6], w[7], w[8]])) : []);
@@ -499,10 +571,11 @@ const sceneFields = (b, cur = {}) => ({
   name: String(b.name ?? cur.name ?? 'Scene').slice(0, 80) || 'Scene',
   image: b.image !== undefined ? imgUrl(b.image) : cur.image ?? null,
   width: Math.max(0, Math.trunc(num(b.width, cur.width ?? 0))), height: Math.max(0, Math.trunc(num(b.height, cur.height ?? 0))),
-  grid: Math.min(500, Math.max(10, Math.trunc(num(b.grid, cur.grid ?? 70)))),
+  grid: Math.min(500, Math.max(10, Math.trunc(num(b.grid, cur.grid ?? DEFAULT_GRID)))),
   ox: Math.trunc(num(b.ox, cur.ox ?? 0)), oy: Math.trunc(num(b.oy, cur.oy ?? 0)),
   nogrid: b.nogrid !== undefined ? (b.nogrid ? 1 : 0) : cur.nogrid ?? 0, // the grid is not drawn; it still works the same
   images: sceneImages(b, cur),
+  pins: b.pins !== undefined ? JSON.stringify(cleanPins(b.pins)) : cur.pins ?? '[]',
 });
 /**
  * The background images of a scene (ROADMAP 4 §6.7): [{ url, name }], at most 20 uploaded images; the one shown is "image", always in the list.
@@ -518,17 +591,23 @@ function insertScene(tableId, f) {
   const first = tableId != null && !db.prepare('SELECT 1 FROM scenes WHERE table_id = ?').get(tableId);
   const r = db.prepare('INSERT INTO scenes (table_id, name, image, width, height, grid, ox, oy, active, created, fog, dark, walls, lights, reveal, shared, explore, tps) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(tableId, f.name, f.image, f.width, f.height, f.grid, f.ox, f.oy, first ? 1 : 0, now(), f.fog, f.dark, f.walls, f.lights, f.reveal, f.shared, f.explore, f.tps);
-  db.prepare('UPDATE scenes SET nogrid = ?, images = ? WHERE id = ?').run(f.nogrid, f.images, r.lastInsertRowid);
+  db.prepare('UPDATE scenes SET nogrid = ?, images = ?, pins = ? WHERE id = ?').run(f.nogrid, f.images, f.pins, r.lastInsertRowid);
   if (first) broadcast(tableId, { type: 'refresh' });
   return getRow('scenes', r.lastInsertRowid);
 }
-function updateScene(cur, body) {
+function updateScene(cur, body, user = GM) {
   const f = sceneFields(body, cur);
-  db.prepare('UPDATE scenes SET name=?, image=?, width=?, height=?, grid=?, ox=?, oy=?, fog=?, dark=?, walls=?, lights=?, reveal=?, shared=?, explore=?, tps=?, nogrid=?, images=? WHERE id=?').run(f.name, f.image, f.width, f.height, f.grid, f.ox, f.oy, f.fog, f.dark, f.walls, f.lights, f.reveal, f.shared, f.explore, f.tps, f.nogrid, f.images, cur.id);
+  db.prepare('UPDATE scenes SET name=?, image=?, width=?, height=?, grid=?, ox=?, oy=?, fog=?, dark=?, walls=?, lights=?, reveal=?, shared=?, explore=?, tps=?, nogrid=?, images=?, pins=? WHERE id=?').run(f.name, f.image, f.width, f.height, f.grid, f.ox, f.oy, f.fog, f.dark, f.walls, f.lights, f.reveal, f.shared, f.explore, f.tps, f.nogrid, f.images, f.pins, cur.id);
   const row = getRow('scenes', cur.id);
-  if (row.table_id != null) broadcast(row.table_id, { type: 'scene', op: 'upsert', data: sceneView(row) }, (u) => u.role === 'gm' || !!row.active);
-  return sceneView(row);
+  pushScene(row);
+  return sceneView(row, user);
 }
+/** A scene to the pages of its table: the GM's pages, and the players' when it is the active one (each with the pins they may see). */
+const pushScene = (row) => { if (row.table_id != null) broadcast(row.table_id, (u) => ({ type: 'scene', op: 'upsert', data: sceneView(row, u) }), (u) => u.role === 'gm' || !!row.active); };
+/** Pins of journal entries: a scene's list as sent ({ id, x, y, journalId, style: 'pin' | 'token', size }), at most 200. */
+const cleanPins = (a) => (Array.isArray(a) ? a.slice(0, 200).filter((p) => Number.isSafeInteger(Number(p?.journalId))).map((p) => ({
+  id: String(p?.id || randomBytes(3).toString('hex')).slice(0, 12), x: fin(p?.x), y: fin(p?.y), journalId: Number(p.journalId),
+  style: p?.style === 'token' ? 'token' : 'pin', size: Math.min(10, Math.max(0.25, num(p?.size, 1))) })) : []);
 tbl('POST', '/scenes', 'gm', ({ table, body }) => sceneView(insertScene(table.id, sceneFields(body))));
 tbl('PATCH', '/scenes/:id', 'gm', ({ table, params, body }) => { const cur = inTable('scenes', params.id, table.id); if (!cur) throw notFound(); return updateScene(cur, body); });
 tbl('POST', '/scenes/:id/activate', 'gm', ({ table, params }) => {
@@ -549,7 +628,7 @@ tbl('POST', '/scenes/:id/door', 'player', ({ user, table, params, body }) => {
   if (i < 0) throw bad('No door there');
   if (walls[i][W.locked] && !gm) throw forbidden('This door is locked');
   walls[i][W.open] = body.open === undefined ? (walls[i][W.open] ? 0 : 1) : body.open ? 1 : 0;
-  return updateScene(sc, { walls });
+  return updateScene(sc, { walls }, user);
 });
 /// ---- exploration memory ("dynamic fog"): what each player slot has seen of a scene, as half-cell bitmaps (public/vision.js):
 // "bits" = seen at all, "color" = seen in colour (a half cell seen only through darkvision stays black and white in the memory).
@@ -609,6 +688,7 @@ async function importUvtt(req, url, tableId) {
   let image = null;
   if (map.image) {
     if (map.image.buf.length > MAX_UPLOAD) throw bad(`The map image is too big (max ${Math.round(MAX_UPLOAD / 1048576)} MB)`);
+    checkMapImage(map.image.buf, { w: map.width, h: map.height });
     const file = `${createHash('sha256').update(map.image.buf).digest('hex')}.${map.image.ext}`;
     if (!existsSync(join(UPLOAD_DIR, file))) writeFileSync(join(UPLOAD_DIR, file), map.image.buf);
     image = `/uploads/${file}`;
@@ -620,16 +700,19 @@ tbl('POST', '/scenes/uvtt', 'gm', ({ req, url, table }) => importUvtt(req, url, 
 admin('POST', '/library/scenes/uvtt', ({ req, url }) => importUvtt(req, url, null));
 // The map library: maps prepared outside any table (walls, lights...), copied into tables.
 const libScene = (id) => { const s = getRow('scenes', id); if (!s || s.table_id != null) throw notFound(); return s; };
-admin('GET', '/library', () => ({ scenes: db.prepare('SELECT * FROM scenes WHERE table_id IS NULL ORDER BY name').all().map(sceneView) }));
-admin('POST', '/library/scenes', ({ body }) => sceneView(insertScene(null, sceneFields(body))));
-admin('PATCH', '/library/scenes/:id', ({ params, body }) => updateScene(libScene(params.id), body));
+admin('GET', '/library', () => ({ scenes: db.prepare('SELECT * FROM scenes WHERE table_id IS NULL ORDER BY name').all().map((s) => sceneView(s)) }));
+admin('POST', '/library/scenes', ({ body }) => { const s = insertScene(null, sceneFields(body)); if (body.campaignIds !== undefined) setMapCampaigns(s.id, body.campaignIds); return sceneView(s); });
+admin('PATCH', '/library/scenes/:id', ({ params, body }) => { const s = libScene(params.id); if (body.campaignIds !== undefined) setMapCampaigns(s.id, body.campaignIds); return updateScene(s, body); });
 admin('DELETE', '/library/scenes/:id', ({ params }) => { db.prepare('DELETE FROM scenes WHERE id = ?').run(libScene(params.id).id); return { ok: true }; });
 /** Copy any map (library or table) into a table, or into the library when "table" is empty. Tokens are not copied. */
 admin('POST', '/scenes/:id/copy', ({ params, body }) => {
   const src = getRow('scenes', params.id); if (!src) throw notFound();
   const target = body.table ? tableBySlug(body.table) : null;
   if (body.table && !target) throw bad('Unknown table');
-  return sceneView(insertScene(target?.id ?? null, sceneFields({ name: body.name }, src)));
+  const made = insertScene(target?.id ?? null, sceneFields({ name: body.name, ...(target?.id !== src.table_id || !target ? { pins: [] } : {}) }, src)); // pins point to the table's journal
+  // into the library: it keeps the campaigns of the library map it was copied from, or takes the campaign of the table it comes from
+  if (!target) setMapCampaigns(made.id, src.table_id == null ? mapCampaignIds(src.id) : [getRow('game_tables', src.table_id)?.campaign_id].filter((x) => x != null));
+  return sceneView(made);
 });
 
 // ---- tokens
@@ -637,11 +720,12 @@ tbl('POST', '/tokens', 'gm', ({ table, by, body }) => {
   const scene = inTable('scenes', body.sceneId, table.id); if (!scene) throw bad('Unknown scene');
   const actor = body.actorId ? inTable('actors', body.actorId, table.id) : null;
   const portrait = actor ? tokenImage(jparse(actor.data, {})) : null;
+  if (body.size === undefined && actor) body.size = jparse(actor.data, {}).tokenSize ?? 1; // the sheet's token size (pass 5 §3.7)
   const r = db.prepare('INSERT INTO tokens (scene_id, name, x, y, size, image, color, actor_id, hidden, vision, light, sight, life) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
     scene.id, String(body.name ?? actor?.name ?? 'Token').slice(0, 60), num(body.x, scene.width / 2), num(body.y, scene.height / 2),
     Math.min(10, Math.max(0.25, num(body.size, 1))), imgUrl(body.image) ?? portrait, color(body.color), actor?.id ?? null, body.hidden ? 1 : 0,
     Math.min(100, Math.max(0, num(body.vision, 100))), Math.min(100, Math.max(0, num(body.light, 0))), body.sight ? 1 : 0, ['dead', 'alive'].includes(body.life) ? body.life : 'auto'); // vision in cells: 0 = none, 100 by default
-  db.prepare('UPDATE tokens SET z = (SELECT coalesce(max(z), 0) FROM tokens WHERE scene_id = ?) WHERE id = ?').run(scene.id, r.lastInsertRowid); // a new token goes on top
+  db.prepare('UPDATE tokens SET z = (SELECT coalesce(max(z), 0) FROM tokens WHERE scene_id = ?), hpbar = ? WHERE id = ?').run(scene.id, body.hpbar === 'all' ? 'all' : 'gm', r.lastInsertRowid); // a new token goes on top; its HP bar: the GM's by default
   const row = getRow('tokens', r.lastInsertRowid);
   pushToken(row, by);
   return tokenView(row);
@@ -665,6 +749,21 @@ tbl('POST', '/ping', 'player', ({ user, table, by, body }) => {
     (u) => u.role === 'gm' || !!sc.active);
   return { ok: true };
 });
+// The ruler (pass 5 §3.5): where a page is measuring, relayed live to the others of the table (their page drops it a few seconds after the
+// last news). One ruler per page (a new one replaces the old); nothing is stored; at most ~10 updates a second per page get through.
+const rulerTimes = new Map(); // page id -> times of its recent updates
+tbl('POST', '/ruler', 'player', ({ user, table, by, body }) => {
+  if (!by) throw bad('Missing X-Client');
+  const times = rulerTimes.get(by) ?? []; rulerTimes.set(by, times);
+  if (!rulerAllowed(times, now())) return { ok: false }; // too fast: dropped (the next one carries the new position)
+  const sc = user.role === 'gm' && body.sceneId ? inTable('scenes', body.sceneId, table.id) : db.prepare('SELECT * FROM scenes WHERE active = 1 AND table_id = ?').get(table.id);
+  if (!sc) throw bad('No scene');
+  const pts = body.pts === null ? null : cleanRulerPts(body.pts);
+  if (body.pts !== null && !pts) throw bad('Bad ruler');
+  broadcast(table.id, { type: 'ruler', key: by, sceneId: sc.id, pts, color: user.role === 'gm' ? GM.color : user.color, name: whoName(user) }, (u) => u.role === 'gm' || !!sc.active);
+  return { ok: true };
+});
+setInterval(() => { const t = now(); for (const [k, v] of rulerTimes) if (!v.length || t - v[v.length - 1] > 5000) rulerTimes.delete(k); }, 60_000).unref();
 tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   const cur = tokenInTable(params.id, table.id); if (!cur) throw notFound();
   const actor = cur.actor_id ? getRow('actors', cur.actor_id) : null;
@@ -686,7 +785,8 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   // way the token went ("path": its waypoints, without the start and the end): every segment is checked; one blocked segment refuses it all.
   const waypoints = body.path !== undefined && body.path !== null ? cleanPath(body.path) : [];
   if (!waypoints) throw bad('Bad path');
-  const way = n.x !== from.x || n.y !== from.y ? [from, ...waypoints, { x: n.x, y: n.y }] : null;
+  // a way that comes back where it started (pass 5 §2.5) is a move too: checked, animated, and it reveals what is seen on it
+  const way = n.x !== from.x || n.y !== from.y || waypoints.length ? [from, ...waypoints, { x: n.x, y: n.y }] : null;
   if (!gm && way && pathBlocked(jparse(sc?.walls, []).map(normWall), way)) {
     throw Object.assign(new HttpError(409, 'A wall is in the way'), { data: { token: tokenView(cur, user) } }); // the page snaps back to it
   }
@@ -699,6 +799,7 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
     n.color = body.color !== undefined ? color(body.color) : cur.color;
     n.hidden = body.hidden !== undefined ? (body.hidden ? 1 : 0) : cur.hidden;
     n.life = body.life !== undefined ? (['auto', 'dead', 'alive'].includes(body.life) ? body.life : 'auto') : cur.life;
+    n.hpbar = body.hpbar !== undefined ? (body.hpbar === 'all' ? 'all' : 'gm') : cur.hpbar; // who sees its HP bar (pass 5 §3.8)
     n.actor_id = body.actorId !== undefined ? (body.actorId ? inTable('actors', body.actorId, table.id)?.id ?? null : null) : cur.actor_id;
     // the order of the tokens (ROADMAP 4 §6.4): to the front (above every other token of the scene) or to the back
     if (body.order === 'front' || body.order === 'back') {
@@ -707,7 +808,7 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
     }
   }
   const m = { ...cur, ...n };
-  db.prepare('UPDATE tokens SET name=?, x=?, y=?, size=?, image=?, color=?, actor_id=?, hidden=?, vision=?, light=?, sight=?, life=?, z=? WHERE id=?').run(m.name, m.x, m.y, m.size, m.image, m.color, m.actor_id, m.hidden, m.vision, m.light, m.sight, m.life ?? 'auto', m.z ?? 0, cur.id);
+  db.prepare('UPDATE tokens SET name=?, x=?, y=?, size=?, image=?, color=?, actor_id=?, hidden=?, vision=?, light=?, sight=?, life=?, z=?, hpbar=? WHERE id=?').run(m.name, m.x, m.y, m.size, m.image, m.color, m.actor_id, m.hidden, m.vision, m.light, m.sight, m.life ?? 'auto', m.z ?? 0, m.hpbar === 'all' ? 'all' : 'gm', cur.id);
   const row = getRow('tokens', cur.id), path = way?.map((p) => [p.x, p.y]) ?? null;
   pushToken(row, by, path);
   return { ...tokenView(row, user), ...(path ? { path } : {}) };
@@ -777,6 +878,18 @@ tbl('PATCH', '/actors/:id', 'player', ({ user, table, by, params, body }) => {
   }
   return actorView(row, user);
 });
+// The GM's "reset favors" (pass 5 §5.4): every sheet of the table, PCs and NPCs, back to its maximum of favors.
+tbl('POST', '/actors/favors/reset', 'gm', ({ table, by }) => {
+  const sys = getSystem(table.id); let n = 0;
+  for (const row of db.prepare('SELECT * FROM actors WHERE table_id = ?').all(table.id)) {
+    const raw = jparse(row.data, {}), max = resourceMaxes(sys, sanitizeActorData(raw, sys)).fav;
+    if ((raw.fav?.cur ?? 0) === max) continue;
+    raw.fav = { ...(raw.fav ?? {}), cur: max }; n++;
+    db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(raw), now(), row.id);
+    pushActor(getRow('actors', row.id), by);
+  }
+  return { ok: true, changed: n };
+});
 tbl('PUT', '/actors/:id/perms', 'gm', ({ table, by, params, body }) => {
   const row = inTable('actors', params.id, table.id); if (!row) throw notFound();
   const slots = new Set(slotsOf(table.id).map((s) => s.id));
@@ -811,6 +924,32 @@ tbl('POST', '/actors/:id/cast', 'player', ({ user, table, by, params, body }) =>
   return actorView(row, user);
 });
 
+// The sheet's bed (pass 5 §6.14): HP and mana back to their maximum, for the GM or a player who may edit the sheet. A message in the
+// chat says what was gained, with an "undo" that puts back exactly the values before (same right needed).
+tbl('POST', '/actors/:id/rest', 'player', ({ user, table, by, params }) => {
+  const cur = editableActor(user, table, params.id), sys = getSystem(table.id);
+  const { data, rest } = restActor(sys, sanitizeActorData(JSON.parse(cur.data), sys));
+  db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(data), now(), cur.id);
+  const row = getRow('actors', cur.id);
+  pushActor(row, by);
+  postChat(table, user, cur.id, null, { t: 'info', rest }); // the words are the page's (its language), the name the one each page may see
+  return actorView(row, user);
+});
+tbl('POST', '/chat/:id/rest-undo', 'player', ({ user, table, by, params }) => {
+  const msg = chatIn(user, table, params.id), body = JSON.parse(msg.body);
+  if (body.t !== 'info' || !body.rest) throw bad('Not a rest');
+  if (body.rest.undone) throw bad('Already undone');
+  const actor = msg.actor_id ? inTable('actors', msg.actor_id, table.id) : null; if (!actor) throw bad('That character no longer exists');
+  if (!canEditActor(user, actor)) throw forbidden('You can only undo on your own characters');
+  const sys = getSystem(table.id);
+  db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(undoRest(sanitizeActorData(JSON.parse(actor.data), sys), body.rest)), now(), actor.id);
+  pushActor(getRow('actors', actor.id), by);
+  body.rest.undone = true;
+  db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(body), msg.id);
+  const row = getRow('chat', msg.id); pushChat(row);
+  return chatView(row, user);
+});
+
 // ---- chat & rolls
 function postChat(table, user, actorId, whisper, body) {
   const r = db.prepare('INSERT INTO chat (table_id, user_id, user_name, actor_id, whisper, body, ts) VALUES (?,?,?,?,?,?,?)').run(table.id, user.id, user.name, actorId ?? null, whisper, JSON.stringify(body), now());
@@ -842,12 +981,15 @@ tbl('POST', '/chat', 'player', ({ user, table, by, body }) => {
     const sp = actor && body.spellId ? sanitizeActorData(JSON.parse(actor.data), sys).spells.find((s) => s.id === String(body.spellId)) : null;
     const spell = sp ? { name: sp.name, effect: sp.effect } : undefined;
     // no name nor picture is stored for a sheet: chatView() takes them from the sheet when sending (ROADMAP 4 §4.5)
-    return chatView(postChat(table, user, actor?.id, whisper, { t: 'roll', ...(actor ? {} : { actorName: user.name }), ...result, ...(spell ? { spell } : {}) }), user);
+    const row = postChat(table, user, actor?.id, whisper, { t: 'roll', ...(actor ? {} : { actorName: user.name }), ...result, ...(spell ? { spell } : {}) });
+    insertRolls(db, rowsOfChat(db, row)); // the roll statistics (pass 5 §5.8)
+    return chatView(row, user);
   }
   const speaker = actorForRoll(user, table, body.actorId);
   if (user.role === 'gm') { // narration: "@Sheet text" lines and "@mj" narration, all in one message
     const actors = db.prepare('SELECT id, name, alias, data FROM actors WHERE table_id = ?').all(table.id);
     const parts = parseNarration(text, actors);
+    if (parts && !parts.length) throw bad('Empty message'); // only "@Someone": nothing is said
     if (parts) {
       return chatView(postChat(table, user, speaker?.id, whisper, { t: 'narration', parts: parts.map((p) =>
         p.kind === 'narration' ? { narration: true, text: p.text }
@@ -904,22 +1046,35 @@ tbl('POST', '/chat/:id/reroll', 'player', ({ user, table, by, params, body: req 
   const msg = chatIn(user, table, params.id);
   const body = JSON.parse(msg.body);
   if (body.t !== 'roll') throw bad('Only rolls can be rerolled');
-  if (user.role !== 'gm' && msg.user_id !== user.id) throw forbidden();
-  const sys = getSystem(table.id);
+  const sys = getSystem(table.id), gm = user.role === 'gm';
   const actorRow = msg.actor_id ? inTable('actors', msg.actor_id, table.id) : null;
   const data = actorRow ? sanitizeActorData(JSON.parse(actorRow.data), sys) : null;
-  // A reroll always costs the rolling character a favor, GM included. Only a GM roll with no character is free,
-  // and the GM's "free reroll" button (ROADMAP 3 §1.7), which players cannot use.
+  // A reroll always costs a favor. The GM: the rolling character's (a GM roll with no character is free), or nothing with the GM's
+  // "free reroll" (ROADMAP 3 §1.7), which players cannot use. A player: their own roll's character; otherwise (someone else's roll, or a
+  // roll with no character: pass 5 §5.3) the sheet of the token they selected, if they may edit it. Nothing is spent when it fails.
   const free = req.free === true;
-  if (free && user.role !== 'gm') throw forbidden('Only the GM rerolls without a favor');
-  if (free) { /* nothing to pay */ } else if (actorRow) {
-    if (data.fav.cur < 1) throw bad('No favor left');
-    data.fav.cur -= 1;
-  } else if (user.role !== 'gm') throw bad('No character on this roll to pay the favor');
+  if (free && !gm) throw forbidden('Only the GM rerolls without a favor');
+  let payer = null; // { row, data }
+  if (free) { /* nothing to pay */ } else if (gm) { if (actorRow) payer = { row: actorRow, data }; }
+  else if (msg.user_id === user.id && actorRow && canEditActor(user, actorRow)) payer = { row: actorRow, data };
+  else {
+    const tok = req.payerTokenId != null ? tokenInTable(req.payerTokenId, table.id) : null;
+    const row = tok && !tok.hidden && tok.actor_id ? getRow('actors', tok.actor_id) : null;
+    if (!tok) throw bad('Select one of your tokens: its sheet pays the favor');
+    if (!row || !canEditActor(user, row)) throw forbidden('The favor must come from a sheet you can edit');
+    payer = { row, data: row.id === actorRow?.id ? data : sanitizeActorData(JSON.parse(row.data), sys) };
+  }
+  if (payer) {
+    if (payer.data.fav.cur < 1) throw bad(`No favor left (${payer.row.name})`);
+    payer.data.fav.cur -= 1;
+  }
   const result = executeRoll(sys, body.cmd, data);
-  const next = { ...body, ...result, rerolls: (body.rerolls ?? 0) + 1, freeRerolls: (body.freeRerolls ?? 0) + (free ? 1 : 0), history: [...(body.history ?? []), body.sum], applied: [] };
+  // the first result stays on the card, struck through (pass 5 §4.4)
+  const original = body.original ?? body.results.map((r) => ({ total: r.total, ...(r.outcome ? { outcome: r.outcome } : {}) }));
+  const next = { ...body, ...result, original, rerolls: (body.rerolls ?? 0) + 1, freeRerolls: (body.freeRerolls ?? 0) + (free ? 1 : 0), history: [...(body.history ?? []), body.sum], applied: [] };
   db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(next), msg.id);
-  if (actorRow && !free) { db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(data), now(), actorRow.id); pushActor(getRow('actors', actorRow.id), by); }
+  insertRolls(db, rollRows(next, { tableId: table.id, chatId: msg.id, ts: now(), userId: user.id, userName: whoName(user), actorId: msg.actor_id, actorName: actorRow?.name ?? body.actorName, reroll: true })); // a reroll counts as a roll of its own
+  if (payer) { db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(payer.data), now(), payer.row.id); pushActor(getRow('actors', payer.row.id), by); }
   const row = getRow('chat', msg.id); pushChat(row);
   return chatView(row, user);
 });
@@ -945,7 +1100,8 @@ tbl('POST', '/chat/:id/apply', 'player', ({ user, table, by, params, body }) => 
   roll.applied ??= [];
   for (const tg of targets) {
     if (!tg.actor) { roll.applied.push({ name: tg.name, note: 'no character linked' }); continue; }
-    const { data, report } = applyRoll(sys, sanitizeActorData(JSON.parse(tg.actor.data), sys), roll);
+    // pass 5 §5.2: a multiplier (each hit, rounded up, before the defense) and "ignore defenses", for anyone who may apply
+    const { data, report } = applyRoll(sys, sanitizeActorData(JSON.parse(tg.actor.data), sys), roll, { mult: body.mult, ignoreDefense: body.ignoreDefense === true && roll.kind === 'damage' });
     db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(data), now(), tg.actor.id);
     pushActor(getRow('actors', tg.actor.id), by);
     roll.applied.push({ id: randomBytes(4).toString('hex'), name: tg.name, actorId: tg.actor.id, ...report });
@@ -979,6 +1135,27 @@ tbl('DELETE', '/chat/:id', 'gm', ({ table, params }) => {
   return { ok: true };
 });
 
+// ---- roll statistics (pass 5 §5.8), the GM's: filters by dates, player, sheet and type of roll
+const dayMs = (v, end = false) => { if (!v) return null; const t = /^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(v + (end ? 'T23:59:59.999' : 'T00:00:00')) : Number(v); return Number.isFinite(t) ? t : null; };
+tbl('GET', '/rolls/stats', 'gm', ({ table, url }) => {
+  const q = (k) => url.searchParams.get(k) || null;
+  const where = ['table_id = ?'], args = [table.id];
+  const from = dayMs(q('from')), to = dayMs(q('to'), true);
+  if (from != null) { where.push('ts >= ?'); args.push(from); }
+  if (to != null) { where.push('ts <= ?'); args.push(to); }
+  if (q('user') != null) { where.push('user_id = ?'); args.push(idOf(q('user'))); }
+  if (q('actor') != null) { where.push('actor_id = ?'); args.push(idOf(q('actor'))); }
+  if (q('type') != null) { where.push('type = ?'); args.push(String(q('type'))); }
+  const rows = db.prepare(`SELECT * FROM rolls WHERE ${where.join(' AND ')}`).all(...args);
+  const all = (sql) => db.prepare(sql).all(table.id);
+  return {
+    stats: rollStats(rows),
+    users: all('SELECT user_id AS id, max(user_name) AS name FROM rolls WHERE table_id = ? GROUP BY user_id ORDER BY name').map((u) => ({ id: u.id, name: u.id === GM.id ? GM.name : getRow('slots', u.id)?.name ?? u.name })),
+    actors: all('SELECT actor_id AS id, max(actor_name) AS name FROM rolls WHERE table_id = ? AND actor_id IS NOT NULL GROUP BY actor_id ORDER BY name').map((a) => ({ id: a.id, name: getRow('actors', a.id)?.name ?? a.name ?? '?' })),
+    types: all("SELECT type AS id, max(label) AS label, max(kind) AS kind FROM rolls WHERE table_id = ? AND type != '' GROUP BY type ORDER BY type"),
+  };
+});
+
 // ---- rules (each table has its own copy of a system)
 /** Swap a table's rules; every character's current HP/mana/favors follow the change of their maximum. */
 function changeSystem(table, next) {
@@ -1000,6 +1177,13 @@ function changeSystem(table, next) {
 tbl('GET', '/system', 'player', ({ table }) => getSystem(table.id));
 tbl('PUT', '/system', 'gm', ({ table, body }) => {
   let sys; try { sys = validateSystem(body); } catch (e) { throw bad(e.message); }
+  // pass 5 §5.5: a bio field the system's formulas use cannot be deleted (the sheets keep the values of the others in their data)
+  const kept = new Set(sys.bio.map((f) => f.id));
+  for (const f of getSystem(table.id).bio ?? []) {
+    if (kept.has(f.id)) continue;
+    const where = formulaUses(sys, f.id);
+    if (where.length) throw bad(`The bio field "${f.id}" cannot be deleted: it is used in ${where.join(', ')}`);
+  }
   return changeSystem(table, sys);
 });
 tbl('POST', '/system/reset', 'gm', ({ table }) => changeSystem(table, loadDefaultSystem()));
@@ -1118,13 +1302,23 @@ tbl('DELETE', '/sounds/:id', 'gm', ({ table, params }) => {
 tbl('POST', '/sounds/:id/play', 'gm', ({ table, params }) => {
   const s = soundIn(table, params.id), playing = playingOf(table.id);
   if (!s.live && youtubeId(s.url)) throw new HttpError(409, 'Download this YouTube sound first (⤓)');
-  const startedAt = now(); playing.set(s.id, { startedAt });
+  const startedAt = now() - (s.live ? 0 : pausedOf(table.id).get(s.id) ?? 0); playing.set(s.id, { startedAt }); pausedOf(table.id).delete(s.id); // a paused sound goes on
   if (!s.loop && !s.live) setTimeout(() => { if (playing.get(s.id)?.startedAt === startedAt) playing.delete(s.id); }, 15 * 60_000).unref();
   broadcast(table.id, { type: 'audio', op: 'play', id: s.id, startedAt });
   return { ok: true, startedAt };
 });
-tbl('POST', '/sounds/:id/stop', 'gm', ({ table, params }) => { const id = idOf(params.id); playingOf(table.id).delete(id); yt.stopRadio(id); broadcast(table.id, { type: 'audio', op: 'stop', id }); return { ok: true }; });
-tbl('POST', '/audio/stop', 'gm', ({ table }) => { for (const id of playingOf(table.id).keys()) yt.stopRadio(id); playingOf(table.id).clear(); broadcast(table.id, { type: 'audio', op: 'stopall' }); return { ok: true }; });
+// Pause (pass 5 §4.9): the sound stops everywhere and remembers where it was; "play" goes on from there, "stop" forgets it. Radios only stop.
+tbl('POST', '/sounds/:id/pause', 'gm', ({ table, params }) => {
+  const s = soundIn(table, params.id), cur = playingOf(table.id).get(s.id);
+  if (!cur) return { ok: true, paused: pausedOf(table.id).has(s.id) };
+  playingOf(table.id).delete(s.id);
+  if (s.live) { yt.stopRadio(s.id); broadcast(table.id, { type: 'audio', op: 'stop', id: s.id }); return { ok: true, paused: false }; }
+  const offset = Math.max(0, now() - cur.startedAt); pausedOf(table.id).set(s.id, offset);
+  broadcast(table.id, { type: 'audio', op: 'pause', id: s.id, offset });
+  return { ok: true, paused: true, offset };
+});
+tbl('POST', '/sounds/:id/stop', 'gm', ({ table, params }) => { const id = idOf(params.id); playingOf(table.id).delete(id); pausedOf(table.id).delete(id); yt.stopRadio(id); broadcast(table.id, { type: 'audio', op: 'stop', id }); return { ok: true }; });
+tbl('POST', '/audio/stop', 'gm', ({ table }) => { for (const id of playingOf(table.id).keys()) yt.stopRadio(id); playingOf(table.id).clear(); pausedOf(table.id).clear(); broadcast(table.id, { type: 'audio', op: 'stopall' }); return { ok: true }; });
 
 // ---- journal & handouts
 const cleanVis = (v) => (v === 'all' ? 'all' : Array.isArray(v) ? v.map(Number).filter(Number.isInteger).slice(0, 100) : 'gm');
@@ -1133,16 +1327,34 @@ tbl('POST', '/journals', 'gm', ({ table, body }) => {
   const t = now();
   const r = db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)').run(table.id, String(body.title ?? 'Untitled').slice(0, 120) || 'Untitled', String(body.body ?? '').slice(0, 50000), imgUrl(body.image), JSON.stringify(cleanVis(body.visibility)), t, t,
     body.campaignId !== undefined ? campaignId(body.campaignId) : table.campaign_id ?? null); // tagged with the table's campaign unless told otherwise
+  if (body.tokenSize !== undefined) db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(tokenSizeOf(body.tokenSize), r.lastInsertRowid);
   const row = getRow('journals', r.lastInsertRowid); pushJournal(row);
   return journalView(row);
 });
+const tokenSizeOf = (v, d = 1) => Math.min(10, Math.max(0.25, num(v, d)));
 function patchJournal(cur, body) {
+  if (body.tokenSize !== undefined) db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(tokenSizeOf(body.tokenSize), cur.id); // pass 5 §3.7
   db.prepare('UPDATE journals SET title=?, body=?, image=?, visibility=?, campaign_id=?, updated=? WHERE id=?').run(
     body.title !== undefined ? String(body.title).slice(0, 120) || cur.title : cur.title, body.body !== undefined ? String(body.body).slice(0, 50000) : cur.body,
     body.image !== undefined ? imgUrl(body.image) : cur.image, body.visibility !== undefined ? JSON.stringify(cleanVis(body.visibility)) : cur.visibility,
     body.campaignId !== undefined ? campaignId(body.campaignId) : cur.campaign_id, now(), cur.id);
   const row = getRow('journals', cur.id); pushJournal(row);
+  if (row.visibility !== cur.visibility) repushPins(row.table_id, row.id); // who sees its pins changed
   return row;
+}
+/** Scenes of a table holding pins of this journal entry: sent again (each player gets the pins they may see now). */
+function repushPins(tableId, journalId) {
+  if (tableId == null) return;
+  for (const sc of db.prepare('SELECT * FROM scenes WHERE table_id = ?').all(tableId)) if (jparse(sc.pins, []).some((p) => p.journalId === journalId)) pushScene(sc);
+}
+/** A deleted journal entry takes its pins off the maps. */
+function dropPins(tableId, journalId) {
+  if (tableId == null) return;
+  for (const sc of db.prepare('SELECT * FROM scenes WHERE table_id = ?').all(tableId)) {
+    const pins = jparse(sc.pins, []); if (!pins.some((p) => p.journalId === journalId)) continue;
+    db.prepare('UPDATE scenes SET pins = ? WHERE id = ?').run(JSON.stringify(pins.filter((p) => p.journalId !== journalId)), sc.id);
+    pushScene(getRow('scenes', sc.id));
+  }
 }
 tbl('PATCH', '/journals/:id', 'gm', ({ table, params, body }) => journalView(patchJournal(journalIn(table, params.id), body)));
 /** Copy a journal entry (of another table, or outside tables) into this table: a copy, GM only until shown. */
@@ -1151,6 +1363,7 @@ tbl('POST', '/journals/import', 'gm', ({ table, body }) => {
   if (src.table_id === table.id) throw bad('Already in this table');
   const t = now();
   const r = db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)').run(table.id, src.title, src.body, src.image, '"gm"', t, t, src.campaign_id ?? table.campaign_id ?? null);
+  db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(src.token_size ?? 1, r.lastInsertRowid);
   const row = getRow('journals', r.lastInsertRowid); pushJournal(row);
   return journalView(row);
 });
@@ -1166,12 +1379,14 @@ admin('DELETE', '/journals/:id', ({ params }) => {
   const j = globalJournal(params.id);
   db.prepare('DELETE FROM journals WHERE id = ?').run(j.id);
   if (j.table_id != null) broadcast(j.table_id, { type: 'journal', op: 'delete', data: { id: j.id } });
+  dropPins(j.table_id, j.id);
   return { ok: true };
 });
 tbl('DELETE', '/journals/:id', 'gm', ({ table, params }) => {
   const { id } = journalIn(table, params.id);
   db.prepare('DELETE FROM journals WHERE id = ?').run(id);
   broadcast(table.id, { type: 'journal', op: 'delete', data: { id } });
+  dropPins(table.id, id);
   return { ok: true };
 });
 // ---- the GM's "eye" (ROADMAP 3 §3.4): show a journal entry or an NPC to chosen players, as a pop-up they close themselves.
@@ -1189,7 +1404,7 @@ tbl('POST', '/journals/:id/show', 'gm', ({ table, params, body }) => {
   let row = journalIn(table, params.id);
   const targets = showTargets(table, body.slots ?? 'all');
   if (body.reveal === true && jparse(row.visibility, 'gm') !== 'all') {
-    db.prepare('UPDATE journals SET visibility = ? WHERE id = ?').run('"all"', row.id); row = getRow('journals', row.id); pushJournal(row);
+    db.prepare('UPDATE journals SET visibility = ? WHERE id = ?').run('"all"', row.id); row = getRow('journals', row.id); pushJournal(row); repushPins(table.id, row.id);
   }
   showTo(table, targets, { type: 'show', kind: 'journal', data: journalView(row, { role: 'player' }) }, body.gm === true);
   return { ...journalView(row), shownTo: [...targets] };
@@ -1199,7 +1414,7 @@ tbl('POST', '/actors/:id/show', 'gm', ({ table, params, body }) => { // an NPC: 
   const targets = showTargets(table, body.slots ?? 'all');
   if (body.reveal === true && !row.shown) { db.prepare('UPDATE actors SET shown = 1 WHERE id = ?').run(row.id); row = getRow('actors', row.id); pushNpcs(table.id); }
   const d = jparse(row.data, {});
-  showTo(table, targets, (u) => { const k = maskOf(u, row); return { type: 'show', kind: 'npc', data: { id: row.id, name: k.name ? UNKNOWN_NAME : row.name, portrait: k.image ? UNKNOWN_IMAGE : d.portrait || d.token || null } }; }, body.gm === true);
+  showTo(table, targets, (u) => { const k = maskOf(u, row); return { type: 'show', kind: 'npc', data: { id: row.id, name: k.name ? UNKNOWN_NAME : row.name, portrait: k.image ? UNKNOWN_IMAGE : fullImage(d) } }; }, body.gm === true);
   return { ok: true, shown: !!row.shown, shownTo: [...targets] };
 });
 
@@ -1313,7 +1528,7 @@ admin('GET', '/compendium', () => ({
   entries: db.prepare('SELECT * FROM compendium ORDER BY kind, name COLLATE NOCASE').all().map((c) => ({ ...compView(c), table: slugOf(c.table_id) })),
   journals: db.prepare('SELECT * FROM journals ORDER BY title COLLATE NOCASE').all().map((j) => ({ ...journalView(j), table: slugOf(j.table_id) })),
   npcs: db.prepare('SELECT id, name, data, table_id, campaign_id FROM actors WHERE table_id IS NOT NULL ORDER BY name COLLATE NOCASE').all()
-    .map((a) => { const d = jparse(a.data, {}); return { id: a.id, name: a.name, portrait: tokenImage(d), level: d.bio?.level ?? 1, table: slugOf(a.table_id), campaignId: a.campaign_id ?? null }; }),
+    .map((a) => { const d = jparse(a.data, {}); return { id: a.id, name: a.name, portrait: fullImage(d), level: d.bio?.level ?? 1, table: slugOf(a.table_id), campaignId: a.campaign_id ?? null, pc: isPCRow(a.id) }; }),
   tables: db.prepare('SELECT slug, name FROM game_tables ORDER BY name COLLATE NOCASE').all(),
   campaigns: campaignList(),
 }));
@@ -1385,7 +1600,7 @@ tbl('POST', '/system/apply/:id', 'gm', ({ table, params }) => {
 //   data.json      everything else (see tableData / packData)
 //   files/<sha256>.<ext>  every uploaded file the data points to (maps, portraits, tokens, handouts, sounds)
 // formatVersion goes up when the content changes in a way an older server cannot read: a newer file is refused with a clear message.
-const FORMAT = 'foxyverse-vtt', FORMAT_VERSION = 1;
+const FORMAT = 'foxyverse-vtt', FORMAT_VERSION = 2; // 2 (0.6.1): library maps, journal pins, token sizes, HP bars, bio fields, roll statistics; version 1 files still import
 const APP_VERSION = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 const TMP_DIR = join(DATA_DIR, 'tmp');
 const MAX_IMPORT = (Number(process.env.IMPORT_MAX_MB) || 4096) * 1024 * 1024;
@@ -1473,6 +1688,17 @@ function freeTableName(want) {
 }
 const soundSource = (url) => { const yt = youtubeId(url); return yt ? youtubeUrl(yt) : audioUrl(url); };
 
+/** Library maps of a campaign, as kept in a backup or a pack (no id, the campaigns by id: see "campaigns"). */
+const libraryMapsOf = (campaignId) => (campaignId == null ? [] : db.prepare('SELECT s.* FROM scenes s JOIN scene_campaigns c ON c.scene_id = s.id WHERE s.table_id IS NULL AND c.campaign_id = ? ORDER BY s.id').all(campaignId)
+  .map((s) => { const { id, active, ...v } = sceneView(s); return v; })); // eslint-disable-line no-unused-vars
+/** A library map from an archive: made in the library unless one with the same name and image is there; it joins the given campaigns. */
+function restoreLibraryMap(m, campaignIds) {
+  const image = safe(() => imgUrl(m?.image));
+  const same = db.prepare('SELECT id FROM scenes WHERE table_id IS NULL AND name = ? AND image IS ?').get(String(m?.name ?? '').slice(0, 80), image);
+  const id = same?.id ?? insertScene(null, sceneFields({ ...m, image })).id;
+  setMapCampaigns(id, [...new Set([...mapCampaignIds(id), ...campaignIds.filter((x) => x != null)])]);
+  return !same;
+}
 /** Everything of a table (a full backup). Exploration memories and who is connected are not part of it. */
 function tableData(table) {
   const all = (sql) => db.prepare(sql).all(table.id);
@@ -1480,18 +1706,22 @@ function tableData(table) {
   const comp = all('SELECT * FROM compendium WHERE table_id = ? ORDER BY id');
   return {
     table: { name: table.name, slug: table.slug, listed: !!table.listed, campaignId: table.campaign_id ?? null },
-    campaigns: campaignRefs([table.campaign_id, ...actors.map((a) => a.campaign_id), ...journals.map((j) => j.campaign_id), ...comp.map((c) => c.campaign_id)]),
+    campaigns: campaignRefs([table.campaign_id, ...libraryMapsOf(table.campaign_id).flatMap((m) => m.campaignIds), ...actors.map((a) => a.campaign_id), ...journals.map((j) => j.campaign_id), ...comp.map((c) => c.campaign_id)]),
     system: getSystem(table.id),
     slots: slotsOf(table.id).map((s) => ({ id: s.id, name: s.name, color: s.color })),
-    scenes: all('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').map(sceneView),
+    scenes: all('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').map((s) => sceneView(s)),
     tokens: all('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? ORDER BY t.id').map((t) => ({ id: t.id, sceneId: t.scene_id, actorId: t.actor_id, name: t.name, x: t.x, y: t.y, size: t.size,
-      image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0 })),
+      image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0, hpbar: t.hpbar === 'all' ? 'all' : 'gm' })),
     actors: actors.map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto, shown: !!a.shown, campaignId: a.campaign_id ?? null, perms: permsOf(a.id) })),
-    chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
-    journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
+    // pass 5 §5.8: the roll statistics (they outlive the chat messages)
+    rolls: all('SELECT * FROM rolls WHERE table_id = ? ORDER BY id').map(({ id, table_id, ...r }) => r), // eslint-disable-line no-unused-vars
+    chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ id: m.id, userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
+    journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
     compendium: comp.map((c) => ({ id: c.id, kind: c.kind, name: c.name, data: jparse(c.data, {}), visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, sourceId: c.source_id, sourceUpdated: c.source_updated, created: c.created, updated: c.updated })),
     sounds: all('SELECT * FROM sounds WHERE table_id = ? ORDER BY id').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created, live: !!s.live, origin: s.origin ?? null })),
     // ROADMAP 4 §5.2: the shared notes, the GM's and every player's private notes (owner: 'shared', 'gm' or the slot id)
+    // pass 5 §3.3: the library maps of the table's campaign, with their campaigns (put back in the library on restore when missing)
+    libraryMaps: libraryMapsOf(table.campaign_id),
     notes: all('SELECT * FROM notes WHERE table_id = ? ORDER BY owner').map((n) => ({ owner: n.owner.startsWith('slot:') ? Number(n.owner.slice(5)) : n.owner, body: n.body, updated: n.updated, by: n.by_name })),
   };
 }
@@ -1508,9 +1738,10 @@ function insertActors(tableId, sys, actors, campOf, { keepShown = true } = {}) {
   return map;
 }
 function insertJournal(tableId, j, visibility, campaign) {
-  const t = now();
-  db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)')
-    .run(tableId, String(j?.title ?? 'Untitled').slice(0, 120) || 'Untitled', String(j?.body ?? '').slice(0, 50000), safe(() => imgUrl(j?.image)), JSON.stringify(visibility), Number(j?.created) || t, Number(j?.updated) || t, campaign);
+  const t = now(), id = db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)')
+    .run(tableId, String(j?.title ?? 'Untitled').slice(0, 120) || 'Untitled', String(j?.body ?? '').slice(0, 50000), safe(() => imgUrl(j?.image)), JSON.stringify(visibility), Number(j?.created) || t, Number(j?.updated) || t, campaign).lastInsertRowid;
+  db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(tokenSizeOf(j?.tokenSize), id); // older files have none: 1
+  return id;
 }
 function insertSound(tableId, s) {
   const url = safe(() => soundSource(s?.url)); if (!url) return;
@@ -1520,6 +1751,13 @@ function insertSound(tableId, s) {
 /** A compendium entry's original, when it exists on this server (same kind and name): the copy remembers it. */
 const localSource = (id, kind, name) => { const src = id != null ? getRow('compendium', id) : null; return src && src.kind === kind && compKey(src.name) === compKey(name) ? src : null; };
 
+/** The pins of new scenes (old scene id -> new id) pointed to the new journal entries (old id -> new id); pins of entries not there go. */
+function remapPins(sceneMap, journalMap) {
+  for (const id of sceneMap.values()) {
+    const pins = jparse(getRow('scenes', id)?.pins, []); if (!pins.length) continue;
+    db.prepare('UPDATE scenes SET pins = ? WHERE id = ?').run(JSON.stringify(pins.filter((p) => journalMap.has(p.journalId)).map((p) => ({ ...p, journalId: journalMap.get(p.journalId) }))), id);
+  }
+}
 /** A table backup into a new table; every id is remapped (slots, scenes, sheets, tokens, chat, journal visibility). */
 function importTable(d, { name, slug }) {
   let sys; try { sys = validateSystem(d.system); } catch (e) { throw bad('Damaged archive: invalid rules (' + e.message + ')'); }
@@ -1535,7 +1773,7 @@ function importTable(d, { name, slug }) {
       const f = sceneFields({ ...s, image: safe(() => imgUrl(s?.image)) });
       const r = db.prepare('INSERT INTO scenes (table_id, name, image, width, height, grid, ox, oy, active, created, fog, dark, walls, lights, reveal, shared, explore, tps) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(tableId, f.name, f.image, f.width, f.height, f.grid, f.ox, f.oy, s?.active ? 1 : 0, now(), f.fog, f.dark, f.walls, f.lights, f.reveal, f.shared, f.explore, f.tps);
-      db.prepare('UPDATE scenes SET nogrid = ?, images = ? WHERE id = ?').run(f.nogrid, f.images, r.lastInsertRowid);
+      db.prepare('UPDATE scenes SET nogrid = ?, images = ?, pins = ? WHERE id = ?').run(f.nogrid, f.images, f.pins, r.lastInsertRowid);
       sceneMap.set(s?.id, Number(r.lastInsertRowid));
     }
     if (sceneMap.size && !db.prepare('SELECT 1 FROM scenes WHERE table_id = ? AND active = 1').get(tableId)) db.prepare('UPDATE scenes SET active = 1 WHERE id = ?').run([...sceneMap.values()][0]);
@@ -1549,21 +1787,30 @@ function importTable(d, { name, slug }) {
       db.prepare('INSERT INTO tokens (scene_id, name, x, y, size, image, color, actor_id, hidden, vision, light, sight, life) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(scene, String(t?.name ?? 'Token').slice(0, 60), num(t?.x), num(t?.y),
         Math.min(10, Math.max(0.25, num(t?.size, 1))), safe(() => imgUrl(t?.image)), color(t?.color), actorMap.get(t?.actorId) ?? null, t?.hidden ? 1 : 0,
         Math.min(100, Math.max(0, num(t?.vision, 100))), Math.min(100, Math.max(0, num(t?.light, 0))), t?.sight ? 1 : 0, ['dead', 'alive'].includes(t?.life) ? t.life : 'auto');
-      db.prepare('UPDATE tokens SET z = ? WHERE id = (SELECT max(id) FROM tokens)').run(num(t?.z, 0));
+      db.prepare('UPDATE tokens SET z = ?, hpbar = ? WHERE id = (SELECT max(id) FROM tokens)').run(num(t?.z, 0), t?.hpbar === 'all' ? 'all' : 'gm');
     }
     const remapActor = (id) => (id == null ? null : actorMap.get(id) ?? null);
-    for (const m of list(d.chat).slice(-5000)) {
+    const chatMap = new Map();
+    for (const m of list(d.chat)) { // the whole history (pass 5 §4.1: no more limit of 5000)
       const body = m?.body && typeof m.body === 'object' ? structuredClone(m.body) : { t: 'info', text: '' };
       for (const p of list(body.parts)) if (p && 'actorId' in p) p.actorId = remapActor(p.actorId);
       for (const a of list(body.applied)) if (a && 'actorId' in a) a.actorId = remapActor(a.actorId);
       const text = JSON.stringify(body); if (text.length > 200_000) continue;
       const user = m?.userId === 0 ? 0 : slotMap.get(m?.userId) ?? null;
-      db.prepare('INSERT INTO chat (table_id, user_id, user_name, actor_id, whisper, body, ts) VALUES (?,?,?,?,?,?,?)').run(tableId, user, String(m?.userName ?? '?').slice(0, 60), remapActor(m?.actorId), m?.whisper === 'gm' ? 'gm' : null, text, Number(m?.ts) || now());
+      const cid = Number(db.prepare('INSERT INTO chat (table_id, user_id, user_name, actor_id, whisper, body, ts) VALUES (?,?,?,?,?,?,?)').run(tableId, user, String(m?.userName ?? '?').slice(0, 60), remapActor(m?.actorId), m?.whisper === 'gm' ? 'gm' : null, text, Number(m?.ts) || now()).lastInsertRowid);
+      if (m?.id != null) chatMap.set(m.id, cid);
     }
+    if (Array.isArray(d.rolls)) { // the roll statistics, ids remapped (a roll whose message is gone keeps no message)
+      insertRolls(db, d.rolls.filter((r) => r && typeof r === 'object').map((r) => ({ ...r, table_id: tableId, chat_id: chatMap.get(r.chat_id) ?? null,
+        user_id: r.user_id === 0 ? 0 : slotMap.get(r.user_id) ?? null, actor_id: remapActor(r.actor_id), ts: Number(r.ts) || 0, total: Number(r.total) || 0,
+        reroll: r.reroll ? 1 : 0, ...Object.fromEntries(['user_name', 'type', 'kind', 'label', 'formula'].map((k) => [k, String(r[k] ?? '').slice(0, 300)])) })));
+    } else for (const m of db.prepare('SELECT * FROM chat WHERE table_id = ? ORDER BY id').all(tableId)) insertRolls(db, rowsOfChat(db, m)); // older backups: from their chat
+    const journalMap = new Map();
     for (const j of list(d.journals)) {
       const v = cleanVis(j?.visibility);
-      insertJournal(tableId, j, Array.isArray(v) ? v.map((id) => slotMap.get(id)).filter(Boolean) : v, campOf(j?.campaignId));
+      journalMap.set(j?.id, Number(insertJournal(tableId, j, Array.isArray(v) ? v.map((id) => slotMap.get(id)).filter(Boolean) : v, campOf(j?.campaignId))));
     }
+    remapPins(sceneMap, journalMap); // pass 5 §3.6: pins point to the new journal entries
     const seen = new Set();
     for (const c of list(d.compendium)) {
       const data = safe(() => cleanComp(sys, c?.kind, c?.data)); if (!data) continue;
@@ -1572,6 +1819,7 @@ function importTable(d, { name, slug }) {
       insertComp(tableId, c.kind, cname, data, { visible: c?.visible, auto: c?.auto, campaignId: campOf(c?.campaignId), sourceId: src?.id ?? null, sourceUpdated: src ? Number(c?.sourceUpdated) || null : null });
     }
     for (const s of list(d.sounds)) insertSound(tableId, s);
+    for (const m of list(d.libraryMaps)) restoreLibraryMap(m, list(m?.campaignIds).map(campOf)); // older backups have none
     for (const n of list(d.notes)) { // older backups have none
       const owner = n?.owner === 'shared' || n?.owner === 'gm' ? n.owner : slotMap.has(n?.owner) ? `slot:${slotMap.get(n.owner)}` : null;
       if (owner && typeof n.body === 'string') db.prepare('INSERT OR REPLACE INTO notes (table_id, owner, body, rev, updated, by_name) VALUES (?,?,?,1,?,?)').run(tableId, owner, n.body.slice(0, NOTE_MAX), Number(n.updated) || now(), n.by ? String(n.by).slice(0, 60) : null);
@@ -1605,7 +1853,8 @@ function campaignContents(c) {
     campaign: campaignView(c), system: sys ? { id: sys.id, name: sys.name } : null,
     items: comp.filter((x) => x.kind === 'item'), spells: comp.filter((x) => x.kind === 'spell'),
     actors: db.prepare('SELECT * FROM actors WHERE campaign_id = ? ORDER BY name COLLATE NOCASE').all(c.id),
-    scenes: inT('SELECT * FROM scenes WHERE table_id IN (?) ORDER BY name COLLATE NOCASE'),
+    scenes: [...inT('SELECT * FROM scenes WHERE table_id IN (?) ORDER BY name COLLATE NOCASE'), // and the library maps of the campaign (pass 5 §3.3)
+      ...db.prepare('SELECT s.* FROM scenes s JOIN scene_campaigns c ON c.scene_id = s.id WHERE s.table_id IS NULL AND c.campaign_id = ? ORDER BY s.name COLLATE NOCASE').all(c.id)],
     journals: db.prepare('SELECT * FROM journals WHERE campaign_id = ? ORDER BY title COLLATE NOCASE').all(c.id),
     sounds: inT('SELECT * FROM sounds WHERE table_id IN (?) ORDER BY name COLLATE NOCASE'),
   };
@@ -1625,8 +1874,8 @@ admin('POST', '/packs', ({ res, body }) => {
     name: String(body.name ?? c.name).slice(0, 60) || c.name, campaign: { name: c.name }, system: sys, // a pack never holds chat or player slots
     compendium: comp.map((e) => ({ id: e.id, kind: e.kind, name: e.name, data: jparse(e.data, {}), updated: e.updated })),
     actors: pick(x.actors, 'actors').map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto })),
-    scenes: scenes.map((s) => { const { id, active, ...v } = sceneView(s); return v; }), // eslint-disable-line no-unused-vars
-    journals: pick(x.journals, 'journals').map((j) => ({ title: j.title, body: j.body, image: j.image })),
+    scenes: scenes.map((s) => { const { id, active, campaignIds, ...v } = sceneView(s); return s.table_id == null ? { ...v, library: true } : v; }), // eslint-disable-line no-unused-vars
+    journals: pick(x.journals, 'journals').map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1 })),
     sounds: pick(x.sounds, 'sounds').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), live: !!s.live, origin: s.origin ?? null })),
   };
   return sendArchive(res, `${data.name}.pack.zip`, 'pack', data.name, data);
@@ -1647,8 +1896,14 @@ function importPack(table, d, { applySystem = false } = {}) {
       counts[c.kind === 'spell' ? 'spells' : 'items']++;
     }
     counts.actors = insertActors(table.id, sys, d.actors, () => camp, { keepShown: false }).size;
-    for (const s of list(d.scenes)) { insertScene(table.id, sceneFields({ ...s, image: safe(() => imgUrl(s?.image)) })); counts.scenes++; }
-    for (const j of list(d.journals)) { insertJournal(table.id, j, 'gm', camp); counts.journals++; }
+    const packScenes = new Map();
+    for (const s of list(d.scenes)) {
+      packScenes.set(packScenes.size, insertScene(table.id, sceneFields({ ...s, image: safe(() => imgUrl(s?.image)) })).id); counts.scenes++;
+      if (s?.library) restoreLibraryMap(s, [camp]); // a library map of the campaign: back in the library too, in the campaign (pass 5 §3.3)
+    }
+    const packJournals = new Map();
+    for (const j of list(d.journals)) { packJournals.set(j?.id, Number(insertJournal(table.id, j, 'gm', camp))); counts.journals++; }
+    remapPins(packScenes, packJournals); // pins of entries that are in the pack follow them; the others go
     for (const s of list(d.sounds)) { insertSound(table.id, s); counts.sounds++; }
     if (packSys) { // kept in the system library; linked to the campaign if it has none; applied to this table only when asked
       const t = now(), sid = Number(db.prepare('INSERT INTO systems (name, data, created, updated) VALUES (?,?,?,?)').run(systemName(`${d.name || d.campaign?.name || 'Pack'} (pack)`), JSON.stringify(packSys), t, t).lastInsertRowid);

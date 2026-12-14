@@ -3,10 +3,15 @@
 import { blocksSight } from './walls.js';
 
 /** Segments that block sight and light: walls that do, closed doors, and the map border (tangible-only walls do not). */
+// kept per walls list (a scene's walls are always replaced, never changed in place), so the rays' grid is built once per change
+const blockerCache = new WeakMap();
 export function blockers(scene) {
-  const w = scene.width || 2000, h = scene.height || 1400;
+  const w = scene.width || 2000, h = scene.height || 1400, walls = scene.walls || [];
+  const hit = Array.isArray(scene.walls) && blockerCache.get(scene.walls);
+  if (hit && hit.w === w && hit.h === h) return hit.out;
   const out = [[0, 0, w, 0], [w, 0, w, h], [w, h, 0, h], [0, h, 0, 0]];
-  for (const s of scene.walls || []) if (blocksSight(s)) out.push(s);
+  for (const s of walls) if (blocksSight(s)) out.push(s);
+  if (Array.isArray(scene.walls)) blockerCache.set(scene.walls, { w, h, out });
   return out;
 }
 
@@ -20,18 +25,85 @@ function raySeg(ox, oy, dx, dy, s) {
 }
 
 /** Polygon of everything visible from (ox, oy), by casting rays at every wall endpoint (+/- a hair). */
+const polyCache = new WeakMap(); // segs -> Map("x,y" -> polygon): lights stand still, so their polygons are made once
 export function visibilityPolygon(ox, oy, segs) {
-  const angles = [];
-  for (const s of segs) for (let i = 0; i < 4; i += 2) { const a = Math.atan2(s[i + 1] - oy, s[i] - ox); angles.push(a - 1e-5, a, a + 1e-5); }
+  let memo = polyCache.get(segs); if (!memo) polyCache.set(segs, (memo = new Map()));
+  const key = ox + ',' + oy, known = memo.get(key);
+  if (known) return known;
+  const poly = castPolygon(ox, oy, segs);
+  if (memo.size > 300) memo.delete(memo.keys().next().value);
+  memo.set(key, poly);
+  return poly;
+}
+function castPolygon(ox, oy, segs) {
+  const ix = segIndex(segs), cast = ix && inBox(ix, ox, oy) ? (dx, dy) => castGrid(ix, ox, oy, dx, dy) : (dx, dy) => castAll(segs, ox, oy, dx, dy);
+  const seen = new Set(), angles = [];
+  for (const s of segs) for (let i = 0; i < 4; i += 2) {
+    const k = s[i] + ',' + s[i + 1]; if (seen.has(k)) continue; // walls share their ends: one set of rays per corner
+    seen.add(k);
+    const a = Math.atan2(s[i + 1] - oy, s[i] - ox); angles.push(a - 1e-5, a, a + 1e-5);
+  }
   const pts = [];
   for (const a of angles) {
-    const dx = Math.cos(a), dy = Math.sin(a);
-    let best = Infinity;
-    for (const s of segs) { const t = raySeg(ox, oy, dx, dy, s); if (t !== null && t < best) best = t; }
+    const dx = Math.cos(a), dy = Math.sin(a), best = cast(dx, dy);
     if (best < Infinity) pts.push([a, ox + dx * best, oy + dy * best]);
   }
   pts.sort((p, q) => p[0] - q[0]);
   return pts.map((p) => [p[1], p[2]]);
+}
+/** The nearest hit of a ray among all segments (the plain way, for a point outside the walls' box). */
+function castAll(segs, ox, oy, dx, dy) {
+  let best = Infinity;
+  for (const s of segs) { const t = raySeg(ox, oy, dx, dy, s); if (t !== null && t < best) best = t; }
+  return best;
+}
+// Rays are cast through a grid of buckets (each holds the segments crossing its box), nearest buckets first, and stop as soon as a hit
+// is nearer than the next bucket: the same result as trying every segment, without trying them all (big imported maps have thousands).
+const indexes = new WeakMap(); // segs array -> grid
+function segIndex(segs) {
+  if (segs.length < 48) return null; // few walls: the plain way is as quick
+  let ix = indexes.get(segs); if (ix) return ix;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of segs) { x0 = Math.min(x0, s[0], s[2]); y0 = Math.min(y0, s[1], s[3]); x1 = Math.max(x1, s[0], s[2]); y1 = Math.max(y1, s[1], s[3]); }
+  const size = Math.max(16, Math.sqrt(((x1 - x0) * (y1 - y0) || 1) / segs.length) * 2);
+  const cols = Math.max(1, Math.ceil((x1 - x0) / size) + 1), rows = Math.max(1, Math.ceil((y1 - y0) / size) + 1);
+  const cells = Array.from({ length: cols * rows }, () => []);
+  segs.forEach((s, i) => { // every bucket the segment crosses (walked along it, a little wide so no bucket is missed)
+    const len = Math.hypot(s[2] - s[0], s[3] - s[1]), n = Math.max(1, Math.ceil((len / size) * 2)), got = new Set();
+    for (let k = 0; k <= n; k++) {
+      const x = s[0] + ((s[2] - s[0]) * k) / n, y = s[1] + ((s[3] - s[1]) * k) / n;
+      for (const ex of [-1e-6, 1e-6]) for (const ey of [-1e-6, 1e-6]) {
+        const c = Math.min(cols - 1, Math.max(0, Math.floor((x + ex * size - x0) / size))), r = Math.min(rows - 1, Math.max(0, Math.floor((y + ey * size - y0) / size)));
+        got.add(r * cols + c);
+      }
+    }
+    // a segment crossing a bucket corner between two samples: its neighbours too
+    for (const id of [...got]) { const c = id % cols, r = (id - c) / cols; for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const cc = c + dc, rr = r + dr; if (cc >= 0 && rr >= 0 && cc < cols && rr < rows) got.add(rr * cols + cc); } }
+    for (const id of got) cells[id].push(i);
+  });
+  ix = { segs, x0, y0, size, cols, rows, cells, stamp: new Int32Array(segs.length), ray: 0 };
+  indexes.set(segs, ix);
+  return ix;
+}
+const inBox = (ix, x, y) => x >= ix.x0 && y >= ix.y0 && x <= ix.x0 + ix.cols * ix.size && y <= ix.y0 + ix.rows * ix.size;
+function castGrid(ix, ox, oy, dx, dy) {
+  const { size, cols, rows, cells, segs, stamp } = ix, ray = ++ix.ray;
+  let c = Math.min(cols - 1, Math.floor((ox - ix.x0) / size)), r = Math.min(rows - 1, Math.floor((oy - ix.y0) / size));
+  const sc = dx > 0 ? 1 : -1, sr = dy > 0 ? 1 : -1;
+  const edgeX = (k) => ix.x0 + (k + (dx > 0 ? 1 : 0)) * size, edgeY = (k) => ix.y0 + (k + (dy > 0 ? 1 : 0)) * size;
+  let tx = dx ? (edgeX(c) - ox) / dx : Infinity, ty = dy ? (edgeY(r) - oy) / dy : Infinity;
+  const stepX = dx ? size / Math.abs(dx) : Infinity, stepY = dy ? size / Math.abs(dy) : Infinity;
+  let best = Infinity;
+  while (c >= 0 && r >= 0 && c < cols && r < rows) {
+    for (const i of cells[r * cols + c]) {
+      if (stamp[i] === ray) continue; stamp[i] = ray;
+      const t = raySeg(ox, oy, dx, dy, segs[i]); if (t !== null && t < best) best = t;
+    }
+    const exit = Math.min(tx, ty);
+    if (best <= exit) break;
+    if (tx < ty) { c += sc; tx += stepX; } else { r += sr; ty += stepY; }
+  }
+  return best;
 }
 
 export function pointInPoly(x, y, poly) {

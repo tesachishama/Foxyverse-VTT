@@ -169,3 +169,16 @@ test('system library: save a table\'s rules, preview the differences, apply them
   assert.equal((await B.gm('GET', `/system/diff/${saved.id}`)).status, 404);
   assert.equal((await srv.call('GET', `/api/t/sys-b/system/diff/1`)).status, 404); // does not exist on the player door
 });
+
+test('pass 5 §1.8: player characters are never in the NPC lists (players), and are flagged apart in the global one', async () => {
+  const T = await srv.table('pcnpc');
+  const slot = await T.slot('Pip'), pip = await T.join(slot.id);
+  const hero = (await T.gm('POST', '/actors', { name: 'Hero' })).body, orc = (await T.gm('POST', '/actors', { name: 'Orc' })).body;
+  await T.gm('PATCH', `/actors/${hero.id}`, { shown: true }); await T.gm('PATCH', `/actors/${orc.id}`, { shown: true });
+  assert.deepEqual((await pip('GET', '/state')).body.npcs.map((n) => n.name), ['Hero', 'Orc']); // nobody plays Hero yet
+  await T.gm('PUT', `/actors/${hero.id}/perms`, { perms: { [slot.id]: 'edit' } }); // now a PC
+  assert.deepEqual((await pip('GET', '/state')).body.npcs.map((n) => n.name), ['Orc']);
+  assert.deepEqual((await pip('GET', '/compendium')).body.npcs.map((n) => n.name), ['Orc']);
+  const all = (await srv.call('GET', '/admin/api/compendium')).body.npcs.filter((n) => n.table === 'pcnpc');
+  assert.deepEqual(all.map((n) => [n.name, n.pc]), [['Hero', true], ['Orc', false]]);
+});

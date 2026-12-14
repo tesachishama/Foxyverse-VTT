@@ -73,3 +73,13 @@ test('translated formula shows variables as numbers', () => {
   assert.equal(translate('(1+2)*3'), '(1+2)*3');
   assert.equal(translate('1d(lvl+1) < agi', { lvl: 2, agi: 9 }), '1d(2+1) < 9');
 });
+
+test('pass 5 §4.6 annotate: each variable of a formula with its value, dice and functions left as they are', async () => {
+  const { annotate } = await import('../server/engine.js');
+  assert.equal(annotate('1d20 + str', { str: 14 }), '1d20 + str (14)');
+  assert.equal(annotate('2d6+For', { for: 12 }), '2d6+For (12)');
+  assert.equal(annotate('lvld6 + max(1, agi\\10)', { lvl: 3, agi: 25 }), 'lvl (3)d6 + max(1, agi (25)\\10)');
+  assert.equal(annotate('d6 + 3', {}), 'd6 + 3');
+  assert.equal(annotate('1d20 + nope', {}), '1d20 + nope (0)');
+  assert.equal(annotate('(1d4)d4 + Agilité', { agilite: 7 }), '(1d4)d4 + Agilité (7)');
+});
