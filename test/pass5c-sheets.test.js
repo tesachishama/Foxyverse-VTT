@@ -80,3 +80,12 @@ test('6.14 a rest puts HP and mana back to their maximum; undoing it puts back e
   data.hp.cur = max.hp + 4; // above the maximum (a manual change): left as it is
   assert.equal(restActor(sys, data).data.hp.cur, max.hp + 4); assert.equal(restActor(sys, data).rest.hp, 0);
 });
+
+test('rerolls: every earlier attempt is kept, oldest first (older cards: what they kept)', async () => {
+  const { rerollHistory, resultSummary } = await import('../public/format.js');
+  assert.deepEqual(rerollHistory({ rerolls: 0 }), []);
+  assert.deepEqual(rerollHistory({ rerolls: 2, previous: [[{ total: 3 }], [{ total: 9, outcome: 'fail' }]] }), [[{ total: 3 }], [{ total: 9, outcome: 'fail' }]]);
+  assert.deepEqual(rerollHistory({ rerolls: 3, count: 1, original: [{ total: 4, outcome: 'success' }], history: [4, 12, 7] }), [[{ total: 4, outcome: 'success' }], [{ total: 12 }], [{ total: 7 }]]);
+  assert.deepEqual(rerollHistory({ rerolls: 2, count: 2, original: [{ total: 1 }, { total: 2 }], history: [3, 5] }), [[{ total: 1 }, { total: 2 }]]);
+  assert.deepEqual(resultSummary([{ total: 5, dice: [], outcome: 'crit' }, { total: 2, dice: [] }]), [{ total: 5, outcome: 'crit' }, { total: 2 }]);
+});

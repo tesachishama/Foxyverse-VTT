@@ -6,7 +6,7 @@ import { createAudio } from './audio.js';
 import { inventoryView, icon } from './inventory.js';
 import { sortable, dragHandle } from './dragsort.js';
 import { openTokenCropper } from './tokencrop.js';
-import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, matchesSearch, MOD_BONUS, MOD_MALUS, pickStep, rollModifier, sheetMatches, sortEntries, COMP_SORTS, moveNear } from './format.js';
+import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, matchesSearch, MOD_BONUS, MOD_MALUS, pickStep, rollModifier, sheetMatches, sortEntries, COMP_SORTS, moveNear, rerollHistory } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
@@ -1312,10 +1312,11 @@ function rollCard(m, b, del, cont = false) {
       h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), !cont && maskSign(m.actorId, 'image'), h('b', {}, b.actorName), maskSign(m.actorId, 'name'), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
       del),
     h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.annotated ?? b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
+    // every earlier attempt, oldest first, one line each, struck through and small, between the formula and the result
+    rerollHistory(b).map((att) => h('div', { class: 'was-line', title: t('originalRoll') }, att.map((o, i) => [i > 0 && ' · ', h('s', { class: 'was' }, String(o.total), o.outcome ? ` ${t(o.outcome)}` : '')]))),
     b.results.map((r, i) => h('div', { class: 'res ' + (r.outcome ?? '') },
       h('span', { class: 'dice' }, r.dice.filter((d) => d.results.length).map((d) => h('span', { class: 'dgroup', title: `${d.count}d${d.faces}` }, d.results.map((v) => h('span', { class: 'die' + (d.faces === 20 && (v === 1 || v === 20) ? (v === 1 ? ' nat1' : ' nat20') : '') }, v))))),
       h('span', { class: 'total' }, r.total),
-      wasResult(b, i),
       r.target != null && h('span', { class: 'target' }, (check ? '≤ ' : '/ ') + r.target),
       r.outcome && h('span', { class: 'badge ' + r.outcome }, t(r.outcome)))),
     b.talents && h('div', { class: 'formula' }, `${t('talents')} : ${b.talents.names.join(', ')} (${signed(b.talents.total)})`),
@@ -1343,12 +1344,6 @@ const rerollWithFavor = (m, ownPays) => guard(async () => {
   if ((a.data.fav?.cur ?? 0) < 1) return toast(t('favorNone').replace('{name}', a.name));
   await api('POST', `/chat/${m.id}/reroll`, { payerTokenId: sel[0].id });
 });
-/** A rerolled card shows the first result, struck through and small (pass 5 §4.4); cards rerolled before only kept the first sum. */
-function wasResult(b, i) {
-  if (!b.rerolls) return null;
-  const o = b.original?.[i] ?? (b.count === 1 && b.history?.length ? { total: b.history[0] } : null);
-  return o && h('s', { class: 'was', title: t('originalRoll') }, String(o.total), o.outcome ? ` ${t(o.outcome)}` : '');
-}
 /** Players apply to the selected tokens only when every one of them is theirs (edit right on the linked sheet). */
 const canTargetSelection = () => S.selected.size > 0 && [...S.selected].every((id) => { const tk = S.tokens.find((x) => x.id === id); return tk?.actorId && actorById(tk.actorId)?.perm === 'edit'; });
 const applyRoll = (m) => guard(async () => {

@@ -107,3 +107,16 @@ export function moveNear(list, el, target, after = false) {
   out.splice(to, 0, el);
   return out;
 }
+
+/** What a result keeps once rerolled: its total and its grade. */
+export const resultSummary = (results) => (results ?? []).map((r) => ({ total: r.total, ...(r.outcome ? { outcome: r.outcome } : {}) }));
+/**
+ * Every result a card had before its rerolls, oldest first: one list per attempt (one entry per repeat of the roll). Cards rerolled since
+ * 0.6.2 keep them all ("previous"); older ones kept the first results ("original") and, for a single roll, the earlier totals ("history").
+ */
+export function rerollHistory(b) {
+  if (!b?.rerolls) return [];
+  if (Array.isArray(b.previous)) return b.previous;
+  if (b.count === 1 && Array.isArray(b.history) && b.history.length) return b.history.map((sum, k) => (k === 0 && b.original?.[0] ? [b.original[0]] : [{ total: sum }]));
+  return b.original ? [b.original] : [];
+}

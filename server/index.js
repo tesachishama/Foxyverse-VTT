@@ -12,6 +12,7 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { db, UPLOAD_DIR, DATA_DIR, getSystem, setSystem, forgetSystem, loadDefaultSystem, insertRolls, rowsOfChat } from './db.js';
 import { rollRows, rollStats } from './rollstats.js';
 import { parseCommand, evaluate, evaluateStatic, FormulaError } from './engine.js';
+import { resultSummary, rerollHistory } from '../public/format.js';
 import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, restActor, undoRest, tokenImage, fullImage, resourceMaxes, followMax, fillResources } from './rules.js';
 import { logServerError } from './log.js';
 import { diffSystems } from './sysdiff.js';
@@ -1070,8 +1071,9 @@ tbl('POST', '/chat/:id/reroll', 'player', ({ user, table, by, params, body: req 
   }
   const result = executeRoll(sys, body.cmd, data);
   // the first result stays on the card, struck through (pass 5 §4.4)
-  const original = body.original ?? body.results.map((r) => ({ total: r.total, ...(r.outcome ? { outcome: r.outcome } : {}) }));
-  const next = { ...body, ...result, original, rerolls: (body.rerolls ?? 0) + 1, freeRerolls: (body.freeRerolls ?? 0) + (free ? 1 : 0), history: [...(body.history ?? []), body.sum], applied: [] };
+  const original = body.original ?? resultSummary(body.results);
+  const previous = [...rerollHistory(body), resultSummary(body.results)]; // every attempt before this one, each shown on its own line
+  const next = { ...body, ...result, original, previous, rerolls: (body.rerolls ?? 0) + 1, freeRerolls: (body.freeRerolls ?? 0) + (free ? 1 : 0), history: [...(body.history ?? []), body.sum], applied: [] };
   db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(next), msg.id);
   insertRolls(db, rollRows(next, { tableId: table.id, chatId: msg.id, ts: now(), userId: user.id, userName: whoName(user), actorId: msg.actor_id, actorName: actorRow?.name ?? body.actorName, reroll: true })); // a reroll counts as a roll of its own
   if (payer) { db.prepare('UPDATE actors SET data=?, updated=? WHERE id=?').run(JSON.stringify(payer.data), now(), payer.row.id); pushActor(getRow('actors', payer.row.id), by); }

@@ -101,3 +101,12 @@ test('6.7, 6.8, 6.14 a restored backup keeps the order of the lists, the stats p
   assert.equal((await g2('POST', `/chat/${msg.id}/rest-undo`)).status, 200);
   assert.equal((await g2('GET', '/state')).body.actors[0].data.hp.cur, 1);
 });
+
+test('rerolls: a card rerolled 4 times keeps the 4 earlier results, in order', async () => {
+  const roll = (await gm('POST', '/chat', { text: '/roll 2 1d1000' })).body;
+  const seen = [roll.body.results.map((r) => r.total)];
+  let cur = roll;
+  for (let i = 0; i < 4; i++) { cur = (await gm('POST', `/chat/${roll.id}/reroll`, { free: true })).body; if (i < 3) seen.push(cur.body.results.map((r) => r.total)); }
+  assert.equal(cur.body.rerolls, 4);
+  assert.deepEqual(cur.body.previous.map((att) => att.map((o) => o.total)), seen);
+});
