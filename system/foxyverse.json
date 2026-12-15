@@ -61,9 +61,11 @@
     "baseStat": 5,
     "startPoints": 30,
     "startMaxStat": 15,
-    "note": "Points to spend at level L = startPoints + sum(1..L-1). A step above 20 costs 2 points, above 30 costs 3, and so on."
+    "levelPoints": "lvl - 1",
+    "note": "Points to spend at level L = startPoints + the levelPoints formula for each level from 2 to L (lvl - 1: 1 + 2 + ... + (L-1)). A step above 20 costs 2 points, above 30 costs 3, and so on."
   },
   "spells": {
+    "defaultStat": "int",
     "armedStat": "foc",
     "unarmedStat": "int"
   },

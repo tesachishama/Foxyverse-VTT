@@ -1589,9 +1589,10 @@ function sheetView(a, { floating = false } = {}) {
     // cost, its resource, armed and continuous: shown, but changed only in edit mode (✎ Edit), like the description (pass 5 §6.9)
     h('div', { class: 'line' }, grip(), field(a, sp, 'name', 'text', { class: 'grow' }), spellLock(sp, field(a, sp, 'cost', 'int', { min: 0, class: 'n', title: t('cost') })),
       spellLock(sp, (() => { const sel = h('select', { title: t('costType'), onchange: (e) => { sp.costType = e.target.value; saveActor(a); } }, h('option', { value: 'mp' }, t('mp')), h('option', { value: 'hp' }, t('hp'))); sel.value = sp.costType; return sel; })())),
-    h('div', { class: 'line' }, h('label', { class: 'check' }, spellLock(sp, field(a, sp, 'armed', 'bool')), t('armed')), h('label', { class: 'check' }, spellLock(sp, field(a, sp, 'continuous', 'bool')), t('continuous')),
+    // the stat the spell is cast with (0.6.3: it replaces the "armed" box)
+    h('div', { class: 'line' }, spellLock(sp, statPick(sp.stat || defaultSpellStat(), (v) => { sp.stat = v; saveActor(a); }, t('spellStat'))), h('label', { class: 'check' }, spellLock(sp, field(a, sp, 'continuous', 'bool')), t('continuous')),
       h('button', { class: 'primary', onclick: guard(async () => {
-        const stat = sp.armed ? sys.spells.armedStat : sys.spells.unarmedStat;
+        const stat = sp.stat || defaultSpellStat();
         if (pending.has(a.id)) await saveNow(a); // the card shows the effect as saved, so save first
         await doRoll(`/${stat} ${takeModifier()}|${sp.name}`, a.id, { spellId: sp.id });
         const r = await api('POST', `/actors/${a.id}/cast`, { spellId: sp.id }); upsert(S.actors, r); renderPanel();
@@ -1604,7 +1605,7 @@ function sheetView(a, { floating = false } = {}) {
         : withRollTool(field(a, sp, 'effect', 'area', { rows: 2, placeholder: t('effectHint') }), rollTypes),
       h('button', { class: 'quiet', title: sp.locked ? t('unlockText') : t('lockText'), onclick: () => { sp.locked = !sp.locked; saveActor(a); renderPanel(); } }, sp.locked ? '✎ ' + t('edit') : '🔒 ' + t('save')))))),
   h('div', { class: 'addrow' }, h('button', { class: 'add', onclick: (e) => addMenu(e.currentTarget, 'spell', null,
-    () => { d.spells.push({ id: '', name: '', effect: '', cost: 1, costType: 'mp', armed: false, continuous: false, locked: false }); saveActor(a); renderPanel(); },
+    () => { d.spells.push({ id: '', name: '', effect: '', cost: 1, costType: 'mp', stat: defaultSpellStat(), continuous: false, locked: false }); saveActor(a); renderPanel(); },
     (entry) => { d.spells.push({ ...entry, id: '' }); saveActor(a); renderPanel(); }) }, '+ ' + t('add'))));
 
   const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, grip, sortable, moveNear, withRollTool: (ta) => withRollTool(ta, rollTypes), renderText: (text) => markdown(text, (c) => doRoll(c, a.id)), deleteItem: (it) => deleteFromSheet(a, 'items', it), rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
@@ -1622,6 +1623,16 @@ function sheetView(a, { floating = false } = {}) {
     !floating && h('button', { class: 'quiet', onclick: () => { S.sheetId = null; renderPanel(); } }, '← ' + t('back')), h('p', { class: 'hint' }, t('viewOnly')),
     h('fieldset', { class: 'readonly', disabled: true }, head, res, stats, talents, spells, items, money, notes));
   return h('div', { class: 'sheet pad', 'data-sheet': a.id }, head, res, stats, talents, spells, items, money, notes, perms, gm);
+}
+/** A stat's name (its label in the system). */
+const statLabel = (id) => S.system?.stats.find((x) => x.id === id)?.label ?? id;
+/** The stat a new spell is cast with: the system's default (spells.defaultStat may be an alias). */
+const defaultSpellStat = () => { const sys = S.system, n = String(sys?.spells?.defaultStat ?? sys?.spells?.unarmedStat ?? '').toLowerCase();
+  return sys?.stats.find((x) => x.id === n || x.aliases.includes(n))?.id ?? sys?.stats[0]?.id ?? ''; };
+/** A list of the system's stats (a spell's stat, 0.6.3). */
+function statPick(value, onPick, title, stats = S.system?.stats ?? []) {
+  const sel = h('select', { class: 'stat-pick', title, 'aria-label': title, onchange: (e) => onPick(e.target.value) }, stats.map((x) => h('option', { value: x.id }, x.label)));
+  sel.value = value; return sel;
 }
 /** Every element of a sheet (talent, spell, item) is deleted only after a confirmation (pass 5 §6.6). */
 const confirmDelThing = (name) => ask(t('confirmDelThing').replace('{name}', String(name ?? '').trim() || t('unnamed')));
@@ -2294,7 +2305,7 @@ const bonusText = (d) => Object.entries(d.bonuses ?? {}).map(([k, v]) => `${S.sy
 /** One line of facts about an entry (players read it, the GM sees it above the editor). */
 function entrySummary(e) {
   const d = e.data;
-  if (e.kind === 'spell') return [`${t('cost')} ${d.cost} ${d.costType === 'hp' ? t('hp') : t('mp')}`, d.armed && t('armed'), d.continuous && t('continuous')].filter(Boolean).join(' · ');
+  if (e.kind === 'spell') return [`${t('cost')} ${d.cost} ${d.costType === 'hp' ? t('hp') : t('mp')}`, d.stat && statLabel(d.stat), d.continuous && t('continuous')].filter(Boolean).join(' · ');
   return [d.pdef && `${t('defP')} ${d.pdef}`, d.mdef && `${t('defM')} ${d.mdef}`, bonusText(d), d.equipExpr].filter(Boolean).join(' · ');
 }
 /** The GM's in-place editor of an entry. save(body) sends { name, data }. */
@@ -2306,7 +2317,7 @@ function entryEditor(e, save) {
   const fields = e.kind === 'spell'
     ? [h('div', { class: 'line' }, h('label', {}, t('cost'), num('cost')),
         (() => { const sel = h('select', { onchange: (ev) => { d.costType = ev.target.value; } }, h('option', { value: 'mp' }, t('mp')), h('option', { value: 'hp' }, t('hp'))); sel.value = d.costType ?? 'mp'; return sel; })(),
-        chk('armed', t('armed')), chk('continuous', t('continuous'))),
+        statPick(d.stat || defaultSpellStat(), (v) => { d.stat = v; }, t('spellStat')), chk('continuous', t('continuous'))),
       withRollTool(h('textarea', { rows: 3, placeholder: t('effect'), oninput: (ev) => { d.effect = ev.target.value; } }, d.effect ?? ''), rollTypes)]
     : [h('div', { class: 'line' },
         (() => { const sel = h('select', { onchange: (ev) => { d.type = ev.target.value; } }, CATS().map(([k, l]) => h('option', { value: k }, l))); sel.value = d.type ?? 'other'; return sel; })(),
@@ -2558,10 +2569,18 @@ function bioEditor(draft) {
       })),
     h('div', { class: 'line' }, idIn, h('button', { class: 'add', onclick: addField }, '+ ' + t('add'))));
 }
+const signedPts = (n) => (n > 0 ? '+' : '') + n;
 function systemPanel() {
   if (!S.draft) { S.draft = structuredClone(S.system); S.draft.spells ??= { armedStat: 'foc', unarmedStat: 'int' }; S.draftBase = JSON.stringify(S.draft); }
   const draft = S.draft;
   draft.spells ??= { armedStat: 'foc', unarmedStat: 'int' };
+  // the points to spend (0.6.3): startPoints at level 1, plus the levelPoints formula at each level reached; the table below follows the typing
+  const pointsOut = h('div', { class: 'points-preview' });
+  const showPoints = debounce(() => api('POST', '/system/points', { startPoints: draft.character.startPoints, levelPoints: draft.character.levelPoints })
+    .then((r) => fill(pointsOut, r.ok ? h('table', { class: 'points-table' }, h('tr', {}, h('th', {}, t('level')), r.levels.map((x) => h('td', {}, x.lvl))),
+      h('tr', {}, h('th', {}, t('pointsGained')), r.levels.map((x) => h('td', {}, x.lvl > 1 ? signedPts(x.gain) : '—'))), h('tr', {}, h('th', {}, t('pointsTotal')), r.levels.map((x) => h('td', {}, x.total))))
+      : h('span', { class: 'result err' }, r.error))).catch(() => {}), 250);
+  showPoints();
   const REQUIRED = ['maxhp', 'maxmp', 'maxfav', 'act'];
   const status = (el, r) => { el.textContent = r.ok ? `= ${r.total}${r.dice?.length ? ' ' + JSON.stringify(r.dice.map((d) => d.results)) : ''}${r.actor ? ` (${r.actor})` : ''}` : r.error; el.className = 'result ' + (r.ok ? 'ok' : 'err'); };
   const test = (formula, el, dice) => api('POST', '/system/test', { formula, dice, actorId: S.actorId }).then((r) => status(el, r)).catch(() => {});
@@ -2607,8 +2626,15 @@ function systemPanel() {
       draft.stats.map((s, i) => h('div', { class: 'formula-row' }, h('div', { class: 'line' }, txt(s, 'label', { class: 'grow' }), txt(s, 'id', { class: 'code idf' }), delBtn(draft.stats, i, draft.stats.length < 2)), aliasField(s))),
       addBtn(draft.stats, { id: 'new_stat', label: 'Stat', aliases: [] })),
     sec(t('bioLabels'), h('p', { class: 'hint' }, t('bioLabelsHint')), bioEditor(draft)),
-    sec(t('charRules'), h('div', { class: 'line' }, h('label', {}, t('baseStat'), numf(draft.character, 'baseStat')), h('label', {}, t('startPoints'), numf(draft.character, 'startPoints')), h('label', {}, t('startMax'), numf(draft.character, 'startMaxStat'))),
-      h('div', { class: 'line' }, t('spellStats'), txt(draft.spells, 'armedStat', { class: 'code idf' }), txt(draft.spells, 'unarmedStat', { class: 'code idf' }))),
+    sec(t('charRules'), h('div', { class: 'line' }, h('label', {}, t('baseStat'), numf(draft.character, 'baseStat')),
+        h('label', { title: t('startPointsHint') }, t('startPoints'), h('input', { type: 'number', class: 'n', value: draft.character.startPoints ?? 0, oninput: (e) => { draft.character.startPoints = Number(e.target.value) || 0; showPoints(); } })),
+        h('label', {}, t('startMax'), numf(draft.character, 'startMaxStat'))),
+      h('label', { class: 'level-points' }, t('levelPoints'), h('input', { type: 'text', class: 'code', value: draft.character.levelPoints ?? 'lvl - 1', placeholder: 'lvl - 1',
+        oninput: (e) => { draft.character.levelPoints = e.target.value; showPoints(); } })),
+      h('p', { class: 'hint' }, t('levelPointsHint')), pointsOut,
+      h('div', { class: 'line' }, h('label', { title: t('defaultSpellStatHint') }, t('defaultSpellStat'),
+        statPick((() => { const n = String(draft.spells.defaultStat ?? draft.spells.unarmedStat ?? '').toLowerCase(); return draft.stats.find((x) => x.id === n || (x.aliases ?? []).includes(n))?.id ?? draft.stats[0]?.id; })(),
+          (v) => { draft.spells.defaultStat = v; }, t('defaultSpellStat'), draft.stats)))),
     sec(t('mapRules'), h('label', { title: t('moveSpeedHint') }, t('moveSpeed'),
       h('input', { type: 'number', class: 'n', min: 0.5, max: 60, step: 0.5, value: draft.moveSpeed ?? 6, oninput: (e) => { draft.moveSpeed = Number(e.target.value) || 6; } })),
       h('p', { class: 'hint' }, t('moveSpeedHint'))),

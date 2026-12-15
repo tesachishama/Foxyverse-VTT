@@ -505,3 +505,8 @@ table.stats input.locked, .quick input.locked { opacity: .75; background: transp
 /* the bed (pass 5 §6.14) */
 .sec > h3 > .bed-btn { position: absolute; left: -4px; right: auto; top: -2px; padding: 0 4px; } .bed-btn .tool-ico { width: 20px; height: 20px; }
 .msg.rest .tool-ico { width: 16px; height: 16px; vertical-align: -3px; } .msg.rest.undone { opacity: .7; } .msg.rest .undo { padding: 0 6px; font-size: 12px; margin-left: 4px; }
+/* the points to spend by level (0.6.3) */
+.level-points { display: grid; gap: 2px; margin-top: 6px; } .level-points input { width: 100%; box-sizing: border-box; }
+.points-table { border-collapse: collapse; font-size: 12px; margin: 2px 0 8px; } .points-table th { text-align: left; color: var(--lilac); font-weight: 500; padding-right: 8px; }
+.points-table td { text-align: right; padding: 0 6px; min-width: 22px; }
+.stat-pick { max-width: 150px; } .spell select.stat-pick.locked { padding-right: 4px; }

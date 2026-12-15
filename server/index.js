@@ -13,7 +13,7 @@ import { db, UPLOAD_DIR, DATA_DIR, getSystem, setSystem, forgetSystem, loadDefau
 import { rollRows, rollStats } from './rollstats.js';
 import { parseCommand, evaluate, evaluateStatic, FormulaError } from './engine.js';
 import { resultSummary, rerollHistory } from '../public/format.js';
-import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, restActor, undoRest, tokenImage, fullImage, resourceMaxes, followMax, fillResources } from './rules.js';
+import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, restActor, undoRest, tokenImage, fullImage, levelPointsUpTo, resourceMaxes, followMax, fillResources } from './rules.js';
 import { logServerError } from './log.js';
 import { diffSystems } from './sysdiff.js';
 import { parseNarration, uniqueAlias, aliasFrom, NARRATOR } from './narration.js';
@@ -154,7 +154,7 @@ function chatView(m, u = GM) {
   } else if (body.t === 'info') {
     if (body.cast) { // "X casts Y (cost)": built when sent, with the name u may see
       const c = body.cast;
-      body.text = `${own?.name ?? m.user_name} casts ${c.spell} (${c.cost || 'free'})${c.armed ? ' [armed]' : ''}`;
+      body.text = `${own?.name ?? m.user_name} casts ${c.spell} (${c.cost || 'free'})${c.stat ? ` [${c.stat}]` : c.armed ? ' [armed]' : ''}`;
     } else if (body.rest) { // a rest (pass 5 §6.14): the page words it; the values before stay on the server (for its undo)
       body.name = own?.name ?? m.user_name; const { hp, mp, undone } = body.rest; body.rest = { hp, mp, ...(undone ? { undone } : {}) };
     } else if (own?.mask.name) body.text = String(body.text ?? '').split(sheet(m.actor_id).name).join(UNKNOWN_NAME); // older messages kept the name in their text
@@ -921,7 +921,8 @@ tbl('POST', '/actors/:id/cast', 'player', ({ user, table, by, params, body }) =>
   const row = getRow('actors', cur.id);
   pushActor(row, by);
   const cost = [mpSpent && `${mpSpent} mana`, hpSpent && `${hpSpent} HP`].filter(Boolean).join(' + ') || 'free';
-  postChat(table, user, cur.id, null, { t: 'info', cast: { spell: spell.name, cost, armed: !!spell.armed } }); // the text is made by chatView(), with the name each page may see
+  const stat = sys.stats.find((x) => x.id === spell.stat)?.label ?? spell.stat; // the stat it is cast with (0.6.3)
+  postChat(table, user, cur.id, null, { t: 'info', cast: { spell: spell.name, cost, stat } }); // the text is made by chatView(), with the name each page may see
   return actorView(row, user);
 });
 
@@ -1189,6 +1190,14 @@ tbl('PUT', '/system', 'gm', ({ table, body }) => {
   return changeSystem(table, sys);
 });
 tbl('POST', '/system/reset', 'gm', ({ table }) => changeSystem(table, loadDefaultSystem()));
+// The points a character has to spend at each level (0.6.3), for the System editor: startPoints and the levelPoints formula being typed.
+tbl('POST', '/system/points', 'gm', ({ body }) => {
+  const levels = [1, 2, 3, 4, 5, 10, 15, 20];
+  try {
+    const sys = validateSystem({ ...loadDefaultSystem(), character: { startPoints: body.startPoints, levelPoints: body.levelPoints } });
+    return { ok: true, levels: levels.map((lvl) => ({ lvl, gain: lvl > 1 ? levelPointsUpTo(sys, lvl) - levelPointsUpTo(sys, lvl - 1) : 0, total: sys.character.startPoints + levelPointsUpTo(sys, lvl) })) };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
 tbl('POST', '/system/test', 'gm', ({ table, body }) => {
   const sys = getSystem(table.id);
   const row = body.actorId ? inTable('actors', body.actorId, table.id) : db.prepare('SELECT * FROM actors WHERE table_id = ? LIMIT 1').get(table.id);

@@ -71,6 +71,12 @@ function withManual(data, key, computed, vars) {
   return Number(v);
 }
 const newId = () => randomBytes(4).toString('hex');
+export const LEVEL_POINTS = 'lvl - 1';
+/** The id of the stat a name or alias means, else null. */
+export const statIdOf = (sys, name) => { const n = norm(String(name ?? '')); return n ? sys.stats.find((x) => x.id === n || x.aliases.includes(n))?.id ?? null : null; };
+/** The stat a spell is cast with (0.6.3): its own, else (older spells) the system's armed / unarmed stat, else the default one. */
+export const spellStatOf = (sys, sp) => statIdOf(sys, sp?.stat) ?? statIdOf(sys, sp?.armed ? sys.spells?.armedStat : sp?.armed === false ? sys.spells?.unarmedStat : sys.spells?.defaultStat)
+  ?? statIdOf(sys, sys.spells?.defaultStat) ?? sys.stats[0]?.id ?? '';
 const int = (v, lo = -1e6, hi = 1e6) => Math.min(hi, Math.max(lo, Math.trunc(Number(v)) || 0));
 const str = (v, n = 200) => String(v ?? '').slice(0, n);
 /** A number in half points (pass 5 §5.6: two trainings make a point), within bounds. */
@@ -140,10 +146,15 @@ export function validateSystem(raw) {
   const character = {
     baseStat: int(raw.character?.baseStat ?? 5, 0, 100), startPoints: int(raw.character?.startPoints ?? 30, 0, 1000),
     startMaxStat: int(raw.character?.startMaxStat ?? 15, 1, 100), note: str(raw.character?.note, 400),
+    // 0.6.3: the points gained at each level (lvl = the level reached), added to startPoints from level 2 on; "lvl - 1" is the old fixed rule
+    levelPoints: str(raw.character?.levelPoints ?? LEVEL_POINTS, 200).trim() || LEVEL_POINTS,
   };
+  try { evaluateStatic(character.levelPoints, Object.fromEntries(BUILTIN.lvl.map((n) => [n, 2]))); } catch (e) { throw new Error(`character.levelPoints: ${e.message}`); }
+  if (hasDice(parseFormula(character.levelPoints).main)) throw new Error('character.levelPoints: no dice in this formula');
   const statNames = new Set(stats.flatMap((x) => [x.id, ...x.aliases]));
   const spellStat = (v, fallback) => { const n = norm(v ?? fallback); if (!statNames.has(n)) throw new Error(`spells: "${n}" is not a stat id or alias`); return n; };
-  const spells = { armedStat: spellStat(raw.spells?.armedStat, 'foc'), unarmedStat: spellStat(raw.spells?.unarmedStat, 'int') };
+  // 0.6.3: each spell names the stat it is cast with; defaultStat is a new spell's. armedStat / unarmedStat only place older spells ("armed" box)
+  const spells = { defaultStat: spellStat(raw.spells?.defaultStat, raw.spells?.unarmedStat ?? 'int'), armedStat: spellStat(raw.spells?.armedStat, 'foc'), unarmedStat: spellStat(raw.spells?.unarmedStat, 'int') };
   const rules = (raw.rules ?? []).slice(0, 100).map((r) => ({ title: str(r.title, 100), body: str(r.body, 20000) }));
   // pass 5 §2.3: how fast tokens run along their way on the map, in cells a second (tables saved before have none: the default)
   const sp = Number(raw.moveSpeed), moveSpeed = raw.moveSpeed != null && raw.moveSpeed !== '' && Number.isFinite(sp) ? Math.min(60, Math.max(0.5, Math.round(sp * 10) / 10)) : MOVE_SPEED;
@@ -234,7 +245,7 @@ export function sanitizeActorData(raw, sys) {
     // a ticked talent is a passive modifier on every stat check (see talentModifier)
     talents: list(r.talents, (t) => ({ id: str(t?.id, 16) || newId(), name: str(t?.name, 80), tier: int(t?.tier ?? 0, 0, 20), enabled: t?.enabled === true, description: str(t?.description, 4000) })),
     spells: list(r.spells, (s) => ({ id: str(s?.id, 16) || newId(), name: str(s?.name, 80), effect: str(s?.effect, 2000), cost: int(s?.cost, 0, 99999),
-      costType: s?.costType === 'hp' ? 'hp' : 'mp', armed: !!s?.armed, continuous: !!s?.continuous, locked: !!s?.locked })), // locked: description saved, read-only until unlocked
+      costType: s?.costType === 'hp' ? 'hp' : 'mp', stat: spellStatOf(sys, s), continuous: !!s?.continuous, locked: !!s?.locked })), // locked: description saved, read-only until unlocked
     items: dedupeSlots(list(r.items, (i) => {
       const bonuses = {};
       for (const k of Object.keys(i?.bonuses ?? {})) if (statIds.has(k)) bonuses[k] = int(i.bonuses[k], -999, 999);
@@ -293,10 +304,17 @@ export function actorContext(sys, data) {
   return { vars, stats, derived, errors, pdef, mdef };
 }
 
+/** The points gained from level 2 up to level lvl (system.character.levelPoints, counted once per level; a bad formula gives 0). */
+export function levelPointsUpTo(sys, lvl) {
+  const f = sys.character?.levelPoints || LEVEL_POINTS;
+  let total = 0;
+  for (let l = 2; l <= Math.min(999, Number(lvl) || 1); l++) { try { total += evaluateStatic(f, Object.fromEntries(BUILTIN.lvl.map((n) => [n, l]))); } catch { /* 0 */ } }
+  return total;
+}
 /** Points a character should have spent, vs. have spent (see system.character). */
 export function pointBudget(sys, data) {
   const lvl = Number(data.bio?.level) || 1;
-  const budget = sys.character.startPoints + (lvl * (lvl - 1)) / 2;
+  const budget = sys.character.startPoints + levelPointsUpTo(sys, lvl);
   const step = (v) => Math.max(1, Math.floor((v - 1) / 10)); // 1 up to 20, 2 for 21-30, 3 for 31-40...
   let spent = 0;
   for (const s of sys.stats) for (let v = sys.character.baseStat + 1; v <= (Number(data.stats?.[s.id]?.base) || 0); v++) spent += step(v);
