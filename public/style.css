@@ -446,6 +446,15 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 .was-line { font-size: .78em; opacity: .65; line-height: 1.3; } /* each earlier attempt of a rerolled card, on its own line */
 /* pass 5 §4.7: the GM's sign that a name or a picture is hidden from players */
 .mask-sign { width: 14px; height: 14px; vertical-align: middle; opacity: .9; flex: none; }
+/* 0.6.4, GM only: a hidden name is struck through, a hidden picture wears a discreet Ø (the crossed eye broke the line) */
+.masked-name { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.chat-pic { position: relative; display: inline-grid; flex: none; } .said > .chat-pic { grid-row: span 2; }
+.mask-o { position: absolute; right: -2px; bottom: -2px; font: 700 12px/1 var(--sans); color: var(--blush); background: rgba(31, 0, 19, .75); border-radius: 50%; width: 15px; height: 15px; display: grid; place-items: center; pointer-events: none; }
+.mask-o.inline { position: static; display: inline; background: none; width: auto; height: auto; opacity: .7; font-weight: 400; }
+/* 0.6.4: the time always at the top right of the card, just left of the GM's × */
+.chat-times .msg { padding-right: 5.5em; }
+.chat-times .msg .ts { position: absolute; top: 2px; right: 4px; margin: 0; }
+.chat-times .msg:has(.x) .ts { right: 24px; } .chat-times .msg:has(.x) { padding-right: 7em; }
 .chat-tools .ding-vol { width: 56px; align-self: center; }
 /* pass 5 §5.1: the modifier buttons, a bonus row (dark green) and a malus row (dark red); the picked one stands out */
 .mod-steps { flex-direction: column; align-items: flex-start; gap: 3px; }

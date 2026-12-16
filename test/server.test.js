@@ -129,9 +129,9 @@ test('chat: avatars next to names; GM narration with @mentions in one message; p
   const n = await gm('POST', '/chat', { text: 'Listen.\n@Gwen Hi!\n@DawnUpper Hello back\n@mj Silence falls.', actorId: dawn.id });
   assert.equal(n.body.body.t, 'narration');
   assert.deepEqual(n.body.body.parts, [
-    { actorId: dawn.id, name: 'Dawn Upper', avatar: null, text: 'Listen.' }, // before any @: the identity chosen in the selector
-    { actorId: gwen.id, name: 'Gwen', avatar: up.url, text: 'Hi!' },
-    { actorId: dawn.id, name: 'Dawn Upper', avatar: null, text: 'Hello back' },
+    { actorId: dawn.id, name: 'Dawn Upper', avatar: null, text: 'Listen.', ring: '#ff9a4d' }, // before any @: the identity chosen in the selector
+    { actorId: gwen.id, name: 'Gwen', avatar: up.url, text: 'Hi!', ring: '#ff9a4d' },
+    { actorId: dawn.id, name: 'Dawn Upper', avatar: null, text: 'Hello back', ring: '#ff9a4d' },
     { narration: true, text: 'Silence falls.' },
   ]);
   assert.equal((await gm('POST', '/chat', { text: '@mj   ' })).status, 400); // nothing left to say: not sent (pass 5 §1.12)

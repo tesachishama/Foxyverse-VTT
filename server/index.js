@@ -161,7 +161,8 @@ function chatView(m, u = GM) {
   } else if (body.t === 'info') {
     if (body.cast) { // "X casts Y (cost)": built when sent, with the name u may see
       const c = body.cast;
-      body.text = `${own?.name ?? m.user_name} casts ${c.spell} (${c.cost || 'free'})${c.stat ? ` [${c.stat}]` : c.armed ? ' [armed]' : ''}`;
+      c.name = own?.name ?? m.user_name; // the page words it in its language (0.6.4: "uses", no longer "casts"); text is for the exports
+      body.text = `${c.name} uses ${c.spell} (${c.cost || 'free'})${c.stat ? ` [${c.stat}]` : c.armed ? ' [armed]' : ''}`;
     } else if (body.rest) { // a rest (pass 5 §6.14): the page words it; the values before stay on the server (for its undo)
       body.name = own?.name ?? m.user_name; const { hp, mp, undone } = body.rest; body.rest = { hp, mp, ...(undone ? { undone } : {}) };
     } else if (own?.mask.name) body.text = String(body.text ?? '').split(sheet(m.actor_id).name).join(UNKNOWN_NAME); // older messages kept the name in their text

@@ -1246,14 +1246,22 @@ const GM_COLOR = '#ff9a4d';
 /** The colour of whoever sent a message: the player's colour, the GM's orange. */
 const senderColor = (m) => (m.byGm ? GM_COLOR : userById(m.userId)?.color ?? '#eba5ff');
 // the speaker's token (about 48 px, follows the chat text size), ringed with the player's colour; "gap" keeps the column of a grouped message
-const avatarEl = (src, color, gap = false) => (src ? h('img', { class: 'chat-avatar' + (gap ? ' gap' : ''), src, alt: '', style: color ? `--ring:${color}` : null })
-  : h('span', { class: 'chat-avatar none' }));
+const avatarEl = (src, color, gap = false, actorId = null) => {
+  if (!src) return h('span', { class: 'chat-avatar none' });
+  const img = h('img', { class: 'chat-avatar' + (gap ? ' gap' : ''), src, alt: '', style: color ? `--ring:${color}` : null });
+  return !gap && hiddenFor(actorId, 'image') ? h('span', { class: 'chat-pic', title: t('imageHidden') }, img, h('span', { class: 'mask-o', 'aria-label': t('imageHidden') }, 'Ø')) : img;
+};
 /**
  * The GM's sign that a sheet's name or picture is hidden from players (pass 5 §4.7): a small crossed eye next to what is hidden, in the
  * chat and the pop-ups. Never for players (their page gets "???" and the default picture instead).
  */
-const maskSign = (actorId, what) => { const a = isGM() && actorId && actorById(actorId);
-  return a && a.data?.[what === 'name' ? 'hideName' : 'hideImage'] ? h('img', { class: 'mask-sign', src: iconUrl('eye_off'), alt: t(what === 'name' ? 'nameHidden' : 'imageHidden'), title: t(what === 'name' ? 'nameHidden' : 'imageHidden') }) : null; };
+/**
+ * GM only: an NPC whose name or picture is hidden from players (0.6.4: no more crossed eye, which broke the line): the name is struck
+ * through, the picture wears a discreet "Ø". Players never see either.
+ */
+const hiddenFor = (actorId, what) => { const a = isGM() && actorId && actorById(actorId); return !!a && !!a.data?.[what === 'name' ? 'hideName' : 'hideImage']; };
+const nameEl = (actorId, text, attrs = {}) => (hiddenFor(actorId, 'name')
+  ? h('b', { ...attrs, class: 'masked-name', title: t('nameHidden') }, text) : h('b', attrs, text));
 const pictureOf = (actorId) => { const a = actorId && actorById(actorId); return a ? a.data.token || a.data.portrait || null : null; };
 /** "Gwen (Sam)": the player's name next to the character; nothing for the GM. */
 const playerTag = (m) => (!m.byGm && m.actorId && m.userName ? h('span', { class: 'dim' }, ` (${m.userName})`) : null);
@@ -1261,18 +1269,21 @@ function msgNode(m, cont = false) {
   const b = m.body, color = senderColor(m), del = isGM() && h('button', { class: 'x', title: t('del'), onclick: guard(() => api('DELETE', '/chat/' + m.id)) }, '×');
   const whisper = m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'));
   if (b.t === 'info' && b.rest) return restNode(m, b, del);
-  if (b.t === 'info') return h('div', { class: 'msg info' }, stamp(m), b.text, del);
+  if (b.t === 'info') return h('div', { class: 'msg info' }, stamp(m), b.cast?.name != null ? castText(b.cast) : b.text, del);
   if (b.t === 'narration') return h('div', { class: 'msg narration' }, stamp(m), whisper,
     b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, inline(p.text, (c) => doRoll(c)))
-      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), p.ring ?? color), maskSign(p.actorId, 'image'), h('b', {}, p.name), maskSign(p.actorId, 'name'), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
+      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), p.ring ?? color, false, p.actorId), nameEl(p.actorId, p.name), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
   if (b.t === 'text') {
     const who = b.name ?? (m.actorId && actorById(m.actorId)?.name);
-    return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? color, cont),
-      !cont && h('div', { class: 'msg-head' }, maskSign(m.actorId, 'image'), h('b', { style: `color:${color}` }, who || m.userName), maskSign(m.actorId, 'name'), who && playerTag(m), whisper, stamp(m)),
+    return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? color, cont, m.actorId),
+      !cont && h('div', { class: 'msg-head' }, nameEl(m.actorId, who || m.userName, { style: `color:${color}` }), who && playerTag(m), whisper, stamp(m)),
       h('div', { class: 'body' }, cont && stamp(m), inline(b.text, (c) => doRoll(c))), del);
   }
   return rollCard(m, b, del, cont);
 }
+/** "Gwen uses Fire (1 mana) [Focus]" (0.6.4: "uses", in the page's language; it said "casts" in English). */
+const castText = (c) => t('spellUsed').replace('{name}', c.name).replace('{spell}', c.spell).replace('{cost}', !c.cost || c.cost === 'free' ? t('costFree') : c.cost)
+  + (c.stat ? ` [${c.stat}]` : c.armed ? ` [${t('armed')}]` : '');
 /** A rest (pass 5 §6.14): "Gwen regained 12 HP and 5 mana and is now at full", with ↶ undo for whoever may edit the sheet (the server checks). */
 function restNode(m, b, del) {
   const a = m.actorId && actorById(m.actorId), canUndo = !b.rest.undone && (isGM() || a?.perm === 'edit');
@@ -1313,7 +1324,7 @@ function rollCard(m, b, del, cont = false) {
   const check = b.kind === 'stat';
   return h('div', { class: 'msg roll' + (cont ? ' cont' : '') },
     h('div', { class: 'roll-head' },
-      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? senderColor(m)), !cont && maskSign(m.actorId, 'image'), h('b', {}, b.actorName), maskSign(m.actorId, 'name'), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
+      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? senderColor(m), false, m.actorId), nameEl(m.actorId, b.actorName), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
       del),
     h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.annotated ?? b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
     // every earlier attempt, oldest first, one line each, struck through and small, between the formula and the result
@@ -2165,7 +2176,7 @@ function openPopup(kind, data) {
     ? h('div', { class: 'npc-show' }, data.portrait ? h('img', { class: 'npc-portrait', src: data.portrait, alt: data.name, title: t('zoomImage'), onclick: (e) => e.currentTarget.classList.toggle('big') }) : h('div', { class: 'portrait empty' }, '?'))
     : journalBody(data);
   const close = () => { win.remove(); popups.delete(key); };
-  const head = h('div', { class: 'float-head', title: t('foldHint') }, h('b', { class: 'grow float-title' }, title, kind === 'npc' && maskSign(data.id, 'name'), kind === 'npc' && maskSign(data.id, 'image')),
+  const head = h('div', { class: 'float-head', title: t('foldHint') }, h('b', { class: 'grow float-title' }, kind === 'npc' && hiddenFor(data.id, 'name') ? h('s', { title: t('nameHidden') }, title) : title, kind === 'npc' && hiddenFor(data.id, 'image') && h('span', { class: 'mask-o inline', title: t('imageHidden') }, ' Ø')),
     kind === 'journal' && isGM() && h('button', { class: 'quiet', title: t('openJournal'), onclick: () => { S.journalId = data.id; S.journalEdit = false; openTab('journal'); } }, '✎'),
     h('button', { class: 'quiet', title: t('close'), 'aria-label': t('close'), onclick: close }, '×'));
   const win = h('div', { class: 'float-win popup-win', role: 'dialog', 'aria-label': title }, head, h('div', { class: 'float-body pad' }, body));

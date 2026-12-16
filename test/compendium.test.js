@@ -177,8 +177,9 @@ test('pass 5 §1.8: player characters are never in the NPC lists (players), and 
   await T.gm('PATCH', `/actors/${hero.id}`, { shown: true }); await T.gm('PATCH', `/actors/${orc.id}`, { shown: true });
   assert.deepEqual((await pip('GET', '/state')).body.npcs.map((n) => n.name), ['Hero', 'Orc']); // nobody plays Hero yet
   await T.gm('PUT', `/actors/${hero.id}/perms`, { perms: { [slot.id]: 'edit' } }); // now a PC
-  assert.deepEqual((await pip('GET', '/state')).body.npcs.map((n) => n.name), ['Orc']);
-  assert.deepEqual((await pip('GET', '/compendium')).body.npcs.map((n) => n.name), ['Orc']);
+  // 0.6.4: a PC is never among the NPCs; it comes back flagged pc (the player may see it)
+  assert.deepEqual((await pip('GET', '/state')).body.npcs.filter((n) => !n.pc).map((n) => n.name), ['Orc']);
+  assert.deepEqual((await pip('GET', '/compendium')).body.npcs.map((n) => [n.name, !!n.pc]), [['Hero', true], ['Orc', false]]);
   const all = (await srv.call('GET', '/admin/api/compendium')).body.npcs.filter((n) => n.table === 'pcnpc');
   assert.deepEqual(all.map((n) => [n.name, n.pc]), [['Hero', true], ['Orc', false]]);
 });
