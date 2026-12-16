@@ -111,6 +111,18 @@ test('§2.1 cancel a cast: the cost goes back once, the card stays struck; only 
   assert.equal((await g('GET', '/state')).body.chat.find((m) => m.id === other.id).body.cast, undefined);
   // a roll with no cast cannot be "cancelled"
   assert.equal((await g('POST', `/chat/${other.id}/cast-cancel`)).status, 400);
+  // through a backup: the restored card refunds the restored sheet
+  const c2 = (await ann('POST', '/chat', { text: '/int +0|Bolt', actorId: a.id, spellId: sp })).body;
+  await ann('POST', `/actors/${a.id}/cast`, { spellId: sp, chatId: c2.id });
+  const zip = Buffer.from(await (await fetch(`${srv.base}/admin/api/tables/v065cast/archive`)).arrayBuffer());
+  const made = await (await fetch(`${srv.base}/admin/api/tables/archive?slug=v065castback`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: zip })).json();
+  const st = (await srv.call('GET', `/admin/api/t/${made.slug}/state`)).body, mage = st.actors.find((x) => x.name === 'Mage');
+  const card2 = st.chat.filter((m) => m.body.t === 'roll' && m.body.cast && !m.body.cast.cancelled).pop();
+  assert.equal(mage.data.mp.cur, 4); // 10, then two casts of 3
+  assert.equal((await srv.call('POST', `/admin/api/t/${made.slug}/chat/${card2.id}/cast-cancel`)).status, 200);
+  const st2 = (await srv.call('GET', `/admin/api/t/${made.slug}/state`)).body;
+  assert.equal(st2.actors.find((x) => x.name === 'Mage').data.mp.cur, 7);
+  assert.ok(st2.chat.filter((m) => m.body.t === 'info' && m.body.cast).pop().body.cast.cancelled);
 });
 
 test('§2.2 undo rerolls (GM): one reroll at a time, the favor back to the sheet that paid, the statistics follow', async () => {

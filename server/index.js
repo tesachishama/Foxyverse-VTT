@@ -1972,10 +1972,17 @@ function importTable(d, { name, slug }) {
       const body = m?.body && typeof m.body === 'object' ? structuredClone(m.body) : { t: 'info', text: '' };
       for (const p of list(body.parts)) if (p && 'actorId' in p) p.actorId = remapActor(p.actorId);
       for (const a of list(body.applied)) if (a && 'actorId' in a) a.actorId = remapActor(a.actorId);
+      // 0.6.5: who paid a cast (cancel) and each reroll (undo) point to the new sheets; the cast's "uses" line is found again below
+      if (body.cast && typeof body.cast === 'object' && 'actorId' in body.cast) body.cast.actorId = remapActor(body.cast.actorId);
+      for (const u of list(body.undo)) if (u && typeof u === 'object') { u.payer = remapActor(u.payer); for (const a of list(u.body?.applied)) if (a && 'actorId' in a) a.actorId = remapActor(a.actorId); }
       const text = JSON.stringify(body); if (text.length > 200_000) continue;
       const user = m?.userId === 0 ? 0 : slotMap.get(m?.userId) ?? null;
       const cid = Number(db.prepare('INSERT INTO chat (table_id, user_id, user_name, actor_id, whisper, body, ts) VALUES (?,?,?,?,?,?,?)').run(tableId, user, String(m?.userName ?? '?').slice(0, 60), remapActor(m?.actorId), m?.whisper === 'gm' ? 'gm' : null, text, Number(m?.ts) || now()).lastInsertRowid);
       if (m?.id != null) chatMap.set(m.id, cid);
+    }
+    for (const [, cid] of chatMap) { // a cast's card names its "uses" line by id: the new one
+      const row = getRow('chat', cid), b = jparse(row.body, {});
+      if (b.t === 'roll' && b.cast?.infoId != null) { b.cast.infoId = chatMap.get(b.cast.infoId) ?? null; db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(b), cid); }
     }
     if (Array.isArray(d.rolls)) { // the roll statistics, ids remapped (a roll whose message is gone keeps no message)
       insertRolls(db, d.rolls.filter((r) => r && typeof r === 'object').map((r) => ({ ...r, table_id: tableId, chat_id: chatMap.get(r.chat_id) ?? null,
