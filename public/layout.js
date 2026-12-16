@@ -21,7 +21,9 @@ export const toggleFold = (saved) => ({ ...(saved ?? {}), folded: !saved?.folded
 export const sheetFloatId = (actorId) => `sheet:${actorId}`;
 export function floatTarget(id) {
   const m = /^sheet:(\d+)$/.exec(String(id));
-  return m ? { kind: 'sheet', actorId: Number(m[1]) } : { kind: 'tab', tab: String(id) };
+  if (m) return { kind: 'sheet', actorId: Number(m[1]) };
+  const sec = /^sec:([a-z]+):([\w:-]+)$/.exec(String(id)); // a section in its own window (0.6.6)
+  return sec ? { kind: 'section', tab: sec[1], key: sec[2] } : { kind: 'tab', tab: String(id) };
 }
 /** The size to remember after a resize: none while folded (the window is only its title bar then). */
 export const sizeToSave = (folded, w, h) => (folded ? null : { w, h });
@@ -87,3 +89,26 @@ export function sideWidth(side, start, dx, viewport) {
 /** When the next chat "ding" starts (seconds, audio clock): now, or a little after the last one so two dings never merge into one. */
 export const DING_GAP = 0.22;
 export const dingStart = (now, last) => Math.max(now, last + DING_GAP);
+
+/**
+ * The page's layout kept by the server (0.6.6), per table and per person: the browser keys that make it (raw strings, as stored).
+ * Widths and folding of both sides, the open windows (tabs, sheets, sections) with their places, the folded groups of the compendium and
+ * the folded sections of the sheet list. Preferences such as the chat's text size or the language stay in the browser.
+ */
+export const LAYOUT_KEYS = ['floatTabs', 'dockWidth', 'chatWidth', 'dockMode', 'chatMode', 'compGroups', 'sheetFolds'];
+/** The layout as it is in this browser: { key: raw string } for the keys that are set. */
+export function pickLayout(storage) {
+  const out = {};
+  for (const k of LAYOUT_KEYS) { try { const v = storage?.getItem(k); if (v != null) out[k] = String(v); } catch { /* no storage */ } }
+  return out;
+}
+/** Put a layout from the server into this browser: its keys are set, the layout keys it does not have are cleared (the defaults). */
+export function applyLayout(storage, layout) {
+  if (!layout || typeof layout !== 'object') return false;
+  for (const k of LAYOUT_KEYS) {
+    try { if (typeof layout[k] === 'string') storage?.setItem(k, layout[k]); else storage?.removeItem(k); } catch { /* not kept */ }
+  }
+  return true;
+}
+/** Windows of single sections (0.6.6): "sec:<tab>:<key>", e.g. a section of the sheet list or a group of the compendium. */
+export const sectionFloatId = (tab, key) => `sec:${tab}:${key}`;

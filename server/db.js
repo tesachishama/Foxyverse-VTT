@@ -367,6 +367,26 @@ export function migrate065(database) {
 }
 migrate065(db);
 
+// ---- 0.6.6 (pass 6C): (1) creatures: a sheet marked "creature" is a model; each token put down from it is a copy, a sheet of its own
+// (copy = 1, template_id: its model, copy_no: its number, copy_base: the name it is numbered from), never listed, deleted with its token.
+// Every sheet that exists stays a PC or an NPC (the columns start at 0 / NULL). (2) Each person's layout of the page, per table, kept by the
+// server (owner 'slot:<id>', 'gm' or 'gm:<Remote-User>'). (3) Journal entries and compendium entries can hide their name, picture and / or
+// text from players (the server masks them).
+addColumn('actors', 'creature', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('actors', 'copy', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('actors', 'template_id', 'INTEGER'); // no foreign key: a copy outlives its model (its number keeps counting from it)
+addColumn('actors', 'copy_no', 'INTEGER');
+addColumn('actors', 'copy_base', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS layouts (table_id INTEGER NOT NULL REFERENCES game_tables(id) ON DELETE CASCADE, owner TEXT NOT NULL,
+  data TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY (table_id, owner))`);
+db.exec(`CREATE TABLE IF NOT EXISTS images (file TEXT NOT NULL, table_id INTEGER NOT NULL REFERENCES game_tables(id) ON DELETE CASCADE,
+  name TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, PRIMARY KEY (file, table_id))`); // (4) the images sent in a table, with their file's name (the GM's gallery)
+for (const t of ['journals', 'compendium']) {
+  addColumn(t, 'hide_name', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn(t, 'hide_image', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn(t, 'hide_body', 'INTEGER NOT NULL DEFAULT 0');
+}
+
 const systems = new Map(); // table id -> parsed system (cache)
 export function getSystem(tableId) {
   if (!systems.has(tableId)) {

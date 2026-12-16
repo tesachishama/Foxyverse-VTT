@@ -29,6 +29,7 @@ import { youtubeId, youtubeUrl } from '../public/media.js';
 import { cleanGroup, cleanTags } from '../public/sounds.js';
 import { zipWriter, openZip, ZipError } from './zip.js';
 import { fireAmmo, reloadAmmo } from '../public/ammo.js';
+import { nextCopyNumber, copyName, modelNameFor } from '../public/creatures.js';
 
 const PORT = process.env.PORT === '0' ? 0 : Number(process.env.PORT) || 3000; // 0: any free port (tests)
 const HOST = process.env.HOST || '0.0.0.0';
@@ -88,7 +89,8 @@ function tokenView(t, u = GM) {
   const k = t.actor_id && u?.role !== 'gm' ? maskOf(u, getRow('actors', t.actor_id)) : NO_MASK;
   if (t.journal_id != null) { // a journal entry on the map (0.6.5: a token): its title and picture are the entry's, as they are now
     const j = getRow('journals', t.journal_id);
-    return { id: t.id, sceneId: t.scene_id, name: j?.title ?? t.name, x: t.x, y: t.y, z: t.z ?? 0, size: t.size, image: j?.image ?? null, color: t.color, actorId: null, journalId: t.journal_id,
+    const jv = j ? journalView(j, u) : null; // its title and picture as u may see them (0.6.6)
+    return { id: t.id, sceneId: t.scene_id, name: jv?.title ?? t.name, x: t.x, y: t.y, z: t.z ?? 0, size: t.size, image: jv?.image ?? null, color: t.color, actorId: null, journalId: t.journal_id,
       style: t.style === 'token' ? 'token' : 'pin', hidden: !!t.hidden, vision: 0, light: 0, sight: false, life: 'auto', dead: false, pc: false, darkvision: false, hpbar: 'gm' };
   }
   return { id: t.id, sceneId: t.scene_id, name: k.name ? UNKNOWN_NAME : t.name, x: t.x, y: t.y, z: t.z ?? 0, size: t.size, image: k.image ? UNKNOWN_IMAGE : t.image, color: t.color, actorId: t.actor_id, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight,
@@ -113,14 +115,33 @@ const isPlayerCharacter = (t) => !!t.actor_id && !!db.prepare("SELECT 1 FROM act
 const soundView = (s) => { const yt = youtubeId(s.url), kind = !yt ? 'file' : s.live ? 'radio' : 'youtube';
   return { id: s.id, name: s.name, url: kind === 'file' ? s.url : youtubeUrl(yt), loop: !!s.loop, volume: s.volume, kind, ...(s.origin ? { origin: s.origin } : {}),
     group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created }; };
-const journalView = (j, u = GM) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), created: j.created, updated: j.updated, ...(u.role === 'gm' ? { campaignId: j.campaign_id ?? null } : {}) });
+/**
+ * Journal and compendium entries can hide their name, picture and / or text from players (0.6.6), like an NPC: "???", the default picture,
+ * no text. The server masks them in everything it sends to a player; the GM (and backups) keep the real ones, with the boxes.
+ */
+const hideOf = (row) => ({ name: !!row.hide_name, image: !!row.hide_image, body: !!row.hide_body });
+const cleanHide = (v, cur = {}) => ({ name: v?.name !== undefined ? (v.name ? 1 : 0) : cur.hide_name ?? 0, image: v?.image !== undefined ? (v.image ? 1 : 0) : cur.hide_image ?? 0, body: v?.body !== undefined ? (v.body ? 1 : 0) : cur.hide_body ?? 0 });
+function setHide(table, id, v, cur) { const x = cleanHide(v, cur); db.prepare(`UPDATE ${table} SET hide_name = ?, hide_image = ?, hide_body = ? WHERE id = ?`).run(x.name, x.image, x.body, id); }
+const journalView = (j, u = GM) => {
+  const gm = u.role === 'gm', k = gm ? NO_HIDE : hideOf(j);
+  return { id: j.id, title: k.name ? UNKNOWN_NAME : j.title, body: k.body ? '' : j.body, image: k.image ? UNKNOWN_IMAGE : j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), created: j.created, updated: j.updated,
+    ...(gm ? { campaignId: j.campaign_id ?? null, hide: hideOf(j) } : k.body ? { bodyHidden: true } : {}) };
+};
+const NO_HIDE = Object.freeze({ name: false, image: false, body: false });
 const canSeeJournal = (u, j) => { const v = jparse(j.visibility, 'gm'); return u.role === 'gm' || v === 'all' || (Array.isArray(v) && v.includes(u.id)); };
 // ---- compendium entries (items and spells). They link to sheets by kind + name, case-insensitive.
 const compKey = (name) => String(name ?? '').trim().toLowerCase();
 function compView(c, u = GM) {
   const data = jparse(c.data, {});
   const v = { id: c.id, kind: c.kind, name: c.name, category: c.kind === 'item' ? data.type ?? 'other' : 'spell', data, created: c.created };
-  if (u.role !== 'gm') return v;
+  if (u.role !== 'gm') { // hidden from players (0.6.6): its name, its picture, its text (description, effect)
+    const k = hideOf(c);
+    if (k.name) { v.name = UNKNOWN_NAME; data.name = UNKNOWN_NAME; }
+    if (k.image && data.image) data.image = UNKNOWN_IMAGE;
+    if (k.body) { delete data.notes; delete data.effect; v.bodyHidden = true; }
+    return v;
+  }
+  v.hide = hideOf(c);
   const src = c.source_id ? getRow('compendium', c.source_id) : null;
   return { ...v, visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, updated: c.updated,
     // a copy of an entry from outside any table that changed since: the GM may want to update the copy
@@ -147,6 +168,7 @@ const isPCRow = (actorId) => !!db.prepare("SELECT 1 FROM actor_perms WHERE actor
  * sheets: those they may see (Edit or View only), plus those the GM lists. The GM's list stays the NPCs.
  */
 const npcsOf = (tableId, u = GM) => db.prepare('SELECT * FROM actors WHERE table_id = ? ORDER BY name COLLATE NOCASE').all(tableId)
+  .filter((a) => !a.copy) // a creature's copy is never listed (0.6.6): it opens from its token
   .map((a) => ({ a, pc: isPCRow(a.id) }))
   .filter(({ a, pc }) => (pc ? u.role !== 'gm' && (!!a.shown || canSeeActor(u, a)) : !!a.shown))
   .map(({ a, pc }) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : fullImage(jparse(a.data, {})), created: a.created, ...(pc ? { pc: true } : {}) }; });
@@ -157,15 +179,16 @@ const npcsOf = (tableId, u = GM) => db.prepare('SELECT * FROM actors WHERE table
 function chatView(m, u = GM) {
   const body = JSON.parse(m.body), sheets = new Map();
   const sheet = (id) => { if (!id) return null; if (!sheets.has(id)) { const r = getRow('actors', id); sheets.set(id, r && r.table_id === m.table_id ? r : null); } return sheets.get(id); };
-  const look = (id) => { const r = sheet(id); return r ? lookOf(u, r) : null; };
-  const own = look(m.actor_id);
+  // a sheet deleted since (0.6.6: a creature's copy goes with its token): the name and picture it had then, kept in the message (goneLook)
+  const look = (id, gone) => { const r = sheet(id); return r ? lookOf(u, r) : gone ? goneLook(u, gone) : null; };
+  const own = look(m.actor_id, body.gone);
   if (body.t === 'roll') {
     if (own) { body.actorName = own.name; body.avatar = own.avatar; body.ring = own.ring; } else body.actorName ??= m.user_name;
   } else if (body.t === 'text') {
     if (own) { body.name = own.name; body.avatar = own.avatar; body.ring = own.ring; }
   } else if (body.t === 'narration') {
     for (const p of body.parts ?? []) {
-      const l = !p.narration && look(p.actorId);
+      const l = !p.narration && look(p.actorId, p.gone);
       if (l) { p.name = l.name; p.avatar = l.avatar; p.ring = l.ring; } else if (!p.narration) p.name ??= p.actorId ? '—' : m.user_name;
     }
   } else if (body.t === 'info') {
@@ -175,9 +198,10 @@ function chatView(m, u = GM) {
       body.text = `${c.name} uses ${c.spell} (${c.cost || 'free'})${c.stat ? ` [${c.stat}]` : c.armed ? ' [armed]' : ''}`;
     } else if (body.rest) { // a rest (pass 5 §6.14): the page words it; the values before stay on the server (for its undo)
       body.name = own?.name ?? m.user_name; const { hp, mp, undone } = body.rest; body.rest = { hp, mp, ...(undone ? { undone } : {}) };
-    } else if (own?.mask.name) body.text = String(body.text ?? '').split(sheet(m.actor_id).name).join(UNKNOWN_NAME); // older messages kept the name in their text
+    } else if (own?.mask.name) body.text = String(body.text ?? '').split(sheet(m.actor_id)?.name ?? body.gone?.name ?? UNKNOWN_NAME).join(UNKNOWN_NAME); // older messages kept the name in their text
   }
-  for (const a of body.applied ?? []) { const l = look(a.actorId); if (l) a.name = l.name; } // "Gwen: took 5 damage"
+  for (const a of body.applied ?? []) { const l = look(a.actorId, a.gone); if (l) a.name = l.name; delete a.gone; } // "Gwen: took 5 damage"
+  delete body.gone; for (const p of body.parts ?? []) delete p.gone;
   if (body.undo) { body.rerollUndo = Array.isArray(body.undo) ? body.undo.length : 0; delete body.undo; } // the cards before each reroll stay on the server (0.6.5)
   if (body.cast?.actorId) body.cast = { cancelled: !!body.cast.cancelled, mp: body.cast.mp, hp: body.cast.hp }; // a cancellable cast (0.6.5)
   return { id: m.id, userId: m.user_id, userName: m.user_name, byGm: m.user_id === GM.id, actorId: m.actor_id, whisper: m.whisper, body, ts: m.ts };
@@ -210,13 +234,35 @@ function maskOf(u, row) {
 }
 /** A sheet's name and chat picture as player u may see them. */
 const lookOf = (u, row) => { const k = maskOf(u, row); return { name: k.name ? UNKNOWN_NAME : row.name, avatar: k.image ? UNKNOWN_IMAGE : avatarOf(row), mask: k, ring: ringOf(row) }; }; // ring: the sheet's colour (0.6.4)
+/**
+ * What a chat message keeps of a sheet when the sheet is deleted (0.6.6: "the past messages keep its name"): its name, chat picture and ring,
+ * its masks, and who could edit it (they are not masked, as before).
+ */
+const goneOf = (row) => { const d = jparse(row.data, {}); return { name: row.name, avatar: avatarOf(row), ring: ringOf(row), hideName: !!d.hideName, hideImage: !!d.hideImage,
+  editors: db.prepare("SELECT slot_id FROM actor_perms WHERE actor_id = ? AND level = 'edit'").all(row.id).map((r) => r.slot_id) }; };
+function goneLook(u, g) {
+  const open = u.role === 'gm' || (g.editors ?? []).includes(u.id), k = { name: !open && !!g.hideName, image: !open && !!g.hideImage };
+  return { name: k.name ? UNKNOWN_NAME : String(g.name ?? '—'), avatar: k.image ? UNKNOWN_IMAGE : g.avatar ?? null, mask: k, ring: g.ring ?? GM_COLOR };
+}
+/** Before a sheet is deleted: the chat messages that name it keep what goneOf() gives (the message, its narration lines, its "took 5 damage"). */
+function keepNameInChat(row) {
+  const gone = goneOf(row), needle = `"actorId":${row.id}`;
+  for (const m of db.prepare('SELECT id, actor_id, body FROM chat WHERE table_id IS ? AND (actor_id = ? OR instr(body, ?) > 0)').all(row.table_id, row.id, needle)) {
+    const b = jparse(m.body, null); if (!b) continue;
+    let changed = false;
+    if (m.actor_id === row.id) { b.gone = gone; changed = true; }
+    for (const x of [...(Array.isArray(b.parts) ? b.parts : []), ...(Array.isArray(b.applied) ? b.applied : [])]) if (x && x.actorId === row.id) { x.gone = gone; changed = true; }
+    if (changed) db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(b), m.id);
+  }
+}
 function actorView(row, u) {
   const sys = getSystem(row.table_id);
   const data = sanitizeActorData(JSON.parse(row.data), sys);
   const c = actorContext(sys, data);
   const gm = u.role === 'gm', k = maskOf(u, row);
   if (k.image) { data.portrait = UNKNOWN_IMAGE; data.token = UNKNOWN_IMAGE; }
-  return { id: row.id, created: row.created, name: k.name ? UNKNOWN_NAME : row.name, perm: permOf(u, row.id), perms: gm ? permsOf(row.id) : undefined, owner: row.owner_slot ?? null, ring: ringOf(row), alias: gm ? row.alias ?? '' : undefined, shown: gm ? !!row.shown : undefined, campaignId: gm ? row.campaign_id ?? null : undefined, data,
+  return { id: row.id, created: row.created, name: k.name ? UNKNOWN_NAME : row.name, perm: permOf(u, row.id), perms: gm ? permsOf(row.id) : undefined, owner: row.owner_slot ?? null, ring: ringOf(row), alias: gm ? row.alias ?? '' : undefined, shown: gm ? !!row.shown : undefined, campaignId: gm ? row.campaign_id ?? null : undefined,
+    creature: !!row.creature, copy: !!row.copy, ...(row.copy ? { templateId: row.template_id ?? null, copyNo: row.copy_no ?? null } : {}), data, // creatures (0.6.6)
     computed: { stats: c.stats, derived: c.derived, errors: c.errors, pdef: c.pdef, mdef: c.mdef, points: pointBudget(sys, data) } };
 }
 
@@ -428,7 +474,14 @@ const SNIFF = {
   wav: (b) => b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WAVE', m4a: (b) => b.toString('latin1', 4, 8) === 'ftyp',
   flac: (b) => b.toString('latin1', 0, 4) === 'fLaC', webm: (b) => b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3,
 };
-async function handleUpload({ req, user }) {
+/** An uploaded image remembers its file's name and the table it was sent from (0.6.6: the GM's gallery searches by name). */
+function noteImage(table, file, name) {
+  if (!table || !/\.(png|jpg|webp|gif)$/.test(file)) return;
+  const clean = String(name ?? '').replace(/\.[a-z0-9]{2,5}$/i, '').trim().slice(0, 120);
+  db.prepare('INSERT INTO images (file, table_id, name, created) VALUES (?,?,?,?) ON CONFLICT (file, table_id) DO UPDATE SET name = CASE WHEN excluded.name != \'\' THEN excluded.name ELSE images.name END').run(file, table.id, clean, now());
+}
+const headerName = (req) => { try { return decodeURIComponent(String(req.headers['x-file-name'] ?? '')); } catch { return ''; } };
+async function handleUpload({ req, user, table }) {
   const ext = MEDIA[(req.headers['content-type'] || '').split(';')[0]];
   if (!ext) throw bad('Unsupported file type (PNG, JPEG, WebP, GIF, MP3, OGG, WAV, M4A, FLAC, WebM)');
   const audio = !['png', 'jpg', 'webp', 'gif'].includes(ext);
@@ -437,6 +490,7 @@ async function handleUpload({ req, user }) {
   if (!SNIFF[ext](buf)) throw bad('File content does not match its type');
   const name = `${createHash('sha256').update(buf).digest('hex')}.${ext}`;
   if (!existsSync(join(UPLOAD_DIR, name))) writeFileSync(join(UPLOAD_DIR, name), buf);
+  noteImage(table, name, headerName(req));
   return { url: `/uploads/${name}`, kind: audio ? 'audio' : 'image' };
 }
 tbl('POST', '/upload', 'player', handleUpload);
@@ -454,7 +508,7 @@ function checkMapImage(buf, fallback = {}) {
   if (big) throw Object.assign(bad(`This map image is too big for browsers (${big.w} × ${big.h} px): make it about ${MAP_ADVISED_SIDE} px on its longest side`), { data: { code: 'mapTooBig', w: big.w, h: big.h } });
   return dim;
 }
-async function handleUploadUrl({ user, body }) {
+async function handleUploadUrl({ user, body, table }) {
   let got;
   try { got = await fetchGuarded(body.url, { maxBytes: user.role !== 'gm' ? MAX_PLAYER_IMG : MAX_UPLOAD, allowPrivate: ALLOW_PRIVATE_FETCH }); }
   catch (e) { throw bad(e.message); }
@@ -464,10 +518,37 @@ async function handleUploadUrl({ user, body }) {
   const dim = body.map ? checkMapImage(got.buf) : headerImageSize(got.buf); // a map: refused when browsers cannot open it
   const name = `${createHash('sha256').update(got.buf).digest('hex')}.${ext}`;
   if (!existsSync(join(UPLOAD_DIR, name))) writeFileSync(join(UPLOAD_DIR, name), got.buf);
+  noteImage(table, name, safe(() => decodeURIComponent(new URL(body.url).pathname.split('/').pop())) ?? '');
   return { url: `/uploads/${name}`, kind: 'image', width: dim?.w ?? null, height: dim?.h ?? null };
 }
 tbl('POST', '/upload-url', 'player', handleUploadUrl);
 admin('POST', '/upload-url', handleUploadUrl);
+/**
+ * The GM's gallery (0.6.6): the images already sent in this table or in its campaign (its other tables, the library maps, the sheets, journal
+ * entries and compendium entries of the campaign), to pick one again instead of sending it again. Never another campaign's. Each image comes
+ * with names to search by: its file's name when it was sent, and where it is used (a sheet, a scene, a journal entry, a text's image).
+ */
+const IMG_RE = /\/uploads\/([a-f0-9]{64}\.(?:png|jpg|webp|gif))/g;
+tbl('GET', '/images', 'gm', ({ table }) => {
+  const camp = table.campaign_id ?? null;
+  const tableIds = camp == null ? [table.id] : db.prepare('SELECT id FROM game_tables WHERE id = ? OR campaign_id = ?').all(table.id, camp).map((r) => r.id);
+  const inT = (sql) => db.prepare(sql.replace('(?)', `(${tableIds.map(() => '?').join(',')})`)).all(...tableIds);
+  const found = new Map(); // file -> Set of names
+  const add = (text, name) => { for (const m of String(text ?? '').matchAll(IMG_RE)) { if (!found.has(m[1])) found.set(m[1], new Set()); if (name) found.get(m[1]).add(String(name).slice(0, 120)); } };
+  const addAlt = (text) => { for (const m of String(text ?? '').matchAll(/!\[([^\]]*)\]\((\/uploads\/[a-f0-9]{64}\.(?:png|jpg|webp|gif))\)/g)) add(m[2], m[1]); };
+  for (const r of inT('SELECT file, name FROM images WHERE table_id IN (?)')) add(`/uploads/${r.file}`, r.name);
+  const scenes = [...inT('SELECT name, image, images FROM scenes WHERE table_id IN (?)'), ...(camp == null ? [] : db.prepare('SELECT s.name, s.image, s.images FROM scenes s JOIN scene_campaigns c ON c.scene_id = s.id WHERE s.table_id IS NULL AND c.campaign_id = ?').all(camp))];
+  for (const sc of scenes) { add(sc.image, sc.name); for (const im of jparse(sc.images, [])) add(im?.url, im?.name || sc.name); }
+  const actors = [...inT('SELECT name, data FROM actors WHERE table_id IN (?) AND copy = 0'), ...(camp == null ? [] : db.prepare('SELECT name, data FROM actors WHERE table_id IS NULL AND campaign_id = ?').all(camp))];
+  for (const a of actors) { add(a.data, a.name); addAlt(jparse(a.data, {}).notes); }
+  for (const tk of inT('SELECT t.name, t.image FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id IN (?)')) add(tk.image, tk.name);
+  const journals = [...inT('SELECT title, body, image FROM journals WHERE table_id IN (?)'), ...(camp == null ? [] : db.prepare('SELECT title, body, image FROM journals WHERE table_id IS NULL AND campaign_id = ?').all(camp))];
+  for (const j of journals) { add(j.image, j.title); add(j.body, j.title); addAlt(j.body); }
+  for (const c of [...inT('SELECT name, data FROM compendium WHERE table_id IN (?)'), ...(camp == null ? [] : db.prepare('SELECT name, data FROM compendium WHERE table_id IS NULL AND campaign_id = ?').all(camp))]) add(c.data, c.name);
+  for (const n of inT('SELECT body FROM notes WHERE table_id IN (?)')) { addAlt(n.body); add(n.body, null); }
+  const images = [...found].filter(([file]) => existsSync(join(UPLOAD_DIR, file))).map(([file, names]) => ({ url: `/uploads/${file}`, names: [...names].filter(Boolean) }));
+  return { images };
+});
 
 // ---- table state & realtime
 tbl('GET', '/state', 'player', ({ user, table }) => {
@@ -543,6 +624,28 @@ tbl('GET', '/events', 'player', ({ res, user, table, by }) => {
   return STREAM;
 });
 
+// ---- the page's layout (0.6.6): widths, windows, folded sections... kept by the server per table and per person, so it follows them from
+// one device to another. A player: one per slot (their own only: the owner comes from their cookie, never from the request). The GM: the app
+// has no GM accounts; behind Authelia, the Remote-User header that Caddy copies (copy_headers Remote-User) names the GM: one layout each;
+// without it, one layout shared by the GMs of the table. Only trusted on the GM door (which checks X-Admin-Secret). No cookie for the GM.
+const LAYOUT_MAX = 64 * 1024;
+const layoutOwner = (user, req) => {
+  if (user.role !== 'gm') return `slot:${user.id}`;
+  const who = String(req?.headers?.['remote-user'] ?? '').trim().slice(0, 120);
+  return who ? `gm:${who}` : 'gm';
+};
+tbl('GET', '/layout', 'player', ({ req, user, table }) => {
+  const row = db.prepare('SELECT data, updated FROM layouts WHERE table_id = ? AND owner = ?').get(table.id, layoutOwner(user, req));
+  return { layout: row ? jparse(row.data, null) : null, updated: row?.updated ?? null };
+});
+tbl('PUT', '/layout', 'player', ({ req, user, table, body }) => {
+  const layout = body?.layout;
+  if (!layout || typeof layout !== 'object' || Array.isArray(layout)) throw bad('Bad layout');
+  const text = JSON.stringify(layout); if (text.length > LAYOUT_MAX) throw bad('Layout too big');
+  db.prepare('INSERT OR REPLACE INTO layouts (table_id, owner, data, updated) VALUES (?,?,?,?)').run(table.id, layoutOwner(user, req), text, now());
+  return { ok: true };
+});
+
 // ---- player slots (GM)
 const slotName = (v, d) => String(v ?? d ?? '').trim().slice(0, 40) || d || 'Player';
 const slotIn = (table, id) => { const s = db.prepare('SELECT * FROM slots WHERE id = ? AND table_id = ?').get(idOf(id), table.id); if (!s) throw notFound('Unknown player'); return s; };
@@ -570,6 +673,7 @@ tbl('DELETE', '/slots/:id', 'gm', ({ table, params }) => {
   dropPlayer(s.id, 'kicked');
   db.prepare('DELETE FROM slots WHERE id = ?').run(s.id); // its sheet rights go with it
   db.prepare('DELETE FROM notes WHERE table_id = ? AND owner = ?').run(table.id, `slot:${s.id}`); // and its private notes
+  db.prepare('DELETE FROM layouts WHERE table_id = ? AND owner = ?').run(table.id, `slot:${s.id}`); // and its layout (0.6.6)
   broadcast(table.id, { type: 'refresh' });
   return { ok: true };
 });
@@ -705,7 +809,9 @@ tbl('DELETE', '/scenes/:id/explored', 'gm', ({ table, params, url }) => {
 });
 tbl('DELETE', '/scenes/:id', 'gm', ({ table, params }) => {
   const sc = inTable('scenes', params.id, table.id); if (!sc) throw notFound();
+  const linked = db.prepare('SELECT actor_id FROM tokens WHERE scene_id = ? AND actor_id IS NOT NULL').all(sc.id).map((r) => r.actor_id);
   db.prepare('DELETE FROM scenes WHERE id = ?').run(sc.id);
+  dropLoneCopies(table, linked); // the copies of the creatures put on it go with their tokens (0.6.6)
   broadcast(table.id, { type: 'refresh' });
   return { ok: true };
 });
@@ -750,7 +856,15 @@ admin('POST', '/scenes/:id/copy', ({ params, body }) => {
 // ---- tokens
 tbl('POST', '/tokens', 'gm', ({ table, by, body }) => {
   const scene = inTable('scenes', body.sceneId, table.id); if (!scene) throw bad('Unknown scene');
-  const actor = body.actorId ? inTable('actors', body.actorId, table.id) : null;
+  let actor = body.actorId ? inTable('actors', body.actorId, table.id) : null;
+  // creatures (0.6.6): a model's token, or a copy's token pasted, gets a new copy (the next number); "restore" puts back a copy deleted with
+  // its token (the GM's undo), with its name, number, state and rights
+  if (actor && (actor.creature || actor.copy)) {
+    const r = body.restore && typeof body.restore === 'object' ? body.restore : null;
+    actor = makeCopy(table, actor, r ? { name: String(r.name ?? '').slice(0, 80) || null, data: r.data, perms: r.perms, owner: r.owner != null ? idOf(r.owner) : null, number: Number.isSafeInteger(r.copyNo) && !copiesOf(table.id, actor.copy ? actor.template_id : actor.id).includes(r.copyNo) ? r.copyNo : null } : {});
+    body.name = actor.name;
+    pushActor(actor, null); syncCompendium(table);
+  }
   const journal = !actor && body.journalId != null ? inTable('journals', body.journalId, table.id) : null; // a journal entry on the map (0.6.5)
   if (body.journalId != null && !actor && !journal) throw bad('Unknown journal entry');
   const portrait = actor ? tokenImage(jparse(actor.data, {})) : null;
@@ -764,7 +878,7 @@ tbl('POST', '/tokens', 'gm', ({ table, by, body }) => {
   if (journal) db.prepare('UPDATE tokens SET journal_id = ?, style = ? WHERE id = ?').run(journal.id, body.style === 'token' ? 'token' : 'pin', r.lastInsertRowid);
   const row = getRow('tokens', r.lastInsertRowid);
   pushToken(row, by);
-  return tokenView(row);
+  return { ...tokenView(row), ...(actor?.copy ? { actor: actorView(actor, GM) } : {}) }; // a new copy: its sheet comes with it
 });
 // The GM's freeze (ROADMAP 4 §6.2): while it is on, the server refuses every move of a player's token (the GM still moves everything).
 tbl('POST', '/freeze', 'gm', ({ table, body }) => {
@@ -837,6 +951,10 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
     n.life = body.life !== undefined ? (['auto', 'dead', 'alive'].includes(body.life) ? body.life : 'auto') : cur.life;
     n.hpbar = body.hpbar !== undefined ? (body.hpbar === 'all' ? 'all' : 'gm') : cur.hpbar; // who sees its HP bar (pass 5 §3.8)
     n.actor_id = cur.journal_id != null ? null : body.actorId !== undefined ? (body.actorId ? inTable('actors', body.actorId, table.id)?.id ?? null : null) : cur.actor_id;
+    if (n.actor_id != null && n.actor_id !== cur.actor_id) { // linked to a creature (0.6.6): to a new copy of it, never to the model or another token's copy
+      const target = getRow('actors', n.actor_id);
+      if (target.creature || target.copy) { const c = makeCopy(table, target); n.actor_id = c.id; n.name = c.name; pushActor(c, null); syncCompendium(table); }
+    }
     n.style = cur.journal_id == null ? null : body.style !== undefined ? (body.style === 'token' ? 'token' : 'pin') : cur.style; // a pin, or a token with the entry's picture
     // the order of the tokens (ROADMAP 4 §6.4): to the front (above every other token of the scene) or to the back
     if (body.order === 'front' || body.order === 'back') {
@@ -848,6 +966,7 @@ tbl('PATCH', '/tokens/:id', 'player', ({ user, table, by, params, body }) => {
   db.prepare('UPDATE tokens SET name=?, x=?, y=?, size=?, image=?, color=?, actor_id=?, hidden=?, vision=?, light=?, sight=?, life=?, z=?, hpbar=?, style=? WHERE id=?').run(m.name, m.x, m.y, m.size, m.image, m.color, m.actor_id, m.hidden, m.vision, m.light, m.sight, m.life ?? 'auto', m.z ?? 0, m.hpbar === 'all' ? 'all' : 'gm', m.style ?? null, cur.id);
   const row = getRow('tokens', cur.id), path = way?.map((p) => [p.x, p.y]) ?? null;
   pushToken(row, by, path);
+  if (cur.actor_id !== row.actor_id) dropLoneCopies(table, [cur.actor_id]); // its former copy, now linked to nothing
   return { ...tokenView(row, user), ...(path ? { path } : {}) };
 });
 tbl('DELETE', '/tokens/:id', 'gm', ({ table, by, params }) => {
@@ -856,18 +975,55 @@ tbl('DELETE', '/tokens/:id', 'gm', ({ table, by, params }) => {
   db.prepare('DELETE FROM tokens WHERE id = ?').run(row.id);
   lookShown.delete(row.id);
   broadcast(table.id, { type: 'token', op: 'delete', data: { id: row.id }, by }, (u) => u.role === 'gm' || pub);
+  dropLoneCopies(table, [row.actor_id]); // a creature's copy goes with its token (0.6.6)
   return { ok: true };
 });
 
 // ---- actors (sheets). Only the GM creates and deletes them; players edit the ones they have the "edit" right on.
 /** Aliases already used in a table, but the one of the sheet "except". */
 const aliasesOf = (tableId, except = -1) => db.prepare('SELECT alias FROM actors WHERE table_id = ? AND id != ? AND alias IS NOT NULL').all(tableId, except).map((r) => r.alias);
-function insertActor(table, name, data) {
+function insertActor(table, name, data, { sync = true } = {}) {
   const t = now(), clean = String(name ?? 'New character').slice(0, 80) || 'New character';
   const r = db.prepare('INSERT INTO actors (table_id, name, owner_id, data, created, updated, campaign_id, alias, alias_auto) VALUES (?,?,?,?,?,?,?,?,1)')
     .run(table.id, clean, null, JSON.stringify(data), t, t, table.campaign_id ?? null, uniqueAlias(clean, aliasesOf(table.id)));
-  syncCompendium(table);
+  if (sync) syncCompendium(table);
   return getRow('actors', r.lastInsertRowid);
+}
+// ---- creatures (0.6.6). A model (creature = 1) is never put on the map itself: each token put down from it gets a copy, a sheet of its own
+// made from the model as it is at that moment, then independent. Its number is the next one of its model, chosen here (one request at a
+// time: no two copies get the same number). The copy takes the model's player rights and owner. A copy lives as long as a token is linked
+// to it: deleting the token (alone, several, or with its scene) deletes it.
+const copiesOf = (tableId, templateId) => db.prepare('SELECT copy_no FROM actors WHERE table_id = ? AND copy = 1 AND template_id IS ?').all(tableId, templateId).map((r) => r.copy_no);
+/** A new copy of sheet src (a model, or another copy: then of the same model, with the state of that copy). Returns the new row. */
+function makeCopy(table, src, { name = null, data = null, perms = null, owner, number = null } = {}) {
+  const templateId = src.copy ? src.template_id : src.id;
+  const base = src.copy ? src.copy_base || src.name.replace(/\s+\d+$/, '') : src.name;
+  const n = number ?? nextCopyNumber(copiesOf(table.id, templateId));
+  const sys = getSystem(table.id), cleanData = sanitizeActorData(data ?? jparse(src.data, {}), sys);
+  const row = insertActor(table, name ?? copyName(base, n), cleanData, { sync: false });
+  db.prepare('UPDATE actors SET copy = 1, creature = 0, template_id = ?, copy_no = ?, copy_base = ?, owner_slot = ?, campaign_id = ? WHERE id = ?')
+    .run(templateId, n, base.slice(0, 80), owner !== undefined ? owner : src.owner_slot ?? null, src.campaign_id ?? table.campaign_id ?? null, row.id);
+  const slots = new Set(slotsOf(table.id).map((x) => x.id));
+  for (const [sid, lvl] of Object.entries(perms ?? permsOf(src.id))) if (slots.has(idOf(sid)) && PERM_LEVELS.includes(lvl)) db.prepare('INSERT OR IGNORE INTO actor_perms (actor_id, slot_id, level) VALUES (?,?,?)').run(row.id, idOf(sid), lvl);
+  db.prepare("UPDATE actors SET owner_slot = NULL WHERE id = ? AND owner_slot IS NOT NULL AND NOT EXISTS (SELECT 1 FROM actor_perms WHERE actor_id = ? AND slot_id = actors.owner_slot AND level = 'edit')").run(row.id, row.id);
+  return getRow('actors', row.id);
+}
+/** Delete a sheet (and tell the pages): the chat keeps its name. */
+function deleteActor(table, row) {
+  keepNameInChat(row);
+  db.prepare('DELETE FROM actors WHERE id = ?').run(row.id);
+  broadcast(table.id, { type: 'actor', op: 'delete', data: { id: row.id } });
+}
+/** The copies among these sheet ids that no token is linked to any more go (0.6.6). Returns how many. */
+function dropLoneCopies(table, actorIds) {
+  let n = 0;
+  for (const id of new Set(actorIds.filter((x) => x != null))) {
+    const row = getRow('actors', id);
+    if (!row || !row.copy || row.table_id !== table.id || db.prepare('SELECT 1 FROM tokens WHERE actor_id = ?').get(id)) continue;
+    deleteActor(table, row); n++;
+  }
+  if (n) { syncCompendium(table); pushNpcs(table.id); }
+  return n;
 }
 tbl('POST', '/actors', 'gm', ({ table, by, body }) => {
   const sys = getSystem(table.id);
@@ -892,6 +1048,11 @@ tbl('PATCH', '/actors/:id', 'player', ({ user, table, by, params, body }) => {
     else if (next.hideName !== was.hideName || next.hideImage !== was.hideImage) masksChanged = true;
     data = followMax(resourceMaxes(sys, sanitizeActorData(data, sys)), resourceMaxes(sys, next), next);
   }
+  if (body.creature !== undefined) { // a creature model (0.6.6): the GM's; a copy never becomes one (see save-creature)
+    if (user.role !== 'gm') throw forbidden();
+    if (cur.copy) throw bad("A creature's copy cannot be a model: save it as a new creature sheet");
+    db.prepare('UPDATE actors SET creature = ? WHERE id = ?').run(body.creature ? 1 : 0, cur.id);
+  }
   if (body.shown !== undefined) { // list it to players in the compendium (name + picture only)
     if (user.role !== 'gm') throw forbidden();
     db.prepare('UPDATE actors SET shown = ? WHERE id = ?').run(body.shown ? 1 : 0, cur.id);
@@ -915,6 +1076,19 @@ tbl('PATCH', '/actors/:id', 'player', ({ user, table, by, params, body }) => {
     for (const t of db.prepare('SELECT * FROM tokens WHERE actor_id = ?').all(cur.id)) pushToken(t, by);
   }
   return actorView(row, user);
+});
+// "Save as a creature sheet" (0.6.6): a new model made from a copy as it is now (its state and rights); the model it came from is not touched.
+tbl('POST', '/actors/:id/save-creature', 'gm', ({ table, by, params, body }) => {
+  const cur = inTable('actors', params.id, table.id); if (!cur) throw notFound();
+  if (!cur.copy) throw bad('Only the sheet of a creature token can be saved as a creature sheet');
+  const models = db.prepare('SELECT name FROM actors WHERE table_id = ? AND creature = 1').all(table.id).map((r) => r.name);
+  const name = String(body.name ?? '').trim().slice(0, 80) || modelNameFor(cur.name, cur.copy_base, models);
+  const row = insertActor(table, name, sanitizeActorData(jparse(cur.data, {}), getSystem(table.id)));
+  db.prepare('UPDATE actors SET creature = 1, owner_slot = ?, campaign_id = ? WHERE id = ?').run(cur.owner_slot ?? null, cur.campaign_id ?? null, row.id);
+  for (const [sid, lvl] of Object.entries(permsOf(cur.id))) db.prepare('INSERT INTO actor_perms (actor_id, slot_id, level) VALUES (?,?,?)').run(row.id, idOf(sid), lvl);
+  const fresh = getRow('actors', row.id);
+  pushActor(fresh, by);
+  return actorView(fresh, GM);
 });
 // The GM's "reset favors" (pass 5 §5.4): every sheet of the table, PCs and NPCs, back to its maximum of favors.
 tbl('POST', '/actors/favors/reset', 'gm', ({ table, by }) => {
@@ -953,8 +1127,12 @@ tbl('PUT', '/actors/:id/perms', 'gm', ({ table, by, params, body }) => {
 });
 tbl('DELETE', '/actors/:id', 'gm', ({ table, params }) => {
   const cur = inTable('actors', params.id, table.id); if (!cur) throw notFound();
-  db.prepare('DELETE FROM actors WHERE id = ?').run(cur.id);
-  broadcast(table.id, { type: 'actor', op: 'delete', data: { id: cur.id } });
+  const tokens = cur.copy ? db.prepare('SELECT t.id, s.active FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE t.actor_id = ?').all(cur.id) : [];
+  deleteActor(table, cur);
+  for (const tk of tokens) { // a creature's copy and its token go together (0.6.6), whichever is deleted
+    db.prepare('DELETE FROM tokens WHERE id = ?').run(tk.id); lookShown.delete(tk.id);
+    broadcast(table.id, { type: 'token', op: 'delete', data: { id: tk.id } }, (u) => u.role === 'gm' || !!tk.active);
+  }
   syncCompendium(table);
   pushNpcs(table.id); // listed, or a player character in a player's list (0.6.4)
   return { ok: true };
@@ -1489,6 +1667,7 @@ tbl('POST', '/journals', 'gm', ({ table, body }) => {
 });
 const tokenSizeOf = (v, d = 1) => Math.min(10, Math.max(0.25, num(v, d)));
 function patchJournal(cur, body) {
+  if (body.hide !== undefined) setHide('journals', cur.id, body.hide, cur); // 0.6.6
   if (body.tokenSize !== undefined) db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(tokenSizeOf(body.tokenSize), cur.id); // pass 5 §3.7
   db.prepare('UPDATE journals SET title=?, body=?, image=?, visibility=?, campaign_id=?, updated=? WHERE id=?').run(
     body.title !== undefined ? String(body.title).slice(0, 120) || cur.title : cur.title, body.body !== undefined ? String(body.body).slice(0, 50000) : cur.body,
@@ -1514,6 +1693,7 @@ tbl('POST', '/journals/import', 'gm', ({ table, body }) => {
   const t = now();
   const r = db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)').run(table.id, src.title, src.body, src.image, '"gm"', t, t, src.campaign_id ?? table.campaign_id ?? null);
   db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(src.token_size ?? 1, r.lastInsertRowid);
+  setHide('journals', r.lastInsertRowid, hideOf(src)); // what it hides from players comes along (0.6.6)
   const row = getRow('journals', r.lastInsertRowid); pushJournal(row);
   return journalView(row);
 });
@@ -1617,6 +1797,7 @@ function patchComp(cur, body, sys) {
   const name = body.name !== undefined ? compName(body.name, cur.name) : cur.name;
   if (compKey(name) !== compKey(cur.name) && compInTableByName(cur.table_id, cur.kind, name)) throw bad('An entry of that name already exists');
   const edited = body.name !== undefined || body.data !== undefined; // the GM's own version from now on
+  if (body.hide !== undefined) setHide('compendium', cur.id, body.hide, cur); // 0.6.6
   db.prepare('UPDATE compendium SET name = ?, data = ?, visible = ?, campaign_id = ?, auto = ?, updated = ? WHERE id = ?').run(
     name, body.data !== undefined ? JSON.stringify(cleanComp(sys, cur.kind, body.data)) : cur.data,
     body.visible !== undefined ? (body.visible ? 1 : 0) : cur.visible, body.campaignId !== undefined ? campaignId(body.campaignId) : cur.campaign_id,
@@ -1629,11 +1810,17 @@ tbl('GET', '/compendium', 'player', ({ user, table }) => { // a player's fresh v
   const names = user.role === 'gm' ? null : namesSeenBy(user, table.id);
   return { entries: db.prepare('SELECT * FROM compendium WHERE table_id = ? ORDER BY kind, name COLLATE NOCASE').all(table.id).filter((c) => canSeeComp(user, c, names)).map((c) => compView(c, user)), npcs: npcsOf(table.id, user) };
 });
+/** A new item is created only with its type (0.6.6: the new item window has none until the GM picks one). */
+const ITEM_TYPES = ['weapon', 'armor', 'consumable', 'bag', 'other'];
+function needType(kind, data) { if (kind === 'item' && !ITEM_TYPES.includes(data?.type)) throw Object.assign(bad('Choose the type of the item first'), { data: { code: 'itemType' } }); }
 tbl('POST', '/compendium', 'gm', ({ table, body }) => {
   const kind = body.kind, name = compName(body.name, body.data?.name);
+  needType(kind, body.data);
   const data = cleanComp(getSystem(table.id), kind, { ...(body.data ?? {}), name });
   if (compInTableByName(table.id, kind, name)) throw bad('An entry of that name already exists');
-  const row = insertComp(table.id, kind, name, data, { visible: body.visible, campaignId: table.campaign_id ?? null }); pushComp(row);
+  let row = insertComp(table.id, kind, name, data, { visible: body.visible, campaignId: table.campaign_id ?? null });
+  if (body.hide !== undefined) { setHide('compendium', row.id, body.hide, row); row = getRow('compendium', row.id); }
+  pushComp(row);
   return compView(row);
 });
 tbl('PATCH', '/compendium/:id', 'gm', ({ table, params, body }) => compView(patchComp(compIn(table, params.id), body, getSystem(table.id))));
@@ -1654,6 +1841,7 @@ tbl('POST', '/compendium/import', 'gm', ({ table, body }) => {
     db.prepare('UPDATE compendium SET name = ?, data = ?, auto = 0, source_id = ?, source_updated = ?, updated = ? WHERE id = ?').run(src.name, JSON.stringify(data), src.id, src.updated, now(), same.id);
     row = getRow('compendium', same.id);
   } else row = insertComp(table.id, src.kind, src.name, data, { campaignId: table.campaign_id ?? null, sourceId: src.id, sourceUpdated: src.updated });
+  setHide('compendium', row.id, hideOf(src)); row = getRow('compendium', row.id); // 0.6.6
   pushComp(row);
   return compView(row);
 });
@@ -1687,6 +1875,7 @@ const contextSystem = (slug) => { const t = slug ? tableBySlug(slug) : null; ret
 const globalComp = (id) => { const c = getRow('compendium', id); if (!c) throw notFound(); return c; };
 admin('POST', '/compendium', ({ body }) => {
   const name = compName(body.name, body.data?.name);
+  needType(body.kind, body.data);
   const data = cleanComp(contextSystem(body.table), body.kind, { ...(body.data ?? {}), name });
   if (compInTableByName(null, body.kind, name)) throw bad('An entry of that name already exists');
   return compView(insertComp(null, body.kind, name, data, { campaignId: campaignId(body.campaignId) }));
@@ -1860,14 +2049,13 @@ function tableData(table) {
     system: getSystem(table.id),
     slots: slotsOf(table.id).map((s) => ({ id: s.id, name: s.name, color: s.color })),
     scenes: all('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').map((s) => ({ ...sceneView(s), pins: scenePins(s.id) })), // pins: the journal tokens, as 0.6.4 kept them
-    tokens: all('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? AND t.journal_id IS NULL ORDER BY t.id').map((t) => ({ id: t.id, sceneId: t.scene_id, actorId: t.actor_id, name: t.name, x: t.x, y: t.y, size: t.size,
-      image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0, hpbar: t.hpbar === 'all' ? 'all' : 'gm' })),
-    actors: actors.map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), owner: a.owner_slot ?? null, alias: a.alias, aliasAuto: !!a.alias_auto, shown: !!a.shown, campaignId: a.campaign_id ?? null, perms: permsOf(a.id) })),
+    tokens: all('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? AND t.journal_id IS NULL ORDER BY t.id').map(archivedToken),
+    actors: actors.map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), owner: a.owner_slot ?? null, alias: a.alias, aliasAuto: !!a.alias_auto, shown: !!a.shown, campaignId: a.campaign_id ?? null, perms: permsOf(a.id), ...creatureFields(a) })),
     // pass 5 §5.8: the roll statistics (they outlive the chat messages)
     rolls: all('SELECT * FROM rolls WHERE table_id = ? ORDER BY id').map(({ id, table_id, ...r }) => r), // eslint-disable-line no-unused-vars
     chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ id: m.id, userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
-    journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated })),
-    compendium: comp.map((c) => ({ id: c.id, kind: c.kind, name: c.name, data: jparse(c.data, {}), visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, sourceId: c.source_id, sourceUpdated: c.source_updated, created: c.created, updated: c.updated })),
+    journals: journals.map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, visibility: jparse(j.visibility, 'gm'), campaignId: j.campaign_id ?? null, created: j.created, updated: j.updated, hide: hideOf(j) })),
+    compendium: comp.map((c) => ({ id: c.id, kind: c.kind, name: c.name, data: jparse(c.data, {}), visible: !!c.visible, auto: !!c.auto, campaignId: c.campaign_id ?? null, sourceId: c.source_id, sourceUpdated: c.source_updated, created: c.created, updated: c.updated, hide: hideOf(c) })),
     sounds: all('SELECT * FROM sounds WHERE table_id = ? ORDER BY id').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), created: s.created, live: !!s.live, origin: s.origin ?? null })),
     // ROADMAP 4 §5.2: the shared notes, the GM's and every player's private notes (owner: 'shared', 'gm' or the slot id)
     // pass 5 §3.3: the library maps of the table's campaign, with their campaigns (put back in the library on restore when missing)
@@ -1876,6 +2064,26 @@ function tableData(table) {
   };
 }
 const list = (v) => (Array.isArray(v) ? v : []);
+/** A sheet's creature fields in an archive (0.6.6): a model, or a copy with its model's id, its number and the name it is numbered from. */
+const creatureFields = (a) => (a.copy ? { copy: true, templateId: a.template_id ?? null, copyNo: a.copy_no ?? null, copyBase: a.copy_base ?? null } : a.creature ? { creature: true } : {});
+/** The creature fields of the sheets of an archive, on their new sheets (old id -> new id); a copy's model is found again when it came too. */
+function restoreCreatures(actors, actorMap) {
+  for (const a of list(actors)) {
+    const id = actorMap.get(a?.id); if (!id) continue;
+    if (a.copy) db.prepare('UPDATE actors SET copy = 1, template_id = ?, copy_no = ?, copy_base = ? WHERE id = ?')
+      .run(actorMap.get(a.templateId) ?? null, Number.isSafeInteger(a.copyNo) ? a.copyNo : null, a.copyBase != null ? String(a.copyBase).slice(0, 80) : null, id);
+    else if (a.creature) db.prepare('UPDATE actors SET creature = 1 WHERE id = ?').run(id);
+  }
+}
+/** A token of an archive into scene sceneId, linked to sheet actorId (or none). */
+function insertArchivedToken(sceneId, t, actorId) {
+  const r = db.prepare('INSERT INTO tokens (scene_id, name, x, y, size, image, color, actor_id, hidden, vision, light, sight, life) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(sceneId, String(t?.name ?? 'Token').slice(0, 60), num(t?.x), num(t?.y),
+    Math.min(10, Math.max(0.25, num(t?.size, 1))), safe(() => imgUrl(t?.image)), color(t?.color), actorId ?? null, t?.hidden ? 1 : 0,
+    Math.min(100, Math.max(0, num(t?.vision, 100))), Math.min(100, Math.max(0, num(t?.light, 0))), t?.sight ? 1 : 0, ['dead', 'alive'].includes(t?.life) ? t.life : 'auto');
+  db.prepare('UPDATE tokens SET z = ?, hpbar = ? WHERE id = ?').run(num(t?.z, 0), t?.hpbar === 'all' ? 'all' : 'gm', r.lastInsertRowid);
+}
+const archivedToken = (t) => ({ id: t.id, sceneId: t.scene_id, actorId: t.actor_id, name: t.name, x: t.x, y: t.y, size: t.size,
+  image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0, hpbar: t.hpbar === 'all' ? 'all' : 'gm' });
 /** Sheets of an archive into a table: sanitised, with fresh unique aliases. Returns old id -> new id. */
 function insertActors(tableId, sys, actors, campOf, { keepShown = true } = {}) {
   const map = new Map(), t = now();
@@ -1891,6 +2099,7 @@ function insertJournal(tableId, j, visibility, campaign) {
   const t = now(), id = db.prepare('INSERT INTO journals (table_id, title, body, image, visibility, created, updated, campaign_id) VALUES (?,?,?,?,?,?,?,?)')
     .run(tableId, String(j?.title ?? 'Untitled').slice(0, 120) || 'Untitled', String(j?.body ?? '').slice(0, 50000), safe(() => imgUrl(j?.image)), JSON.stringify(visibility), Number(j?.created) || t, Number(j?.updated) || t, campaign).lastInsertRowid;
   db.prepare('UPDATE journals SET token_size = ? WHERE id = ?').run(tokenSizeOf(j?.tokenSize), id); // older files have none: 1
+  if (j?.hide) setHide('journals', id, j.hide); // 0.6.6: what is hidden from players (older files: nothing)
   return id;
 }
 function insertSound(tableId, s) {
@@ -1949,6 +2158,7 @@ function importTable(d, { name, slug }) {
     }
     if (sceneMap.size && !db.prepare('SELECT 1 FROM scenes WHERE table_id = ? AND active = 1').get(tableId)) db.prepare('UPDATE scenes SET active = 1 WHERE id = ?').run([...sceneMap.values()][0]);
     const actorMap = insertActors(tableId, sys, d.actors, campOf);
+    restoreCreatures(d.actors, actorMap); // 0.6.6: models and copies (older files have none)
     for (const a of list(d.actors)) for (const [sid, lvl] of Object.entries(a?.perms ?? {})) {
       const slot = slotMap.get(Number(sid)), actor = actorMap.get(a?.id);
       if (slot && actor && PERM_LEVELS.includes(lvl)) db.prepare('INSERT OR IGNORE INTO actor_perms (actor_id, slot_id, level) VALUES (?,?,?)').run(actor, slot, lvl);
@@ -1961,10 +2171,7 @@ function importTable(d, { name, slug }) {
     }
     for (const t of list(d.tokens)) {
       const scene = sceneMap.get(t?.sceneId); if (!scene) continue;
-      db.prepare('INSERT INTO tokens (scene_id, name, x, y, size, image, color, actor_id, hidden, vision, light, sight, life) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(scene, String(t?.name ?? 'Token').slice(0, 60), num(t?.x), num(t?.y),
-        Math.min(10, Math.max(0.25, num(t?.size, 1))), safe(() => imgUrl(t?.image)), color(t?.color), actorMap.get(t?.actorId) ?? null, t?.hidden ? 1 : 0,
-        Math.min(100, Math.max(0, num(t?.vision, 100))), Math.min(100, Math.max(0, num(t?.light, 0))), t?.sight ? 1 : 0, ['dead', 'alive'].includes(t?.life) ? t.life : 'auto');
-      db.prepare('UPDATE tokens SET z = ?, hpbar = ? WHERE id = (SELECT max(id) FROM tokens)').run(num(t?.z, 0), t?.hpbar === 'all' ? 'all' : 'gm');
+      insertArchivedToken(scene, t, actorMap.get(t?.actorId));
     }
     const remapActor = (id) => (id == null ? null : actorMap.get(id) ?? null);
     const chatMap = new Map();
@@ -2002,7 +2209,8 @@ function importTable(d, { name, slug }) {
       const data = safe(() => cleanComp(sys, c?.kind, c?.data)); if (!data) continue;
       const cname = compName(c?.name, 'Entry'), key = `${c.kind}:${compKey(cname)}`; if (seen.has(key)) continue; seen.add(key);
       const src = c?.sourceId != null ? localSource(c.sourceId, c.kind, cname) : null;
-      insertComp(tableId, c.kind, cname, data, { visible: c?.visible, auto: c?.auto, campaignId: campOf(c?.campaignId), sourceId: src?.id ?? null, sourceUpdated: src ? Number(c?.sourceUpdated) || null : null });
+      const made = insertComp(tableId, c.kind, cname, data, { visible: c?.visible, auto: c?.auto, campaignId: campOf(c?.campaignId), sourceId: src?.id ?? null, sourceUpdated: src ? Number(c?.sourceUpdated) || null : null });
+      if (c?.hide) setHide('compendium', made.id, c.hide); // 0.6.6
     }
     for (const s of list(d.sounds)) insertSound(tableId, s);
     for (const m of list(d.libraryMaps)) restoreLibraryMap(m, list(m?.campaignIds).map(campOf)); // older backups have none
@@ -2038,7 +2246,7 @@ function campaignContents(c) {
   return {
     campaign: campaignView(c), system: sys ? { id: sys.id, name: sys.name } : null,
     items: comp.filter((x) => x.kind === 'item'), spells: comp.filter((x) => x.kind === 'spell'),
-    actors: db.prepare('SELECT * FROM actors WHERE campaign_id = ? ORDER BY name COLLATE NOCASE').all(c.id),
+    actors: db.prepare('SELECT * FROM actors WHERE campaign_id = ? AND copy = 0 ORDER BY name COLLATE NOCASE').all(c.id), // copies come with their tokens (0.6.6)
     scenes: [...inT('SELECT * FROM scenes WHERE table_id IN (?) ORDER BY name COLLATE NOCASE'), // and the library maps of the campaign (pass 5 §3.3)
       ...db.prepare('SELECT s.* FROM scenes s JOIN scene_campaigns c ON c.scene_id = s.id WHERE s.table_id IS NULL AND c.campaign_id = ? ORDER BY s.name COLLATE NOCASE').all(c.id)],
     journals: db.prepare('SELECT * FROM journals WHERE campaign_id = ? ORDER BY title COLLATE NOCASE').all(c.id),
@@ -2055,13 +2263,23 @@ admin('POST', '/packs', ({ res, body }) => {
   const c = getRow('campaigns', body.campaignId); if (!c) throw bad('Unknown campaign');
   const x = campaignContents(c), pick = (rows, key) => { const want = ids(body[key]); return rows.filter((r) => want.has(r.id)); };
   const sys = body.system && x.system ? safe(() => validateSystem(jparse(getRow('systems', x.system.id).data, {}))) : null;
-  const scenes = pick(x.scenes, 'scenes'), comp = [...pick(x.items, 'items'), ...pick(x.spells, 'spells')];
+  const scenes = pick(x.scenes, 'scenes'), comp = [...pick(x.items, 'items'), ...pick(x.spells, 'spells')], actors = pick(x.actors, 'actors');
+  // 0.6.6: a table scene carries its tokens whose sheet is in the pack (a creature's copy: when its model is), with the copies' sheets; a token
+  // with no sheet comes too. The other tokens stay out (their sheet would be missing).
+  const packed = new Set(actors.map((a) => a.id)), copies = new Map();
+  const tokensOf = (sceneId) => db.prepare('SELECT * FROM tokens WHERE scene_id = ? AND journal_id IS NULL ORDER BY z, id').all(sceneId).filter((t) => {
+    if (t.actor_id == null || packed.has(t.actor_id)) return true;
+    const a = getRow('actors', t.actor_id);
+    if (a?.copy && packed.has(a.template_id)) { copies.set(a.id, a); return true; }
+    return false;
+  }).map(archivedToken);
+  const sceneTokens = new Map(scenes.filter((s) => s.table_id != null).map((s) => [s.id, tokensOf(s.id)]));
   const data = {
     name: String(body.name ?? c.name).slice(0, 60) || c.name, campaign: { name: c.name }, system: sys, // a pack never holds chat or player slots
-    compendium: comp.map((e) => ({ id: e.id, kind: e.kind, name: e.name, data: jparse(e.data, {}), updated: e.updated })),
-    actors: pick(x.actors, 'actors').map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto })),
-    scenes: scenes.map((s) => { const { id, active, campaignIds, ...v } = sceneView(s); return s.table_id == null ? { ...v, library: true } : { ...v, pins: scenePins(s.id) }; }), // eslint-disable-line no-unused-vars
-    journals: pick(x.journals, 'journals').map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1 })),
+    compendium: comp.map((e) => ({ id: e.id, kind: e.kind, name: e.name, data: jparse(e.data, {}), updated: e.updated, hide: hideOf(e) })),
+    actors: [...actors, ...copies.values()].map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto, ...creatureFields(a) })),
+    scenes: scenes.map((s) => { const { id, active, campaignIds, ...v } = sceneView(s); return s.table_id == null ? { ...v, library: true } : { ...v, pins: scenePins(s.id), tokens: sceneTokens.get(s.id) }; }), // eslint-disable-line no-unused-vars
+    journals: pick(x.journals, 'journals').map((j) => ({ id: j.id, title: j.title, body: j.body, image: j.image, tokenSize: j.token_size ?? 1, hide: hideOf(j) })),
     sounds: pick(x.sounds, 'sounds').map((s) => ({ name: s.name, url: s.url, loop: !!s.loop, volume: s.volume, group: s.grp ?? '', subgroup: s.subgrp ?? '', tags: jparse(s.tags, []), live: !!s.live, origin: s.origin ?? null })),
   };
   return sendArchive(res, `${data.name}.pack.zip`, 'pack', data.name, data);
@@ -2079,13 +2297,17 @@ function importPack(table, d, { applySystem = false } = {}) {
       const data = safe(() => cleanComp(sys, c?.kind, c?.data)); if (!data) continue;
       const cname = compName(c?.name, 'Entry'), src = localSource(c?.id, c.kind, cname), same = compInTableByName(table.id, c.kind, cname);
       if (same) db.prepare('UPDATE compendium SET name = ?, data = ?, auto = 0, campaign_id = ?, source_id = ?, source_updated = ?, updated = ? WHERE id = ?').run(cname, JSON.stringify(data), camp, src?.id ?? null, src ? src.updated : null, now(), same.id);
-      else insertComp(table.id, c.kind, cname, data, { campaignId: camp, sourceId: src?.id ?? null, sourceUpdated: src ? src.updated : null });
+      const made = same ?? insertComp(table.id, c.kind, cname, data, { campaignId: camp, sourceId: src?.id ?? null, sourceUpdated: src ? src.updated : null });
+      if (c?.hide) setHide('compendium', made.id, c.hide); // 0.6.6
       counts[c.kind === 'spell' ? 'spells' : 'items']++;
     }
-    counts.actors = insertActors(table.id, sys, d.actors, () => camp, { keepShown: false }).size;
+    const actorMap = insertActors(table.id, sys, d.actors, () => camp, { keepShown: false });
+    restoreCreatures(d.actors, actorMap); counts.actors = list(d.actors).filter((a) => !a?.copy).length;
     const packScenes = new Map();
     for (const s of list(d.scenes)) {
-      packScenes.set(packScenes.size, insertScene(table.id, sceneFields({ ...s, image: safe(() => imgUrl(s?.image)) })).id); counts.scenes++;
+      const sid = insertScene(table.id, sceneFields({ ...s, image: safe(() => imgUrl(s?.image)) })).id;
+      packScenes.set(packScenes.size, sid); counts.scenes++;
+      for (const t of list(s?.tokens)) insertArchivedToken(sid, t, actorMap.get(t?.actorId)); // 0.6.6: its tokens, linked to the pack's sheets
       if (s?.library) restoreLibraryMap(s, [camp]); // a library map of the campaign: back in the library too, in the campaign (pass 5 §3.3)
     }
     const packJournals = new Map();

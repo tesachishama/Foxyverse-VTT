@@ -107,6 +107,8 @@ export function createEditor(o) {
           const r = await api('POST', '/upload-url', { url: link.trim() });
           put('', r.url);
         }) }, '🔗 ' + t('fromLink')),
+        // the GM's gallery (0.6.6): an image already sent in the table or its campaign
+        o.gallery && h('button', { type: 'button', onclick: run(async () => { const r = await o.gallery(); if (!r) return; close(); put(r.name ?? '', r.url); }) }, '🖼 ' + t('gallery')),
         h('button', { type: 'button', class: 'quiet', onclick: () => { close(); ta.focus(); } }, t('cancel'))));
     const btn = h('button', { type: 'button', class: 'quiet', title: t('insertImage'), 'aria-label': t('insertImage'), onmousedown: (e) => e.preventDefault(),
       onclick: () => { if (box.classList.contains('hidden')) { open(); box.classList.remove('hidden'); } else close(); } }, '🖼');
