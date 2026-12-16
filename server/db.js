@@ -246,10 +246,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS rolls (id INTEGER PRIMARY KEY, table_id INTE
 CREATE INDEX IF NOT EXISTS idx_rolls_table ON rolls(table_id, ts);
 CREATE INDEX IF NOT EXISTS idx_rolls_chat ON rolls(chat_id);`);
 const ROLL_COLS = ['table_id', 'chat_id', 'ts', 'user_id', 'user_name', 'actor_id', 'actor_name', 'type', 'kind', 'label', 'formula', 'total', 'first', 'faces', 'outcome', 'reroll'];
+const rollCols = (database) => { const have = new Set(database.prepare('PRAGMA table_info(rolls)').all().map((c) => c.name)); return [...ROLL_COLS, ...['whisper', 'attempt'].filter((k) => have.has(k))]; };
 /** Record roll rows (rollstats.rollRows). */
 export function insertRolls(database, rows) {
-  const ins = database.prepare(`INSERT INTO rolls (${ROLL_COLS.join(', ')}) VALUES (${ROLL_COLS.map(() => '?').join(',')})`);
-  for (const r of rows) ins.run(...ROLL_COLS.map((k) => r[k] ?? null));
+  const cols = rollCols(database), ins = database.prepare(`INSERT INTO rolls (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(',')})`);
+  for (const r of rows) ins.run(...cols.map((k) => r[k] ?? (k === 'whisper' || k === 'attempt' ? 0 : null)));
   return rows.length;
 }
 /** The roll rows a chat message makes, with the sheet's current name when it still exists. */
@@ -257,7 +258,7 @@ export function rowsOfChat(database, m) {
   let body; try { body = JSON.parse(m.body); } catch { return []; }
   if (body?.t !== 'roll') return [];
   const actor = m.actor_id ? database.prepare('SELECT name FROM actors WHERE id = ?').get(m.actor_id) : null;
-  return rollRows(body, { tableId: m.table_id, chatId: m.id, ts: m.ts, userId: m.user_id, userName: m.user_name, actorId: m.actor_id, actorName: actor?.name ?? body.actorName ?? null, reroll: (body.rerolls ?? 0) > 0 });
+  return rollRows(body, { tableId: m.table_id, chatId: m.id, ts: m.ts, userId: m.user_id, userName: m.user_name, actorId: m.actor_id, actorName: actor?.name ?? body.actorName ?? null, reroll: (body.rerolls ?? 0) > 0, whisper: !!m.whisper, attempt: body.rerolls ?? 0 });
 }
 /**
  * Once (pass 5 §5.8): the rolls already in the chats fill the statistics. Idempotent: a chat message that already has rows is skipped,
@@ -326,6 +327,45 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'r7owner'").get()) {
   db.exec(`UPDATE actors SET owner_slot = (SELECT min(slot_id) FROM actor_perms WHERE actor_id = actors.id AND level = 'edit') WHERE owner_slot IS NULL;
     INSERT INTO settings (key, value) VALUES ('r7owner', '1');`);
 }
+
+// ---- 0.6.5 (pass 6B): (1) journal pins become tokens (a token with journal_id: its entry, and style 'pin' | 'token'), so they move, go to
+// the front or back, hide, copy and paste like the others; the pins kept in a scene's list become tokens of that scene, above the others;
+// (2) the roll statistics remember whether the roll was whispered to the GM (players see statistics since 0.6.5, never of those) and
+// which reroll a row comes from (attempt: 0 = the first roll; undoing a reroll takes its rows out). Once.
+addColumn('tokens', 'journal_id', 'INTEGER REFERENCES journals(id) ON DELETE CASCADE');
+addColumn('tokens', 'style', 'TEXT');
+addColumn('rolls', 'whisper', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('rolls', 'attempt', 'INTEGER NOT NULL DEFAULT 0');
+/** Run the 0.6.5 migration (once: the settings key r8pins). Returns what changed, for the tests. */
+export function migrate065(database) {
+  if (database.prepare("SELECT 1 FROM settings WHERE key = 'r8pins'").get()) return null;
+  const out = { pins: 0, whispered: 0 };
+  database.exec('BEGIN');
+  try {
+    for (const sc of database.prepare("SELECT id, pins FROM scenes WHERE pins IS NOT NULL AND pins != '[]'").all()) {
+      let pins; try { pins = JSON.parse(sc.pins); } catch { pins = []; }
+      let z = database.prepare('SELECT coalesce(max(z), 0) AS z FROM tokens WHERE scene_id = ?').get(sc.id).z;
+      for (const p of Array.isArray(pins) ? pins : []) {
+        const j = database.prepare('SELECT id, title, image FROM journals WHERE id = ?').get(Number(p?.journalId));
+        if (!j) continue; // its entry is gone: the pin goes too
+        const style = p.style === 'token' ? 'token' : 'pin', size = Math.min(10, Math.max(0.25, Number(p.size) || 1));
+        const r = database.prepare("INSERT INTO tokens (scene_id, name, x, y, size, image, color, actor_id, hidden, vision, light, sight, life) VALUES (?,?,?,?,?,?,'#3a0023',NULL,0,0,0,0,'auto')")
+          .run(sc.id, String(j.title ?? 'Pin').slice(0, 60), Number(p.x) || 0, Number(p.y) || 0, size, style === 'token' ? j.image ?? null : null);
+        database.prepare('UPDATE tokens SET journal_id = ?, style = ?, z = ? WHERE id = ?').run(j.id, style, ++z, r.lastInsertRowid);
+        out.pins++;
+      }
+      database.prepare("UPDATE scenes SET pins = '[]' WHERE id = ?").run(sc.id);
+    }
+    // rolls whispered to the GM; a roll whose message was deleted cannot be told: kept from players, to be safe
+    database.prepare(`UPDATE rolls SET whisper = CASE WHEN chat_id IS NOT NULL AND EXISTS (SELECT 1 FROM chat c WHERE c.id = rolls.chat_id AND c.whisper IS NULL) THEN 0 ELSE 1 END`).run();
+    out.whispered = database.prepare('SELECT count(*) AS n FROM rolls WHERE whisper = 1').get().n;
+    database.prepare("INSERT INTO settings (key, value) VALUES ('r8pins', '1')").run();
+    database.exec('COMMIT');
+  } catch (e) { database.exec('ROLLBACK'); throw e; }
+  if (out.pins) console.log(`Journal pins: ${out.pins} pins became tokens.`);
+  return out;
+}
+migrate065(db);
 
 const systems = new Map(); // table id -> parsed system (cache)
 export function getSystem(tableId) {

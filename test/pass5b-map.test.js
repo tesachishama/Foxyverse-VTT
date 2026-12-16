@@ -44,19 +44,25 @@ test('3.6 journal entries pinned on the map: a player only gets the pins of entr
   await g('POST', `/scenes/${sc.id}/activate`);
   const slot = await T3.slot('Pip'), pip = await T3.join(slot.id);
   const open = (await g('POST', '/journals', { title: 'Open', visibility: 'all' })).body, secret = (await g('POST', '/journals', { title: 'Secret' })).body;
-  const r = await g('PATCH', `/scenes/${sc.id}`, { pins: [{ x: 50, y: 50, journalId: open.id, style: 'pin' }, { x: 150, y: 50, journalId: secret.id, style: 'token', size: 2 }, { x: 1, y: 1 }] });
-  assert.equal(r.body.pins.length, 2); assert.equal(r.body.pins[1].size, 2);
-  const mine = () => pip('GET', '/state').then((x) => x.body.scene.pins.map((p) => p.journalId));
+  // 0.6.5: pins are tokens (journalId); a token of an entry the player may not read never reaches them
+  const p1 = (await g('POST', '/tokens', { sceneId: sc.id, x: 50, y: 50, journalId: open.id, style: 'pin' })).body;
+  const p2 = (await g('POST', '/tokens', { sceneId: sc.id, x: 150, y: 50, journalId: secret.id, style: 'token', size: 2 })).body;
+  assert.equal(p2.size, 2); assert.equal(p2.style, 'token'); assert.equal(p1.name, 'Open');
+  assert.equal((await g('POST', '/tokens', { sceneId: sc.id, x: 1, y: 1, journalId: 999999 })).status, 400);
+  const mine = () => pip('GET', '/state').then((x) => x.body.tokens.filter((t) => t.journalId != null).map((p) => p.journalId));
   assert.deepEqual(await mine(), [open.id]);
   const sse = await srv.events(`/api/t/${T3.slug}/events`, pip.cookie);
-  await g('PATCH', `/journals/${secret.id}`, { visibility: [slot.id] }); // now Pip may read it: the scene comes again with it
-  const ev = await sse.next((e) => e.type === 'scene');
-  assert.deepEqual(ev.data.pins.map((p) => p.journalId).sort(), [open.id, secret.id].sort());
+  await g('PATCH', `/journals/${secret.id}`, { visibility: [slot.id] }); // now Pip may read it: its token comes
+  const ev = await sse.next((e) => e.type === 'token');
+  assert.equal(ev.op, 'upsert'); assert.equal(ev.data.journalId, secret.id);
   await g('PATCH', `/journals/${secret.id}`, { visibility: 'gm' });
-  assert.deepEqual((await sse.next((e) => e.type === 'scene')).data.pins.map((p) => p.journalId), [open.id]);
+  assert.deepEqual((await sse.next((e) => e.type === 'token')), { type: 'token', op: 'delete', data: { id: p2.id }, by: null });
   assert.deepEqual(await mine(), [open.id]);
+  await g('PATCH', `/tokens/${p1.id}`, { hidden: true }); // hidden like any token
+  assert.deepEqual(await mine(), []);
+  assert.equal((await pip('PATCH', `/tokens/${p1.id}`, { x: 0, y: 0 })).status, 403); // a player never moves a pin
   await g('DELETE', `/journals/${open.id}`); // a deleted entry takes its pins off the map
-  assert.deepEqual((await g('GET', '/state')).body.scenes.find((x) => x.id === sc.id).pins.map((p) => p.journalId), [secret.id]);
+  assert.deepEqual((await g('GET', '/state')).body.tokens.filter((t) => t.sceneId === sc.id).map((p) => p.journalId), [secret.id]);
   sse.close();
 });
 

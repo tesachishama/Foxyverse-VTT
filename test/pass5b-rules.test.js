@@ -69,7 +69,7 @@ test('5.5 the GM edits the bio fields; a field used in a formula cannot be delet
   assert.equal((await pip('PUT', '/system', used)).status, 404);
 });
 
-test('5.8 roll statistics: every roll is recorded, filters, rerolls, deleted messages stay counted; GM only', async () => {
+test('5.8 roll statistics: every roll is recorded, filters, rerolls, deleted messages stay counted; players see only the stat checks (0.6.5)', async () => {
   const T2 = await srv.table('p5bstats'), g = T2.gm, s2 = await T2.slot('Zoe'), zoe = await T2.join(s2.id);
   const a = (await g('POST', '/actors', { name: 'Zed' })).body;
   await g('PUT', `/actors/${a.id}/perms`, { perms: { [s2.id]: 'edit' } });
@@ -87,7 +87,8 @@ test('5.8 roll statistics: every roll is recorded, filters, rerolls, deleted mes
   assert.equal((await g('GET', '/rolls/stats?from=2000-01-01&to=2000-01-02')).body.stats.count, 0);
   const d20 = all.stats.firstDice.find((d) => d.faces === 20);
   assert.equal(d20.count, 3);
-  assert.equal((await zoe('GET', '/rolls/stats')).status, 404);
+  const zs = (await zoe('GET', '/rolls/stats')).body; // 0.6.5: a player gets the stat checks only
+  assert.equal(zs.stats.count, 3); assert.ok(!zs.types.some((x) => x.id === 'pdmg'));
   // in the backup, ids remapped
   const zip = Buffer.from(await (await fetch(`${srv.base}/admin/api/tables/p5bstats/archive`)).arrayBuffer());
   const made = await (await fetch(`${srv.base}/admin/api/tables/archive?slug=statsback`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: zip })).json();
