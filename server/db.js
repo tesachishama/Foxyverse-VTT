@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync, accessSync, constants } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateSystem } from './rules.js';
+import { validateSystem, ACT_FORMULA, withCurrentActions, withoutBonact, legacyMoveSpeed, formulaUses } from './rules.js';
 import { uniqueAlias } from './narration.js';
 import { repeatedBlock, looksDoubled } from '../public/textedit.js';
 import { rollRows } from './rollstats.js';
@@ -281,13 +281,59 @@ export function fillRollsFromChat(database, { force = false } = {}) {
 }
 fillRollsFromChat(db);
 
+// ---- 0.6.4: (1) the default actions formula becomes max(1, lvl\5 + agi\10) where it is still one of the earlier defaults (an edited one is
+// never touched; if it still reads bonact, the log says so and the sheets show a clear error); (2) the sheets' actions bonus (bonact) is
+// gone: a bonus other than 0 becomes a relative manual value "+bonact" on the actions (added to the one there); (3) the token speed leaves
+// the rules for the table's settings: a speed that was changed is kept, the old default (6) becomes the new one (2.5). Once.
+addColumn('game_tables', 'move_speed', 'REAL NOT NULL DEFAULT 2.5');
+/** Run the 0.6.4 migration (once: the settings key r7actions). Returns what changed, for the tests. */
+export function migrate064(database) {
+  if (database.prepare("SELECT 1 FROM settings WHERE key = 'r7actions'").get()) return null;
+  const out = { tables: 0, systems: 0, sheets: 0 };
+  database.exec('BEGIN');
+  try {
+    for (const t of database.prepare('SELECT id, slug, system FROM game_tables').all()) {
+      let sys; try { sys = JSON.parse(t.system); } catch { continue; }
+      const speed = legacyMoveSpeed(sys), next = { ...(withCurrentActions(sys) ?? sys) };
+      if (next !== sys && next.derived !== sys.derived) console.log(`Table "${t.slug}": default actions formula updated to ${ACT_FORMULA}.`);
+      delete next.moveSpeed;
+      database.prepare('UPDATE game_tables SET system = ?, move_speed = ? WHERE id = ?').run(JSON.stringify(next), speed, t.id);
+      if (sys.moveSpeed != null && speed !== 2.5) console.log(`Table "${t.slug}": token speed ${speed} cells a second kept (now in the table's settings).`);
+      if (formulaUses(next, 'bonact').length || formulaUses(next, 'actbon').length) console.log(`Table "${t.slug}": a formula of its rules still uses "bonact", which no longer exists (${[...formulaUses(next, 'bonact'), ...formulaUses(next, 'actbon')].join(', ')}): edit it in the System tab (sheets show an error until then).`);
+      out.tables++;
+    }
+    for (const s of database.prepare('SELECT id, data FROM systems').all()) { // saved systems (library) too
+      let sys; try { sys = JSON.parse(s.data); } catch { continue; }
+      const next = { ...(withCurrentActions(sys) ?? sys) }; delete next.moveSpeed;
+      database.prepare('UPDATE systems SET data = ? WHERE id = ?').run(JSON.stringify(next), s.id); out.systems++;
+    }
+    for (const a of database.prepare('SELECT id, data FROM actors').all()) { // every sheet, those of the global compendium too
+      let data; try { data = JSON.parse(a.data); } catch { continue; }
+      const next = withoutBonact(data); if (!next) continue;
+      database.prepare('UPDATE actors SET data = ? WHERE id = ?').run(JSON.stringify(next), a.id); out.sheets++;
+    }
+    database.prepare("INSERT INTO settings (key, value) VALUES ('r7actions', '1')").run();
+    database.exec('COMMIT');
+  } catch (e) { database.exec('ROLLBACK'); throw e; }
+  return out;
+}
+migrate064(db);
+
+// ---- 0.6.4: a sheet has one owner (a player slot; none = the GM's sheet): its tokens' ring and its chat picture take the owner's colour.
+// Chosen in Player rights. Once: the slot that has the Edit right becomes the owner (the first one if there were several).
+addColumn('actors', 'owner_slot', 'INTEGER REFERENCES slots(id) ON DELETE SET NULL');
+if (!db.prepare("SELECT 1 FROM settings WHERE key = 'r7owner'").get()) {
+  db.exec(`UPDATE actors SET owner_slot = (SELECT min(slot_id) FROM actor_perms WHERE actor_id = actors.id AND level = 'edit') WHERE owner_slot IS NULL;
+    INSERT INTO settings (key, value) VALUES ('r7owner', '1');`);
+}
+
 const systems = new Map(); // table id -> parsed system (cache)
 export function getSystem(tableId) {
   if (!systems.has(tableId)) {
     const row = db.prepare('SELECT system FROM game_tables WHERE id = ?').get(tableId);
     // validated on load: fields added since the system was saved get their defaults (e.g. the bio labels, ROADMAP 3 §2.8)
     let sys = row ? JSON.parse(row.system) : loadDefaultSystem();
-    try { sys = validateSystem(sys); } catch { /* keep it as it was stored */ }
+    try { sys = validateSystem(sys, { lenient: true }); } catch { /* keep it as it was stored */ }
     systems.set(tableId, sys);
   }
   return systems.get(tableId);

@@ -2,9 +2,10 @@
 import { computeVision, inReveal, distToSeg } from './vision.js';
 import { cellCenter } from './tp.js';
 import { W as WALL, makeWall, blocksSight, blocksMove, moveBlocked, extendPath, pathCells, doorCenter, splitWall, nodesAt, moveNodes, mergeOnRelease, radiusStep } from './walls.js';
-import { pickInArea, rectPoly, revealPts, pointInPoly, allowed, toggleItem, hasItem, mergeSelection, snapDelta, moveItems, placeAt, snapToken as snapTokenAt } from './select.js';
+import { pickInArea, rectPoly, revealPts, pointInPoly, allowed, toggleItem, hasItem, mergeSelection, snapDelta, moveItems, placeAt, snapToken as snapTokenAt, pickTokenAt } from './select.js';
 import { wallToolFlags } from './tools.js';
 import { rulerCells } from './ruler.js';
+import { coverCrop } from './imagesize.js';
 const ICON = 0.5; // door, light and TP icons: half a cell
 const EDGE = Array.from({ length: 12 }, (_, i) => [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)]); // points round a token's edge
 const CLICK_SLOP = 5; // px: a right button that moves less than that is a click, more is a drag of the map
@@ -39,7 +40,7 @@ function image(url, redraw) {
 export function createMap(canvas, hooks) {
   const ctx = canvas.getContext('2d');
   const layer = () => { const c = document.createElement('canvas'); return [c, c.getContext('2d')]; };
-  const [fogC, fogX] = layer(), [visC, visX] = layer(), [litC, litX] = layer(), [pcC, pcX] = layer(), [greyC, greyX] = layer(), [tokC, tokX] = layer();
+  const [fogC, fogX] = layer(), [visC, visX] = layer(), [litC, litX] = layer(), [pcC, pcX] = layer(), [greyC, greyX] = layer(), [tokC, tokX] = layer(), [seenC, seenX] = layer(), [dvC, dvX] = layer();
   const cam = { x: 0, y: 0, z: 1 };
   let W = 0, H = 0, dpr = 1, drag = null, steps = null, sceneId = null, fitted = false, draft = null, cursor = null;
   let ruler = null; // this page's measure (pass 5 §3.5): { pts (fixed points), cursor, color, dragged }
@@ -57,7 +58,7 @@ export function createMap(canvas, hooks) {
   function resize() {
     const r = canvas.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
     W = r.width; H = r.height; canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    for (const c of [fogC, visC, litC, pcC, greyC, tokC]) { c.width = canvas.width; c.height = canvas.height; }
+    for (const c of [fogC, visC, litC, pcC, greyC, tokC, seenC, dvC]) { c.width = canvas.width; c.height = canvas.height; }
     redraw();
   }
   new ResizeObserver(resize).observe(canvas);
@@ -120,7 +121,7 @@ export function createMap(canvas, hooks) {
    * Fog of war (ROADMAP 2 §4): what the page shows is V ∩ L (the whole V in a lit scene), plus the darkvision viewers' V, which
    * is black and white where there is no light. Explored places stay dimmed (without tokens); never seen ones stay black.
    */
-  function drawFog(scene, vis, alpha, explored, seenTokens = null) {
+  function drawFog(scene, vis, alpha, explored) {
     clearL(visX, visC); clearL(litX, litC);
     fillZones(visX, vis.sight.filter((s) => !s.dv || !vis.dark)); // what normal eyes see (and everyone in a lit scene)
     if (vis.dark) {
@@ -135,13 +136,15 @@ export function createMap(canvas, hooks) {
       const dv = vis.sight.filter((s) => s.dv);
       if (dv.length) { clearL(pcX, pcC); fillZones(pcX, dv); visX.drawImage(pcC, 0, 0); } // darkvision: its whole V
     }
-    drawSeenTokens(seenTokens); // what is seen is known now: the tokens, cut to it (before the black and white of darkvision)
+    // what is seen is known now: kept to cut the tokens to it, drawn later in their order above the fog (0.6.4)
+    clearL(seenX, seenC); seenX.drawImage(visC, 0, 0); clearL(dvX, dvC);
     if (vis.dark) {
       const dv = vis.sight.filter((s) => s.dv);
       if (dv.length) {
         // darkvision: the part of its V outside L is shown in black and white
         clearL(pcX, pcC); fillZones(pcX, dv);
         pcX.globalCompositeOperation = 'destination-out'; pcX.drawImage(litC, 0, 0); pcX.globalCompositeOperation = 'source-over';
+        dvX.drawImage(pcC, 0, 0);
         clearL(greyX, greyC);
         greyX.filter = 'grayscale(1)'; greyX.drawImage(canvas, 0, 0); greyX.filter = 'none';
         greyX.globalCompositeOperation = 'destination-in'; greyX.drawImage(pcC, 0, 0); greyX.globalCompositeOperation = 'source-over';
@@ -171,8 +174,27 @@ export function createMap(canvas, hooks) {
     if (!list?.length) return;
     clearL(tokX, tokC);
     world(tokX, (c) => { for (const [t, sel, ghost] of list) drawToken(hooks.state().scene, t, sel, ghost, c); });
-    tokX.globalCompositeOperation = 'destination-in'; tokX.drawImage(visC, 0, 0); tokX.globalCompositeOperation = 'source-over';
+    tokX.globalCompositeOperation = 'destination-in'; tokX.drawImage(seenC, 0, 0); tokX.globalCompositeOperation = 'source-over';
+    // darkvision: what is seen outside the light is black and white, tokens included
+    clearL(greyX, greyC); greyX.filter = 'grayscale(1)'; greyX.drawImage(tokC, 0, 0); greyX.filter = 'none';
+    greyX.globalCompositeOperation = 'destination-in'; greyX.drawImage(dvC, 0, 0); greyX.globalCompositeOperation = 'source-over';
+    tokX.drawImage(greyC, 0, 0);
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(tokC, 0, 0); ctx.restore();
+  }
+  /**
+   * The tokens above the fog, in their order (0.6.4: front / back is the same on every page): a player's own tokens whole (seen even in the
+   * dark), the others cut to what is seen. Own tokens used to be drawn after all the others, so a token the GM put on top of a player's
+   * showed under it on that player's page. entries: [token, selected, ghost, own].
+   */
+  function drawTokensInOrder(scene, entries) {
+    let run = [];
+    const flush = () => { drawSeenTokens(run); run = []; };
+    for (const e of entries) {
+      if (!e[3]) { run.push(e); continue; }
+      flush();
+      ctx.save(); ctx.scale(cam.z, cam.z); ctx.translate(-cam.x, -cam.y); drawToken(scene, e[0], e[1], e[2]); ctx.restore();
+    }
+    flush();
   }
   // ---------------------------------------------------------------- drawing
   function draw() {
@@ -200,19 +222,21 @@ export function createMap(canvas, hooks) {
 
     const fogged = fogOn && !godView, own = (t) => fogged && st.viewerIds.has(t.id), seen = tokenSeen(st, vis);
     // under fog, the others' tokens and ghosts are drawn cut to what is seen (a token half behind a wall shows its seen half)
-    const inPart = [];
+    // under fog, every token is drawn above it in its order: own ones whole (a player always sees their own tokens, even in the dark, not the
+    // map around them), the others' cut to what is seen (a token half behind a wall shows its seen half); ghosts of tokens standing on TP
+    // cells come after, on every linked cell (seen like tokens: own ones always)
+    const layered = [];
     for (const t of tokens) {
-      if (own(t)) continue; // drawn above the fog, below
-      if (fogged) { if (seen(t)) inPart.push([t, selected.has(t.id), false]); } else drawToken(scene, t, selected.has(t.id));
+      if (!fogged) drawToken(scene, t, selected.has(t.id));
+      else if (own(t) || seen(t)) layered.push([t, selected.has(t.id), false, own(t)]);
     }
-    // ghosts of tokens standing on TP cells, on every linked cell (seen like tokens: own ones always)
-    for (const g of st.ghosts || []) if (fogged && !own(g.token) && seen({ ...g.token, x: g.x, y: g.y })) inPart.push([{ ...g.token, x: g.x, y: g.y }, false, true]);
+    for (const g of st.ghosts || []) if (fogged && (own(g.token) || seen({ ...g.token, x: g.x, y: g.y }))) layered.push([{ ...g.token, x: g.x, y: g.y }, false, true, own(g.token)]);
     ctx.restore();
 
-    if (fogOn) drawFog(scene, vis, godView ? 0.5 : 1, !godView && st.explored?.sceneId === scene.id ? st.explored : null, inPart);
+    if (fogOn) drawFog(scene, vis, godView ? 0.5 : 1, !godView && st.explored?.sceneId === scene.id ? st.explored : null);
+    if (fogged) drawTokensInOrder(scene, layered);
     ctx.save(); ctx.scale(cam.z, cam.z); ctx.translate(-cam.x, -cam.y);
-    for (const t of tokens) if (own(t)) drawToken(scene, t, selected.has(t.id)); // a player always sees their own tokens, even in the dark (not the map around them)
-    for (const g of st.ghosts || []) if (!fogged || own(g.token)) drawToken(scene, { ...g.token, x: g.x, y: g.y }, false, true);
+    if (!fogged) for (const g of st.ghosts || []) drawToken(scene, { ...g.token, x: g.x, y: g.y }, false, true);
     drawDoors(scene, st, fogOn && !godView ? vis : null);
     drawPins(scene, st, fogOn && !godView ? vis : null);
     if (steps) drawSteps(scene);
@@ -300,7 +324,7 @@ export function createMap(canvas, hooks) {
       if (p.style === 'token') {
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fillStyle = '#3a0023'; ctx.fill();
         const im = image(info.image, redraw);
-        if (im) { ctx.save(); ctx.clip(); ctx.drawImage(im, p.x - r, p.y - r, r * 2, r * 2); ctx.restore(); }
+        if (im) { ctx.save(); ctx.clip(); drawCover(ctx, im, p.x - r, p.y - r, r * 2); ctx.restore(); }
         else if (pinImg) ctx.drawImage(pinImg, p.x - r * 0.7, p.y - r * 0.7, r * 1.4, r * 1.4);
         ctx.lineWidth = (on ? 4 : 2.5) / cam.z; ctx.strokeStyle = on ? '#ff9a4d' : '#ffd84d'; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.stroke();
       } else {
@@ -321,6 +345,11 @@ export function createMap(canvas, hooks) {
   /** The pin under a world point, among those drawn for this page. */
   const hitPin = (scene, w) => [...shownPins].reverse().find((p) => { const r = pinRadius(scene, p); return Math.hypot(w.x - p.x, w.y - (p.style === 'token' ? p.y : p.y - r)) <= r; });
 
+  /** An image in a square (a token, a pin) without stretching it: its middle square, like CSS object-fit: cover (0.6.4). */
+  function drawCover(c, im, x, y, d) {
+    const k = coverCrop(im.naturalWidth || im.width, im.naturalHeight || im.height);
+    if (k) c.drawImage(im, k.sx, k.sy, k.sw, k.sh, x, y, d, d); else c.drawImage(im, x, y, d, d);
+  }
   function drawToken(scene, t, selected, ghost = false, c = ctx) { // c: where to draw (the page, or the layer of tokens seen in part)
     const d = t.size * scene.grid * 0.92, r = d / 2;
     const dead = !!hooks.isDead?.(t);
@@ -328,10 +357,12 @@ export function createMap(canvas, hooks) {
     if (dead) c.filter = 'grayscale(1)'; // a dead character: black and white, 50 % opacity (and no vision, see app.js)
     c.beginPath(); c.arc(t.x, t.y, r, 0, Math.PI * 2); c.fillStyle = t.color; c.fill();
     const ti = image(t.image, redraw);
-    if (ti) { c.save(); c.clip(); c.drawImage(ti, t.x - r, t.y - r, d, d); c.restore(); }
+    if (ti) { c.save(); c.clip(); drawCover(c, ti, t.x - r, t.y - r, d); c.restore(); }
     else { c.fillStyle = '#2a0019'; c.font = `600 ${r}px Georgia, serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText((t.name[0] || '?').toUpperCase(), t.x, t.y + r * 0.05); }
     c.filter = 'none';
-    c.lineWidth = (selected ? 4 : 2) / cam.z; c.strokeStyle = selected ? '#ff9a4d' : '#ffdbff';
+    // 0.6.4: a sheet's token wears the colour of its owner (else the GM's), laid exactly over the ring of the framed picture (6.5 % of it)
+    if (t.ring && ti) { const w = d * 0.075; c.lineWidth = w; c.strokeStyle = t.ring; c.beginPath(); c.arc(t.x, t.y, r - w / 2, 0, Math.PI * 2); c.stroke(); }
+    c.lineWidth = (selected ? 4 : 2) / cam.z; c.strokeStyle = selected ? '#ff9a4d' : t.ring ?? '#ffdbff'; // ring: the colour of the sheet's owner, else the GM's (0.6.4)
     if (t.hidden || ghost) c.setLineDash([6 / cam.z, 4 / cam.z]);
     c.beginPath(); c.arc(t.x, t.y, r, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
     const ratio = hooks.hpRatio(t);
@@ -465,12 +496,8 @@ export function createMap(canvas, hooks) {
   function hitToken(px, py) {
     const st = hooks.state(), { scene, tokens } = st; if (!scene) return null;
     const p = toWorld(px, py), seen = tokenSeen(st);
-    for (let i = tokens.length - 1; i >= 0; i--) {
-      const t = tokens[i], r = (t.size * scene.grid * 0.92) / 2;
-      if (!seen(t)) continue;
-      if (Math.hypot(p.x - t.x, p.y - t.y) <= r) return t;
-    }
-    return null;
+    // 0.6.4: among stacked tokens, the first from the top this page has rights on, even under one it does not control
+    return pickTokenAt(tokens, (t) => seen(t) && Math.hypot(p.x - t.x, p.y - t.y) <= (t.size * scene.grid * 0.92) / 2, (t) => hooks.canControl?.(t) ?? true);
   }
   const pos = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const edit = (patch) => hooks.onSceneEdit(patch);

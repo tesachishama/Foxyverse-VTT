@@ -42,7 +42,7 @@ test('4.5 hidden name and picture: players get "???" and the default picture eve
     assert.equal(st.tokens[0].name, '???'); assert.equal(st.tokens[0].image, '/icons/unknown.svg');
     assert.equal(st.npcs[0].name, '???');
     assert.ok(st.chat.some((m) => m.body.actorName === '???'));
-    assert.ok(st.chat.some((m) => m.body.t === 'info' && m.body.text.startsWith('??? casts Hex')));
+    assert.ok(st.chat.some((m) => m.body.t === 'info' && m.body.text.startsWith('??? uses Hex') && m.body.cast.name === '???'));
   }
   const sheet = (await viewer('GET', '/state')).body.actors.find((a) => a.id === npc.id); // a view-only sheet: masked too
   assert.equal(sheet.name, '???'); assert.equal(sheet.data.portrait, '/icons/unknown.svg');

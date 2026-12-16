@@ -60,7 +60,11 @@ test('1.7 the GM\'s free reroll costs no favor; players cannot use it; the norma
   const free = await gm('POST', `/chat/${roll.id}/reroll`, { free: true });
   assert.equal(free.status, 200); assert.equal(free.body.body.rerolls, 1); assert.equal(free.body.body.freeRerolls, 1);
   assert.equal(await favs(), start);
-  assert.equal((await gm('POST', `/chat/${roll.id}/reroll`)).status, 200);
+  // 0.6.4: on a player's roll, the GM's favor comes from the selected token (none here: refused, nothing spent)
+  assert.equal((await gm('POST', `/chat/${roll.id}/reroll`)).status, 400);
+  assert.equal(await favs(), start);
+  const own = (await gm('POST', '/chat', { text: '/con', actorId: hero.id })).body; // the GM's own roll: its character pays
+  assert.equal((await gm('POST', `/chat/${own.id}/reroll`)).status, 200);
   assert.equal(await favs(), start - 1);
 });
 

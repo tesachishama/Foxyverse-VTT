@@ -87,10 +87,19 @@ export function pathSamples(pts, step) {
   return out;
 }
 /**
- * How long a move's animation lasts (ms): constant speed, the table's (cells a second, 6 by default), and never longer than 12 cells
- * at that speed (2 s at 6 cells a second): the cap follows the speed.
+ * How long a move's animation lasts (ms): constant speed, the table's (cells a second, 2.5 by default; a table setting since 0.6.4, it was
+ * in the rules with 6 by default before), and never longer than 12 cells at that speed: the cap follows the speed.
  */
-export const MOVE_SPEED = 6;
+export const MOVE_SPEED = 2.5, OLD_MOVE_SPEED = 6;
+/** A token speed as stored: 0.5 to 60 cells a second, one decimal; anything else is the default. */
+export const cleanMoveSpeed = (v) => { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? MOVE_SPEED : Math.min(60, Math.max(0.5, Math.round(n * 10) / 10)); };
+/**
+ * How fast an animation runs, as a multiple of its normal speed (0.6.4): always the same while one move is running (a long way does not
+ * start fast and slow down); while other moves wait behind it (keys held down, moves received in a burst) it runs CATCH_UP times faster,
+ * until the last one, which runs at the normal speed.
+ */
+export const CATCH_UP = 3;
+export const animRate = (queued) => (queued > 1 ? CATCH_UP : 1);
 export const animDuration = (pts, grid, speed = MOVE_SPEED) => { const v = Math.min(60, Math.max(0.5, Number(speed) || MOVE_SPEED)); return (Math.min(12, pathLength(pts) / (grid || 70)) / v) * 1000; };
 /** A path received from a client: at most MAX_PATH finite points, or null. */
 export function cleanPath(raw) {

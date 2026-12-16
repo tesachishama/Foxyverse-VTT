@@ -219,14 +219,11 @@ test('pass 5 §1.6: a quick roll with a modifier adds it to its formula; dice st
   assert.equal(roll('/str +2', a, fixed(0)).formula, '1d20+2');
 });
 
-test('pass 5 §2.3: the token speed is part of the rules; tables saved before have none and get 6 cells a second', () => {
+test('0.6.4: the token speed is no longer part of the rules (a table setting); older rules with one still load', () => {
   const raw = JSON.parse(readFileSync(new URL('../system/foxyverse.json', import.meta.url), 'utf8'));
-  assert.equal(validateSystem(raw).moveSpeed, 6);
-  delete raw.moveSpeed; assert.equal(validateSystem(raw).moveSpeed, 6);   // an older table
-  assert.equal(validateSystem({ ...raw, moveSpeed: 3.5 }).moveSpeed, 3.5);
-  assert.equal(validateSystem({ ...raw, moveSpeed: 500 }).moveSpeed, 60);
-  assert.equal(validateSystem({ ...raw, moveSpeed: 0 }).moveSpeed, 0.5);
-  assert.equal(validateSystem({ ...raw, moveSpeed: 'fast' }).moveSpeed, 6);
+  assert.equal('moveSpeed' in raw, false);
+  assert.equal('moveSpeed' in validateSystem(raw), false);
+  assert.equal('moveSpeed' in validateSystem({ ...raw, moveSpeed: 3.5 }), false);
 });
 
 test('pass 5 §5.2 apply with a multiplier: each hit multiplied (rounded up), then the defense comes off; ignoring defenses; heals too', async () => {

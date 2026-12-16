@@ -8,7 +8,7 @@ import { sortable, dragHandle } from './dragsort.js';
 import { openTokenCropper } from './tokencrop.js';
 import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, matchesSearch, MOD_BONUS, MOD_MALUS, pickStep, rollModifier, sheetMatches, sortEntries, COMP_SORTS, moveNear, rerollHistory } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
-import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
+import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, animRate, MOVE_SPEED, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
 import { dingStart, tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
@@ -277,7 +277,10 @@ function onEvent(ev) {
     if (data.slug !== S.table.slug) return location.assign((isGM() ? '/admin/' : '/') + data.slug);
     S.table = data; document.title = `${S.table.name} · Foxyverse VTT`; if (shown('table')) renderPanel('table'); renderHud(); return;
   }
-  if (type === 'refresh') return loadState().then(renderAll);
+  if (type === 'refresh') { // "Show to players": the GM pages go to that scene too (0.6.4), not only the players
+    if (ev.scene && isGM()) { S.viewId = ev.scene; S.selected = new Set(); S.items = []; S.picked = null; }
+    return loadState().then(renderAll);
+  }
   if (type === 'user') { upsert(S.users, data); if (shown('table')) renderPanel('table'); return; }
   if (type === 'scene') {
     if (editsPending) return; // our own queued edits are newer than this echo
@@ -398,8 +401,8 @@ function viewersOf(tokens) {
 // stays where the token was.
 const anims = new Map(); // token id -> { segs: [{ pts, total, dur }] (queued ways, the first one running), p: ms into segs[0], last }
 let animFrame = 0;
-/** The table's animation speed, in cells a second (its rules; 6 by default). */
-const moveSpeed = () => Number(S.system?.moveSpeed) || 6;
+/** The table's animation speed, in cells a second (a table setting since 0.6.4; 2.5 by default). */
+const moveSpeed = () => Number(S.table?.moveSpeed) || MOVE_SPEED;
 /** Where a token is going: the end of its queued moves (where the server has it), else where it is drawn. */
 function goingTo(tok) { const a = anims.get(tok.id), s = a?.segs[a.segs.length - 1]; return s ? s.pts[s.pts.length - 1] : { x: tok.x, y: tok.y }; }
 /** Queue an accepted way: the token runs along it after the ways already queued (or from its start, now). */
@@ -420,9 +423,9 @@ function stepAnims() {
   for (const [id, a] of anims) {
     const tok = S.tokens.find((x) => x.id === id);
     if (!tok || held.has(id)) { anims.delete(id); continue; } // picked up again on this page: the drag wins
-    // far behind (keys held down, a burst of moves): it hurries, so it is never much more than a few cells late
-    const left = a.segs.reduce((s, q) => s + q.total, 0) - (a.p / a.segs[0].dur) * a.segs[0].total;
-    a.p += (now - a.last) * Math.max(1, left / (a.grid * 3)); a.last = now;
+    // 0.6.4: a constant speed; only while other moves wait behind this one (keys held down, a burst of moves) does it run faster, still
+    // at a constant pace, until the last one (the speed used to depend on the distance left: a long way started fast, then slowed down)
+    a.p += (now - a.last) * animRate(a.segs.length); a.last = now;
     while (a.segs.length && a.p >= a.segs[0].dur) { const done = a.segs.shift(); a.p -= done.dur; if (!a.segs.length) Object.assign(tok, done.pts[done.pts.length - 1]); }
     if (!a.segs.length) { anims.delete(id); continue; }
     const s = a.segs[0]; Object.assign(tok, pointAlong(s.pts, (a.p / s.dur) * s.total));
@@ -696,6 +699,7 @@ function buildShell() {
           ...ghostLights(ghosts)],
       };
     },
+    canControl: (tok) => isGM() || (!!tok.actorId && actorById(tok.actorId)?.perm === 'edit'), // a click on stacked tokens takes the first of these (0.6.4)
     canMove: (tok) => isGM() || (!S.table?.frozen && !!tok.actorId && actorById(tok.actorId)?.perm === 'edit'), // frozen by the GM: nothing moves
     onPing: (w) => api('POST', '/ping', { x: Math.round(w.x), y: Math.round(w.y), sceneId: viewScene()?.id }).catch(() => {}),
     onFog: (total) => fogNote.classList.toggle('hidden', !total),
@@ -1242,14 +1246,22 @@ const GM_COLOR = '#ff9a4d';
 /** The colour of whoever sent a message: the player's colour, the GM's orange. */
 const senderColor = (m) => (m.byGm ? GM_COLOR : userById(m.userId)?.color ?? '#eba5ff');
 // the speaker's token (about 48 px, follows the chat text size), ringed with the player's colour; "gap" keeps the column of a grouped message
-const avatarEl = (src, color, gap = false) => (src ? h('img', { class: 'chat-avatar' + (gap ? ' gap' : ''), src, alt: '', style: color ? `--ring:${color}` : null })
-  : h('span', { class: 'chat-avatar none' }));
+const avatarEl = (src, color, gap = false, actorId = null) => {
+  if (!src) return h('span', { class: 'chat-avatar none' });
+  const img = h('img', { class: 'chat-avatar' + (gap ? ' gap' : ''), src, alt: '', style: color ? `--ring:${color}` : null });
+  return !gap && hiddenFor(actorId, 'image') ? h('span', { class: 'chat-pic', title: t('imageHidden') }, img, h('span', { class: 'mask-o', 'aria-label': t('imageHidden') }, 'Ø')) : img;
+};
 /**
  * The GM's sign that a sheet's name or picture is hidden from players (pass 5 §4.7): a small crossed eye next to what is hidden, in the
  * chat and the pop-ups. Never for players (their page gets "???" and the default picture instead).
  */
-const maskSign = (actorId, what) => { const a = isGM() && actorId && actorById(actorId);
-  return a && a.data?.[what === 'name' ? 'hideName' : 'hideImage'] ? h('img', { class: 'mask-sign', src: iconUrl('eye_off'), alt: t(what === 'name' ? 'nameHidden' : 'imageHidden'), title: t(what === 'name' ? 'nameHidden' : 'imageHidden') }) : null; };
+/**
+ * GM only: an NPC whose name or picture is hidden from players (0.6.4: no more crossed eye, which broke the line): the name is struck
+ * through, the picture wears a discreet "Ø". Players never see either.
+ */
+const hiddenFor = (actorId, what) => { const a = isGM() && actorId && actorById(actorId); return !!a && !!a.data?.[what === 'name' ? 'hideName' : 'hideImage']; };
+const nameEl = (actorId, text, attrs = {}) => (hiddenFor(actorId, 'name')
+  ? h('b', { ...attrs, class: 'masked-name', title: t('nameHidden') }, text) : h('b', attrs, text));
 const pictureOf = (actorId) => { const a = actorId && actorById(actorId); return a ? a.data.token || a.data.portrait || null : null; };
 /** "Gwen (Sam)": the player's name next to the character; nothing for the GM. */
 const playerTag = (m) => (!m.byGm && m.actorId && m.userName ? h('span', { class: 'dim' }, ` (${m.userName})`) : null);
@@ -1257,18 +1269,21 @@ function msgNode(m, cont = false) {
   const b = m.body, color = senderColor(m), del = isGM() && h('button', { class: 'x', title: t('del'), onclick: guard(() => api('DELETE', '/chat/' + m.id)) }, '×');
   const whisper = m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'));
   if (b.t === 'info' && b.rest) return restNode(m, b, del);
-  if (b.t === 'info') return h('div', { class: 'msg info' }, stamp(m), b.text, del);
+  if (b.t === 'info') return h('div', { class: 'msg info' }, stamp(m), b.cast?.name != null ? castText(b.cast) : b.text, del);
   if (b.t === 'narration') return h('div', { class: 'msg narration' }, stamp(m), whisper,
     b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, inline(p.text, (c) => doRoll(c)))
-      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), color), maskSign(p.actorId, 'image'), h('b', {}, p.name), maskSign(p.actorId, 'name'), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
+      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), p.ring ?? color, false, p.actorId), nameEl(p.actorId, p.name), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
   if (b.t === 'text') {
     const who = b.name ?? (m.actorId && actorById(m.actorId)?.name);
-    return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), color, cont),
-      !cont && h('div', { class: 'msg-head' }, maskSign(m.actorId, 'image'), h('b', { style: `color:${color}` }, who || m.userName), maskSign(m.actorId, 'name'), who && playerTag(m), whisper, stamp(m)),
+    return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? color, cont, m.actorId),
+      !cont && h('div', { class: 'msg-head' }, nameEl(m.actorId, who || m.userName, { style: `color:${color}` }), who && playerTag(m), whisper, stamp(m)),
       h('div', { class: 'body' }, cont && stamp(m), inline(b.text, (c) => doRoll(c))), del);
   }
   return rollCard(m, b, del, cont);
 }
+/** "Gwen uses Fire (1 mana) [Focus]" (0.6.4: "uses", in the page's language; it said "casts" in English). */
+const castText = (c) => t('spellUsed').replace('{name}', c.name).replace('{spell}', c.spell).replace('{cost}', !c.cost || c.cost === 'free' ? t('costFree') : c.cost)
+  + (c.stat ? ` [${c.stat}]` : c.armed ? ` [${t('armed')}]` : '');
 /** A rest (pass 5 §6.14): "Gwen regained 12 HP and 5 mana and is now at full", with ↶ undo for whoever may edit the sheet (the server checks). */
 function restNode(m, b, del) {
   const a = m.actorId && actorById(m.actorId), canUndo = !b.rest.undone && (isGM() || a?.perm === 'edit');
@@ -1309,7 +1324,7 @@ function rollCard(m, b, del, cont = false) {
   const check = b.kind === 'stat';
   return h('div', { class: 'msg roll' + (cont ? ' cont' : '') },
     h('div', { class: 'roll-head' },
-      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), !cont && maskSign(m.actorId, 'image'), h('b', {}, b.actorName), maskSign(m.actorId, 'name'), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
+      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? senderColor(m), false, m.actorId), nameEl(m.actorId, b.actorName), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
       del),
     h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.annotated ?? b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
     // every earlier attempt, oldest first, one line each, struck through and small, between the formula and the result
@@ -1323,7 +1338,7 @@ function rollCard(m, b, del, cont = false) {
     b.count > 1 && h('div', { class: 'sum' }, 'Σ ', b.sum),
     b.spell && spellFx(m, b), // success or failure, the spell's effect and its roll buttons
     h('div', { class: 'roll-actions' },
-      h('button', { title: isGM() || (mine && ownsActor) ? '' : t('favorFromTokenHint'), onclick: rerollWithFavor(m, mine && ownsActor) }, '↻ ' + t('reroll')),
+      h('button', { title: mine && (ownsActor || (isGM() && !m.actorId)) ? '' : t('favorFromTokenHint'), onclick: rerollWithFavor(m, mine && ownsActor) }, '↻ ' + t('reroll')),
       isGM() && h('button', { title: t('freeRerollHint'), onclick: guard(() => api('POST', `/chat/${m.id}/reroll`, { free: true })) }, '↻ ' + t('freeReroll')),
       ['damage', 'heal', 'theal', 'mana'].includes(b.kind) && (isGM() || canTargetSelection() || (ownsActor && b.kind !== 'damage')) && [
         h('button', { class: 'primary', onclick: applyRoll(m) }, t('apply') + (S.selected.size ? ` (${S.selected.size})` : '')), applyOptions(m)]),
@@ -1336,7 +1351,8 @@ function rollCard(m, b, del, cont = false) {
  * token you selected pays, if you may edit it; otherwise a clear message and nothing is spent (the server checks it too).
  */
 const rerollWithFavor = (m, ownPays) => guard(async () => {
-  if (isGM() || ownPays) return api('POST', `/chat/${m.id}/reroll`);
+  // the GM like the players (0.6.4): their own roll costs its character's favor (free with none), anyone else's the selected token's
+  if (ownPays || (isGM() && m.byGm && !m.actorId)) return api('POST', `/chat/${m.id}/reroll`);
   const sel = [...S.selected].map((id) => S.tokens.find((x) => x.id === id)).filter(Boolean);
   if (sel.length !== 1) return toast(t(sel.length ? 'favorOneToken' : 'favorNeedsToken'));
   const a = sel[0].actorId && actorById(sel[0].actorId);
@@ -1562,7 +1578,7 @@ function sheetView(a, { floating = false } = {}) {
       h('span', { class: 'dim' }, `${t('points')}: `, C(a, 'points.spent'), ' / ', C(a, 'points.budget'))),
     h('table', { class: 'stats' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, t('base')), h('th', {}, t('item')), h('th', {}, t('passive')), h('th', {}, t('total')))), h('tbody', {}, rows)),
     h('div', { class: 'quick' }, sys.quickRolls.map((q) => rollBtn(q.id, q.label, 'roll wide')),
-      h('label', {}, t('actions') + ' +', lockable(num(d, 'bonact', -99))), h('label', {}, '+', lockable(num(d, 'bonspe', -999))))), statsLock);
+      h('label', {}, t('moveBonus') + ' +', lockable(num(d, 'bonspe', -999))))), statsLock); // 0.6.4: no more actions bonus (the manual mode's +X)
 
   // Tiers in roll terms, shown signed as they act on the die: T2 "-3" (a roll-under check gets easier). Display only.
   const tierMod = (n) => Number(sys.knowledgeTiers[n] ?? 0);
@@ -1700,12 +1716,16 @@ const permSummary = (a) => S.users.filter((u) => a.perms?.[u.id] === 'edit').map
 function permsEditor(a) {
   if (!S.users.length) return h('p', { class: 'hint' }, t('noSlots'));
   return h('div', { class: 'perms' }, S.users.map((u) => {
+    // 0.6.4: "Owner" is Edit, and the sheet's colour (its tokens' ring, its picture in the chat); one owner per sheet: choosing another
+    // one leaves the previous one in Edit. No owner: the GM's sheet (the GM's colour).
     const sel = h('select', { onchange: guard(async (e) => {
-      const next = { ...(a.perms ?? {}) };
-      if (e.target.value) next[u.id] = e.target.value; else delete next[u.id];
-      Object.assign(a, await api('PUT', `/actors/${a.id}/perms`, { perms: next })); // keep the same object: the open sheet holds it
-    }) }, h('option', { value: '' }, t('permNone')), h('option', { value: 'view' }, t('permView')), h('option', { value: 'edit' }, t('permEdit')));
-    sel.value = a.perms?.[u.id] ?? '';
+      const next = { ...(a.perms ?? {}) }, v = e.target.value;
+      let owner = a.owner ?? null;
+      if (v === 'owner') { next[u.id] = 'edit'; owner = u.id; } else { if (v) next[u.id] = v; else delete next[u.id]; if (owner === u.id) owner = null; }
+      Object.assign(a, await api('PUT', `/actors/${a.id}/perms`, { perms: next, owner })); // keep the same object: the open sheet holds it
+      renderPanel();
+    }) }, h('option', { value: '' }, t('permNone')), h('option', { value: 'view' }, t('permView')), h('option', { value: 'edit' }, t('permEdit')), h('option', { value: 'owner' }, t('permOwner')));
+    sel.value = a.owner === u.id ? 'owner' : a.perms?.[u.id] ?? '';
     return h('label', { class: 'line' }, h('b', { class: 'grow', style: `color:${u.color}` }, u.name), sel);
   }));
 }
@@ -1890,6 +1910,9 @@ function tablePanel() {
     h('section', { class: 'sec' }, h('h3', {}, t('tableSettings')),
       h('label', {}, t('tableName'), h('input', { type: 'text', value: S.table.name, maxlength: 60, onchange: (e) => patchTable({ name: e.target.value }) })),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.table.listed, onchange: (e) => patchTable({ listed: e.target.checked }) }), t('listed')),
+      // 0.6.4: the token speed is a setting of the table (it was in the rules)
+      h('label', { title: t('moveSpeedHint') }, t('moveSpeed'), h('input', { type: 'number', class: 'n', min: 0.5, max: 60, step: 0.5, value: S.table.moveSpeed ?? MOVE_SPEED,
+        onchange: guard((e) => patchTable({ moveSpeed: Number(e.target.value) || MOVE_SPEED })) })),
       h('label', {}, t('campaign'), (() => {
         const sel = h('select', { onchange: guard(async (e) => {
           const id = e.target.value ? Number(e.target.value) : null;
@@ -2153,7 +2176,7 @@ function openPopup(kind, data) {
     ? h('div', { class: 'npc-show' }, data.portrait ? h('img', { class: 'npc-portrait', src: data.portrait, alt: data.name, title: t('zoomImage'), onclick: (e) => e.currentTarget.classList.toggle('big') }) : h('div', { class: 'portrait empty' }, '?'))
     : journalBody(data);
   const close = () => { win.remove(); popups.delete(key); };
-  const head = h('div', { class: 'float-head', title: t('foldHint') }, h('b', { class: 'grow float-title' }, title, kind === 'npc' && maskSign(data.id, 'name'), kind === 'npc' && maskSign(data.id, 'image')),
+  const head = h('div', { class: 'float-head', title: t('foldHint') }, h('b', { class: 'grow float-title' }, kind === 'npc' && hiddenFor(data.id, 'name') ? h('s', { title: t('nameHidden') }, title) : title, kind === 'npc' && hiddenFor(data.id, 'image') && h('span', { class: 'mask-o inline', title: t('imageHidden') }, ' Ø')),
     kind === 'journal' && isGM() && h('button', { class: 'quiet', title: t('openJournal'), onclick: () => { S.journalId = data.id; S.journalEdit = false; openTab('journal'); } }, '✎'),
     h('button', { class: 'quiet', title: t('close'), 'aria-label': t('close'), onclick: close }, '×'));
   const win = h('div', { class: 'float-win popup-win', role: 'dialog', 'aria-label': title }, head, h('div', { class: 'float-body pad' }, body));
@@ -2162,6 +2185,9 @@ function openPopup(kind, data) {
   placeFloat(win, clampRect({ x: Math.round(innerWidth / 2 - w / 2) + n * 26, y: 70 + n * 26, w, h: Math.min(560, innerHeight - 100) }, innerWidth, innerHeight));
   win.style.height = 'auto'; win.style.maxHeight = Math.min(620, innerHeight - 60) + 'px';
   document.body.append(win);
+  // 0.6.4: it opens at the size of its content (620 px at most), then resizes like the other windows, up to the height of the screen
+  // (its max-height used to stay at 620 px, so it could not be made taller)
+  win.style.height = win.offsetHeight + 'px'; win.style.maxHeight = 'calc(100dvh - 8px)';
   win.style.zIndex = String(nextFloatZ());
   win.addEventListener('pointerdown', () => { win.style.zIndex = String(nextFloatZ()); });
   dragByHead(head, win);
@@ -2380,8 +2406,10 @@ function playerCompendium() {
     spells.length > 0 && fold('spells', h('h3', {}, t('spells')), spells.map(entry)),
     // a journal entry opens in its own window (ROADMAP 4 §7.2); an NPC shows the same pop-up as the GM's eye (§7.3)
     journals.length > 0 && fold('journal', h('h3', {}, t('journal')), journals.map((j) => h('div', { class: 'entry' }, h('button', { class: 'row grow', title: t('openWindow'), onclick: () => openPopup('journal', j) }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ⧉'))))),
-    npcs.length > 0 && fold('npcs', h('h3', {}, t('npcs')), h('div', { class: 'npcs' }, npcs.map((n) => h('button', { type: 'button', class: 'npc', title: t('openWindow'), onclick: () => openPopup('npc', n) },
-      n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name))))));
+    // 0.6.4: the player characters this player may see (their sheet opens in a window), then the NPCs (the GM's pop-up)
+    ...[['pcs', t('pcs'), npcs.filter((n) => n.pc)], ['npcs', t('npcs'), npcs.filter((n) => !n.pc)]].map(([k, title, list]) => list.length > 0 && fold(k, h('h3', {}, title),
+      h('div', { class: 'npcs' }, list.map((n) => h('button', { type: 'button', class: 'npc', title: t('openWindow'), onclick: () => (n.pc && actorById(n.id) ? popOut(sheetFloatId(n.id)) : openPopup('npc', n)) },
+        n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name)))))));
 }
 /** GM, this table: edit in place, show to players, update copies whose original changed, NPC list. */
 function tableCompendium() {
@@ -2635,9 +2663,6 @@ function systemPanel() {
       h('div', { class: 'line' }, h('label', { title: t('defaultSpellStatHint') }, t('defaultSpellStat'),
         statPick((() => { const n = String(draft.spells.defaultStat ?? draft.spells.unarmedStat ?? '').toLowerCase(); return draft.stats.find((x) => x.id === n || (x.aliases ?? []).includes(n))?.id ?? draft.stats[0]?.id; })(),
           (v) => { draft.spells.defaultStat = v; }, t('defaultSpellStat'), draft.stats)))),
-    sec(t('mapRules'), h('label', { title: t('moveSpeedHint') }, t('moveSpeed'),
-      h('input', { type: 'number', class: 'n', min: 0.5, max: 60, step: 0.5, value: draft.moveSpeed ?? 6, oninput: (e) => { draft.moveSpeed = Number(e.target.value) || 6; } })),
-      h('p', { class: 'hint' }, t('moveSpeedHint'))),
     sec(t('derived'), manualSheets.length > 0 && h('p', { class: 'hint' }, t('manualSheets') + ' ' + manualSheets.join(', ')), draft.derived.map((d, i) => formulaRow(draft.derived, d, i, false, REQUIRED.includes(d.id))), addBtn(draft.derived, { id: 'new_value', label: 'Value', aliases: [], formula: '0' })),
     sec(t('quick'), draft.quickRolls.map((q, i) => formulaRow(draft.quickRolls, q, i, true, false)), addBtn(draft.quickRolls, { id: 'new_roll', label: 'Roll', formula: '1d20' })),
     sec(t('rollTypes'), draft.rollTypes.map((r, i) => h('div', { class: 'formula-row' },
