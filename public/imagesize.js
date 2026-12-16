@@ -41,3 +41,13 @@ export function headerImageSize(bytes) {
 
 /** A map image too big for browsers: { w, h } (the size found), else null. */
 export const mapTooBig = (w, h) => (w > MAP_MAX_SIDE || h > MAP_MAX_SIDE || w * h > MAP_MAX_PIXELS ? { w, h } : null);
+
+/**
+ * The part of an image that fills a square without stretching it (CSS "object-fit: cover", 0.6.4): its middle square, { sx, sy, sw, sh }
+ * for canvas drawImage. An image with no size yet (an SVG without width and height) is taken whole.
+ */
+export function coverCrop(w, h) {
+  if (!(w > 0) || !(h > 0)) return null;
+  const s = Math.min(w, h);
+  return { sx: (w - s) / 2, sy: (h - s) / 2, sw: s, sh: s };
+}

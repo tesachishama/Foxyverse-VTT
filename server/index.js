@@ -82,7 +82,7 @@ const tokenDarkvision = (t) => !!t.actor_id && jparse(getRow('actors', t.actor_i
 function tokenView(t, u = GM) {
   const k = t.actor_id && u?.role !== 'gm' ? maskOf(u, getRow('actors', t.actor_id)) : NO_MASK;
   return { id: t.id, sceneId: t.scene_id, name: k.name ? UNKNOWN_NAME : t.name, x: t.x, y: t.y, z: t.z ?? 0, size: t.size, image: k.image ? UNKNOWN_IMAGE : t.image, color: t.color, actorId: t.actor_id, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight,
-    life: t.life ?? 'auto', dead: tokenDead(t), pc: isPlayerCharacter(t), darkvision: tokenDarkvision(t), hpbar: t.hpbar === 'all' ? 'all' : 'gm', ...tokenHp(t, u) };
+    life: t.life ?? 'auto', dead: tokenDead(t), pc: isPlayerCharacter(t), ...(t.actor_id ? { ring: ringOf(getRow('actors', t.actor_id)) } : {}), darkvision: tokenDarkvision(t), hpbar: t.hpbar === 'all' ? 'all' : 'gm', ...tokenHp(t, u) };
 }
 /**
  * The HP bar of a token (pass 5 §3.8). The GM chooses who sees it: "gm" (the GM, and players who can see the sheet: their page has its HP
@@ -131,8 +131,15 @@ function namesSeenBy(u, tableId) {
 const canSeeComp = (u, c, names) => u.role === 'gm' || !!c.visible || (names ?? namesSeenBy(u, c.table_id)).has(`${c.kind}:${compKey(c.name)}`);
 /** A player character: some player slot may edit the sheet (public/sheets.js isPC). Never in the NPC lists. */
 const isPCRow = (actorId) => !!db.prepare("SELECT 1 FROM actor_perms WHERE actor_id = ? AND level = 'edit'").get(actorId);
-const npcsOf = (tableId, u = GM) => db.prepare('SELECT * FROM actors WHERE table_id = ? AND shown = 1 ORDER BY name COLLATE NOCASE').all(tableId)
-  .filter((a) => !isPCRow(a.id)).map((a) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : fullImage(jparse(a.data, {})), created: a.created }; }); // the whole picture (pass 5 §6.3)
+/**
+ * The sheets of the compendium's lists, as u may see them (name and whole picture, masked by the server: pass 5 §6.3, ROADMAP 4 §4.5).
+ * NPCs: the ones the GM lists (shown). 0.6.4: a player also gets the player characters (pc: true) under the same reading rules as the
+ * sheets: those they may see (Edit or View only), plus those the GM lists. The GM's list stays the NPCs.
+ */
+const npcsOf = (tableId, u = GM) => db.prepare('SELECT * FROM actors WHERE table_id = ? ORDER BY name COLLATE NOCASE').all(tableId)
+  .map((a) => ({ a, pc: isPCRow(a.id) }))
+  .filter(({ a, pc }) => (pc ? u.role !== 'gm' && (!!a.shown || canSeeActor(u, a)) : !!a.shown))
+  .map(({ a, pc }) => { const k = maskOf(u, a); return { id: a.id, name: k.name ? UNKNOWN_NAME : a.name, portrait: k.image ? UNKNOWN_IMAGE : fullImage(jparse(a.data, {})), created: a.created, ...(pc ? { pc: true } : {}) }; });
 /**
  * A chat message as u may see it. The speaker's name and picture come from the sheet (by id) when the message is sent, not from what was
  * stored: a renamed sheet shows its new name, and a hidden NPC name or picture is masked in the past messages too (ROADMAP 4 §4.5).
@@ -143,13 +150,13 @@ function chatView(m, u = GM) {
   const look = (id) => { const r = sheet(id); return r ? lookOf(u, r) : null; };
   const own = look(m.actor_id);
   if (body.t === 'roll') {
-    if (own) { body.actorName = own.name; body.avatar = own.avatar; } else body.actorName ??= m.user_name;
+    if (own) { body.actorName = own.name; body.avatar = own.avatar; body.ring = own.ring; } else body.actorName ??= m.user_name;
   } else if (body.t === 'text') {
-    if (own) { body.name = own.name; body.avatar = own.avatar; }
+    if (own) { body.name = own.name; body.avatar = own.avatar; body.ring = own.ring; }
   } else if (body.t === 'narration') {
     for (const p of body.parts ?? []) {
       const l = !p.narration && look(p.actorId);
-      if (l) { p.name = l.name; p.avatar = l.avatar; } else if (!p.narration) p.name ??= p.actorId ? '—' : m.user_name;
+      if (l) { p.name = l.name; p.avatar = l.avatar; p.ring = l.ring; } else if (!p.narration) p.name ??= p.actorId ? '—' : m.user_name;
     }
   } else if (body.t === 'info') {
     if (body.cast) { // "X casts Y (cost)": built when sent, with the name u may see
@@ -166,6 +173,12 @@ const canSeeChat = (u, m) => !m.whisper || u.role === 'gm' || m.user_id === u.id
 
 // ---- per-sheet rights: for each player slot of the table, "edit", "view" or nothing (invisible). The GM can do everything.
 const PERM_LEVELS = ['edit', 'view'];
+/**
+ * The colour of a sheet (0.6.4): its owner's (one player slot, chosen in Player rights), else the GM's. The ring of its tokens on the map
+ * and of its picture in the chat.
+ */
+const GM_COLOR = '#ff9a4d';
+const ringOf = (row) => (row?.owner_slot ? getRow('slots', row.owner_slot)?.color : null) ?? GM_COLOR;
 const permsOf = (actorId) => Object.fromEntries(db.prepare('SELECT slot_id, level FROM actor_perms WHERE actor_id = ?').all(actorId).map((p) => [p.slot_id, p.level]));
 const permOf = (u, actorId) => (u.role === 'gm' ? 'edit' : db.prepare('SELECT level FROM actor_perms WHERE actor_id = ? AND slot_id = ?').get(actorId, u.id)?.level ?? 'none');
 const canSeeActor = (u, row) => permOf(u, row.id) !== 'none';
@@ -183,14 +196,14 @@ function maskOf(u, row) {
   return { name: !!d.hideName, image: !!d.hideImage };
 }
 /** A sheet's name and chat picture as player u may see them. */
-const lookOf = (u, row) => { const k = maskOf(u, row); return { name: k.name ? UNKNOWN_NAME : row.name, avatar: k.image ? UNKNOWN_IMAGE : avatarOf(row), mask: k }; };
+const lookOf = (u, row) => { const k = maskOf(u, row); return { name: k.name ? UNKNOWN_NAME : row.name, avatar: k.image ? UNKNOWN_IMAGE : avatarOf(row), mask: k, ring: ringOf(row) }; }; // ring: the sheet's colour (0.6.4)
 function actorView(row, u) {
   const sys = getSystem(row.table_id);
   const data = sanitizeActorData(JSON.parse(row.data), sys);
   const c = actorContext(sys, data);
   const gm = u.role === 'gm', k = maskOf(u, row);
   if (k.image) { data.portrait = UNKNOWN_IMAGE; data.token = UNKNOWN_IMAGE; }
-  return { id: row.id, created: row.created, name: k.name ? UNKNOWN_NAME : row.name, perm: permOf(u, row.id), perms: gm ? permsOf(row.id) : undefined, alias: gm ? row.alias ?? '' : undefined, shown: gm ? !!row.shown : undefined, campaignId: gm ? row.campaign_id ?? null : undefined, data,
+  return { id: row.id, created: row.created, name: k.name ? UNKNOWN_NAME : row.name, perm: permOf(u, row.id), perms: gm ? permsOf(row.id) : undefined, owner: row.owner_slot ?? null, ring: ringOf(row), alias: gm ? row.alias ?? '' : undefined, shown: gm ? !!row.shown : undefined, campaignId: gm ? row.campaign_id ?? null : undefined, data,
     computed: { stats: c.stats, derived: c.derived, errors: c.errors, pdef: c.pdef, mdef: c.mdef, points: pointBudget(sys, data) } };
 }
 
@@ -530,6 +543,7 @@ tbl('PATCH', '/slots/:id', 'gm', ({ table, params, body }) => {
   const s = slotIn(table, params.id);
   db.prepare('UPDATE slots SET name = ?, color = ? WHERE id = ?').run(body.name !== undefined ? slotName(body.name, s.name) : s.name, body.color !== undefined ? color(body.color, s.color) : s.color, s.id);
   pushSlot(s.id);
+  if (getRow('slots', s.id).color !== s.color) broadcast(table.id, { type: 'refresh' }); // the rings of the sheets this player owns (0.6.4)
   return slotView(getRow('slots', s.id));
 });
 tbl('POST', '/slots/:id/kick', 'gm', ({ table, params }) => {
@@ -876,7 +890,7 @@ tbl('PATCH', '/actors/:id', 'player', ({ user, table, by, params, body }) => {
   const row = getRow('actors', cur.id);
   pushActor(row, by);
   if (body.data) syncCompendium(table);
-  if (row.shown || cur.shown) pushNpcs(table.id);
+  if (row.shown || cur.shown || isPCRow(row.id)) pushNpcs(table.id); // a player character is in the players' lists too (0.6.4)
   if (masksChanged) broadcast(table.id, { type: 'refresh' }, (u) => u.role === 'player'); // tokens, chat, compendium, sheets: everything is sent again, masked
   const oldPortrait = tokenImage(jparse(cur.data, {})), newPortrait = tokenImage(data); // the map tokens follow the sheet's picture
   if (body.data && oldPortrait !== newPortrait) {
@@ -903,21 +917,29 @@ tbl('PUT', '/actors/:id/perms', 'gm', ({ table, by, params, body }) => {
   const wanted = Object.entries(body.perms && typeof body.perms === 'object' ? body.perms : {}).map(([k, v]) => [idOf(k), v]).filter(([sid, lvl]) => slots.has(sid) && PERM_LEVELS.includes(lvl));
   db.exec('BEGIN');
   try {
+    // 0.6.4: one owner per sheet (a slot of this table, or none: the GM's). The owner always has the Edit right; an owner who loses it is no
+    // longer the owner. Without "owner" in the body, the owner stays (if they still have Edit).
+    const ownerWanted = body.owner === undefined ? row.owner_slot : body.owner == null || body.owner === '' ? null : idOf(body.owner);
+    const owner = ownerWanted != null && slots.has(ownerWanted) ? ownerWanted : null;
+    const levels = new Map(wanted);
+    if (owner != null && body.owner !== undefined) levels.set(owner, 'edit');
     db.prepare('DELETE FROM actor_perms WHERE actor_id = ?').run(row.id);
-    for (const [sid, lvl] of wanted) db.prepare('INSERT INTO actor_perms (actor_id, slot_id, level) VALUES (?,?,?)').run(row.id, sid, lvl);
+    for (const [sid, lvl] of levels) db.prepare('INSERT INTO actor_perms (actor_id, slot_id, level) VALUES (?,?,?)').run(row.id, sid, lvl);
+    db.prepare('UPDATE actors SET owner_slot = ? WHERE id = ?').run(owner != null && levels.get(owner) === 'edit' ? owner : null, row.id);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   broadcast(table.id, { type: 'refresh' }, (u) => u.role !== 'gm'); // what each player can see changed
-  pushActor(row, by);
-  for (const t of db.prepare('SELECT * FROM tokens WHERE actor_id = ?').all(row.id)) pushToken(t, null); // "player's token" may have changed
-  return actorView(row, GM);
+  const fresh = getRow('actors', row.id);
+  pushActor(fresh, by);
+  for (const t of db.prepare('SELECT * FROM tokens WHERE actor_id = ?').all(row.id)) pushToken(t, null); // "player's token" and its ring may have changed
+  return actorView(fresh, GM);
 });
 tbl('DELETE', '/actors/:id', 'gm', ({ table, params }) => {
   const cur = inTable('actors', params.id, table.id); if (!cur) throw notFound();
   db.prepare('DELETE FROM actors WHERE id = ?').run(cur.id);
   broadcast(table.id, { type: 'actor', op: 'delete', data: { id: cur.id } });
   syncCompendium(table);
-  if (cur.shown) pushNpcs(table.id);
+  pushNpcs(table.id); // listed, or a player character in a player's list (0.6.4)
   return { ok: true };
 });
 tbl('POST', '/actors/:id/cast', 'player', ({ user, table, by, params, body }) => {
@@ -1729,7 +1751,7 @@ function tableData(table) {
     scenes: all('SELECT * FROM scenes WHERE table_id = ? ORDER BY id').map((s) => sceneView(s)),
     tokens: all('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE s.table_id = ? ORDER BY t.id').map((t) => ({ id: t.id, sceneId: t.scene_id, actorId: t.actor_id, name: t.name, x: t.x, y: t.y, size: t.size,
       image: t.image, color: t.color, hidden: !!t.hidden, vision: t.vision, light: t.light, sight: !!t.sight, life: t.life ?? 'auto', z: t.z ?? 0, hpbar: t.hpbar === 'all' ? 'all' : 'gm' })),
-    actors: actors.map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), alias: a.alias, aliasAuto: !!a.alias_auto, shown: !!a.shown, campaignId: a.campaign_id ?? null, perms: permsOf(a.id) })),
+    actors: actors.map((a) => ({ id: a.id, name: a.name, data: jparse(a.data, {}), owner: a.owner_slot ?? null, alias: a.alias, aliasAuto: !!a.alias_auto, shown: !!a.shown, campaignId: a.campaign_id ?? null, perms: permsOf(a.id) })),
     // pass 5 §5.8: the roll statistics (they outlive the chat messages)
     rolls: all('SELECT * FROM rolls WHERE table_id = ? ORDER BY id').map(({ id, table_id, ...r }) => r), // eslint-disable-line no-unused-vars
     chat: all('SELECT * FROM chat WHERE table_id = ? ORDER BY id').map((m) => ({ id: m.id, userId: m.user_id, userName: m.user_name, actorId: m.actor_id, whisper: m.whisper, body: jparse(m.body, {}), ts: m.ts })),
@@ -1803,6 +1825,12 @@ function importTable(d, { name, slug }) {
     for (const a of list(d.actors)) for (const [sid, lvl] of Object.entries(a?.perms ?? {})) {
       const slot = slotMap.get(Number(sid)), actor = actorMap.get(a?.id);
       if (slot && actor && PERM_LEVELS.includes(lvl)) db.prepare('INSERT OR IGNORE INTO actor_perms (actor_id, slot_id, level) VALUES (?,?,?)').run(actor, slot, lvl);
+    }
+    // the owner (0.6.4); older files have none: the slot with the Edit right, as the migration does
+    for (const a of list(d.actors)) {
+      const actor = actorMap.get(a?.id); if (!actor) continue;
+      const owner = a?.owner != null ? slotMap.get(Number(a.owner)) : null;
+      db.prepare("UPDATE actors SET owner_slot = coalesce(?, (SELECT min(slot_id) FROM actor_perms WHERE actor_id = ? AND level = 'edit')) WHERE id = ?").run(owner ?? null, actor, actor);
     }
     for (const t of list(d.tokens)) {
       const scene = sceneMap.get(t?.sceneId); if (!scene) continue;

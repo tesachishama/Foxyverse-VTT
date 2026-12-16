@@ -244,3 +244,73 @@ test('§2.2 a token put down while its sheet is at 0 HP comes back to life when 
     assert.equal(e.data.dead, false);
   } finally { await s.stop(); }
 });
+
+// ---------------------------------------------------------------- §2.5 player characters in the players' compendium
+test('§2.5 players get the player characters they may see in their compendium, masked by the server; the GM\'s list stays the NPCs', async () => {
+  const s = await startServer();
+  try {
+    const T = await s.table('pcs');
+    const a = await T.slot('Ann'), b = await T.slot('Ben');
+    const mk = async (name, perms, data) => { const r = (await T.gm('POST', '/actors', { name })).body; await T.gm('PUT', `/actors/${r.id}/perms`, { perms }); if (data) await T.gm('PATCH', `/actors/${r.id}`, { data: { ...r.data, ...data } }); return r.id; };
+    const ann = await mk('Annie', { [a.id]: 'edit' });
+    const ben = await mk('Benny', { [b.id]: 'edit', [a.id]: 'view' }, { hideName: true });
+    const hidden = await mk('Secret', { [b.id]: 'edit' });
+    const npc = (await T.gm('POST', '/actors', { name: 'Gob' })).body.id; await T.gm('PATCH', `/actors/${npc}`, { shown: true });
+    const pa = await T.join(a.id);
+    const list = (await pa('GET', '/compendium')).body.npcs;
+    const byId = Object.fromEntries(list.map((n) => [n.id, n]));
+    assert.equal(byId[ann].pc, true); assert.equal(byId[ann].name, 'Annie');
+    assert.equal(byId[ben].pc, true); assert.equal(byId[ben].name, '???'); // she can view it, but the GM hid its name
+    assert.equal(byId[hidden], undefined); // no right on it
+    assert.equal(byId[npc].pc, undefined); assert.equal(byId[npc].name, 'Gob');
+    assert.deepEqual((await pa('GET', '/state')).body.npcs.map((n) => n.id).sort(), list.map((n) => n.id).sort());
+    await T.gm('PATCH', `/actors/${hidden}`, { shown: true }); // listed by the GM: name and picture
+    assert.ok((await pa('GET', '/compendium')).body.npcs.some((n) => n.id === hidden && n.pc));
+    assert.deepEqual((await T.gm('GET', '/compendium')).body.npcs.map((n) => n.id), [npc]);
+  } finally { await s.stop(); }
+});
+
+// ---------------------------------------------------------------- §2.6 one owner per sheet: its colour on the tokens and in the chat
+test('§2.6 a sheet\'s owner (one slot, with Edit) gives its colour to the tokens and the chat; no owner: the GM\'s colour', async () => {
+  const s = await startServer();
+  try {
+    const T = await s.table('own');
+    const sc = (await T.gm('POST', '/scenes', { name: 'A' })).body; await T.gm('POST', `/scenes/${sc.id}/activate`);
+    const a = await T.slot('Ann'), b = await T.slot('Ben');
+    await T.gm('PATCH', `/slots/${a.id}`, { color: '#112233' }); await T.gm('PATCH', `/slots/${b.id}`, { color: '#445566' });
+    const hero = (await T.gm('POST', '/actors', { name: 'Hero' })).body;
+    const tok = (await T.gm('POST', '/tokens', { sceneId: sc.id, actorId: hero.id, x: 10, y: 10 })).body;
+    assert.equal(tok.ring, '#ff9a4d'); // the GM's sheet
+    let r = (await T.gm('PUT', `/actors/${hero.id}/perms`, { perms: {}, owner: a.id })).body;
+    assert.equal(r.owner, a.id); assert.equal(r.perms[a.id], 'edit'); assert.equal(r.ring, '#112233');
+    r = (await T.gm('PUT', `/actors/${hero.id}/perms`, { perms: { [a.id]: 'edit' }, owner: b.id })).body; // only one owner
+    assert.equal(r.owner, b.id); assert.equal(r.perms[a.id], 'edit'); assert.equal(r.perms[b.id], 'edit');
+    const st = (await T.gm('GET', '/state')).body;
+    assert.equal(st.tokens.find((x) => x.id === tok.id).ring, '#445566');
+    const pb = await T.join(b.id);
+    await pb('POST', '/chat', { text: 'hi', actorId: hero.id });
+    const msg = (await pb('GET', '/state')).body.chat.find((m) => m.body.t === 'text');
+    assert.equal(msg.body.ring, '#445566');
+    r = (await T.gm('PUT', `/actors/${hero.id}/perms`, { perms: { [a.id]: 'edit', [b.id]: 'view' } })).body; // the owner loses Edit: no owner
+    assert.equal(r.owner, null); assert.equal(r.ring, '#ff9a4d');
+    // a backup keeps the owner; older files (no owner) take the slot with Edit
+    r = (await T.gm('PUT', `/actors/${hero.id}/perms`, { perms: { [a.id]: 'edit' }, owner: a.id })).body;
+    const buf = Buffer.from(await (await fetch(`${s.base}/admin/api/tables/own/archive`)).arrayBuffer());
+    const made = await (await fetch(`${s.base}/admin/api/tables/archive`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: buf })).json();
+    const copy = (await s.call('GET', `/admin/api/t/${made.slug}/state`)).body;
+    assert.equal(copy.actors[0].ring, '#112233');
+  } finally { await s.stop(); }
+});
+
+test('§2.6 migration: the slot with the Edit right becomes the owner, once', async () => {
+  await migrated(async (s) => {
+    const T = await s.table('mig');
+    const a = await T.slot('Ann');
+    const id = (await T.gm('POST', '/actors', { name: 'Hero' })).body.id;
+    await T.gm('PUT', `/actors/${id}/perms`, { perms: { [a.id]: 'edit' } });
+    return { edit: (db) => { db.prepare('UPDATE actors SET owner_slot = NULL').run(); db.prepare("DELETE FROM settings WHERE key = 'r7owner'").run(); }, a };
+  }, async (two, { a }) => {
+    const st = (await two.call('GET', '/admin/api/t/mig/state')).body;
+    assert.equal(st.actors[0].owner, a.id);
+  });
+});

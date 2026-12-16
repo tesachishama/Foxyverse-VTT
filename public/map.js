@@ -5,6 +5,7 @@ import { W as WALL, makeWall, blocksSight, blocksMove, moveBlocked, extendPath, 
 import { pickInArea, rectPoly, revealPts, pointInPoly, allowed, toggleItem, hasItem, mergeSelection, snapDelta, moveItems, placeAt, snapToken as snapTokenAt } from './select.js';
 import { wallToolFlags } from './tools.js';
 import { rulerCells } from './ruler.js';
+import { coverCrop } from './imagesize.js';
 const ICON = 0.5; // door, light and TP icons: half a cell
 const EDGE = Array.from({ length: 12 }, (_, i) => [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)]); // points round a token's edge
 const CLICK_SLOP = 5; // px: a right button that moves less than that is a click, more is a drag of the map
@@ -300,7 +301,7 @@ export function createMap(canvas, hooks) {
       if (p.style === 'token') {
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fillStyle = '#3a0023'; ctx.fill();
         const im = image(info.image, redraw);
-        if (im) { ctx.save(); ctx.clip(); ctx.drawImage(im, p.x - r, p.y - r, r * 2, r * 2); ctx.restore(); }
+        if (im) { ctx.save(); ctx.clip(); drawCover(ctx, im, p.x - r, p.y - r, r * 2); ctx.restore(); }
         else if (pinImg) ctx.drawImage(pinImg, p.x - r * 0.7, p.y - r * 0.7, r * 1.4, r * 1.4);
         ctx.lineWidth = (on ? 4 : 2.5) / cam.z; ctx.strokeStyle = on ? '#ff9a4d' : '#ffd84d'; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.stroke();
       } else {
@@ -321,6 +322,11 @@ export function createMap(canvas, hooks) {
   /** The pin under a world point, among those drawn for this page. */
   const hitPin = (scene, w) => [...shownPins].reverse().find((p) => { const r = pinRadius(scene, p); return Math.hypot(w.x - p.x, w.y - (p.style === 'token' ? p.y : p.y - r)) <= r; });
 
+  /** An image in a square (a token, a pin) without stretching it: its middle square, like CSS object-fit: cover (0.6.4). */
+  function drawCover(c, im, x, y, d) {
+    const k = coverCrop(im.naturalWidth || im.width, im.naturalHeight || im.height);
+    if (k) c.drawImage(im, k.sx, k.sy, k.sw, k.sh, x, y, d, d); else c.drawImage(im, x, y, d, d);
+  }
   function drawToken(scene, t, selected, ghost = false, c = ctx) { // c: where to draw (the page, or the layer of tokens seen in part)
     const d = t.size * scene.grid * 0.92, r = d / 2;
     const dead = !!hooks.isDead?.(t);
@@ -328,10 +334,12 @@ export function createMap(canvas, hooks) {
     if (dead) c.filter = 'grayscale(1)'; // a dead character: black and white, 50 % opacity (and no vision, see app.js)
     c.beginPath(); c.arc(t.x, t.y, r, 0, Math.PI * 2); c.fillStyle = t.color; c.fill();
     const ti = image(t.image, redraw);
-    if (ti) { c.save(); c.clip(); c.drawImage(ti, t.x - r, t.y - r, d, d); c.restore(); }
+    if (ti) { c.save(); c.clip(); drawCover(c, ti, t.x - r, t.y - r, d); c.restore(); }
     else { c.fillStyle = '#2a0019'; c.font = `600 ${r}px Georgia, serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText((t.name[0] || '?').toUpperCase(), t.x, t.y + r * 0.05); }
     c.filter = 'none';
-    c.lineWidth = (selected ? 4 : 2) / cam.z; c.strokeStyle = selected ? '#ff9a4d' : '#ffdbff';
+    // 0.6.4: a sheet's token wears the colour of its owner (else the GM's), laid exactly over the ring of the framed picture (6.5 % of it)
+    if (t.ring && ti) { const w = d * 0.075; c.lineWidth = w; c.strokeStyle = t.ring; c.beginPath(); c.arc(t.x, t.y, r - w / 2, 0, Math.PI * 2); c.stroke(); }
+    c.lineWidth = (selected ? 4 : 2) / cam.z; c.strokeStyle = selected ? '#ff9a4d' : t.ring ?? '#ffdbff'; // ring: the colour of the sheet's owner, else the GM's (0.6.4)
     if (t.hidden || ghost) c.setLineDash([6 / cam.z, 4 / cam.z]);
     c.beginPath(); c.arc(t.x, t.y, r, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
     const ratio = hooks.hpRatio(t);

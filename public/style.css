@@ -212,6 +212,7 @@ button.avatar { padding: 0; }
 .picture-row .portrait { max-width: 240px; max-height: 300px; border-radius: 12px; border: 2px solid var(--line); display: grid; place-items: center; }
 .picture-row .portrait.empty { width: 160px; height: 200px; }
 .picture-row .token { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; }
+img.token, .picture-row .token img { object-fit: cover; } /* 0.6.4: a picture (the hidden one too) keeps its proportions */
 .picture-row .token.empty { border: 2px dashed var(--line); } .picture-row .token.empty img { width: 100%; height: 100%; object-fit: cover; opacity: .5; }
 .filebtn.primary { background: var(--ember); border-color: var(--ember); color: #2a0019; font-weight: 600; }
 .modal-card.crop { max-width: 380px; display: grid; gap: 8px; justify-items: center; } .crop-canvas { cursor: grab; touch-action: none; }
@@ -375,7 +376,8 @@ h4.fold-head { display: flex; }
 /* the speaker's token: about 48 px, ringed with the player's colour; a grouped message keeps the column, not the picture */
 /* the player's ring sits over the picture's own edge (outline drawn above the image, 1 px inside it): no gap between the two, whatever
    the edge of the picture (soft, antialiased, a thin transparent rim) */
-.msg .chat-avatar, .bubble .chat-avatar { width: 48px; height: 48px; outline: 3px solid var(--ring, var(--lilac)); outline-offset: -1px; }
+/* 0.6.4: the ring lies exactly over the edge of the framed picture (its own ring is 6.5 % of it, plus a thin rim): inside, not around */
+.msg .chat-avatar, .bubble .chat-avatar { width: 48px; height: 48px; outline: 4px solid var(--ring, var(--lilac)); outline-offset: -4px; }
 .msg .chat-avatar.none { width: 0; height: 0; outline: none; }
 .msg .chat-avatar.gap { height: 0; visibility: hidden; }
 .msg.said.cont { padding-top: 3px; padding-bottom: 3px; }

@@ -1260,10 +1260,10 @@ function msgNode(m, cont = false) {
   if (b.t === 'info') return h('div', { class: 'msg info' }, stamp(m), b.text, del);
   if (b.t === 'narration') return h('div', { class: 'msg narration' }, stamp(m), whisper,
     b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, inline(p.text, (c) => doRoll(c)))
-      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), color), maskSign(p.actorId, 'image'), h('b', {}, p.name), maskSign(p.actorId, 'name'), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
+      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), p.ring ?? color), maskSign(p.actorId, 'image'), h('b', {}, p.name), maskSign(p.actorId, 'name'), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
   if (b.t === 'text') {
     const who = b.name ?? (m.actorId && actorById(m.actorId)?.name);
-    return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), color, cont),
+    return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? color, cont),
       !cont && h('div', { class: 'msg-head' }, maskSign(m.actorId, 'image'), h('b', { style: `color:${color}` }, who || m.userName), maskSign(m.actorId, 'name'), who && playerTag(m), whisper, stamp(m)),
       h('div', { class: 'body' }, cont && stamp(m), inline(b.text, (c) => doRoll(c))), del);
   }
@@ -1309,7 +1309,7 @@ function rollCard(m, b, del, cont = false) {
   const check = b.kind === 'stat';
   return h('div', { class: 'msg roll' + (cont ? ' cont' : '') },
     h('div', { class: 'roll-head' },
-      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), senderColor(m)), !cont && maskSign(m.actorId, 'image'), h('b', {}, b.actorName), maskSign(m.actorId, 'name'), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
+      h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? senderColor(m)), !cont && maskSign(m.actorId, 'image'), h('b', {}, b.actorName), maskSign(m.actorId, 'name'), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
       del),
     h('div', { class: 'formula' }, `${b.count > 1 ? b.count + '× ' : ''}${b.annotated ?? b.formula}${b.rerolls ? ` · ↻${b.rerolls}` : ''}`),
     // every earlier attempt, oldest first, one line each, struck through and small, between the formula and the result
@@ -1700,12 +1700,16 @@ const permSummary = (a) => S.users.filter((u) => a.perms?.[u.id] === 'edit').map
 function permsEditor(a) {
   if (!S.users.length) return h('p', { class: 'hint' }, t('noSlots'));
   return h('div', { class: 'perms' }, S.users.map((u) => {
+    // 0.6.4: "Owner" is Edit, and the sheet's colour (its tokens' ring, its picture in the chat); one owner per sheet: choosing another
+    // one leaves the previous one in Edit. No owner: the GM's sheet (the GM's colour).
     const sel = h('select', { onchange: guard(async (e) => {
-      const next = { ...(a.perms ?? {}) };
-      if (e.target.value) next[u.id] = e.target.value; else delete next[u.id];
-      Object.assign(a, await api('PUT', `/actors/${a.id}/perms`, { perms: next })); // keep the same object: the open sheet holds it
-    }) }, h('option', { value: '' }, t('permNone')), h('option', { value: 'view' }, t('permView')), h('option', { value: 'edit' }, t('permEdit')));
-    sel.value = a.perms?.[u.id] ?? '';
+      const next = { ...(a.perms ?? {}) }, v = e.target.value;
+      let owner = a.owner ?? null;
+      if (v === 'owner') { next[u.id] = 'edit'; owner = u.id; } else { if (v) next[u.id] = v; else delete next[u.id]; if (owner === u.id) owner = null; }
+      Object.assign(a, await api('PUT', `/actors/${a.id}/perms`, { perms: next, owner })); // keep the same object: the open sheet holds it
+      renderPanel();
+    }) }, h('option', { value: '' }, t('permNone')), h('option', { value: 'view' }, t('permView')), h('option', { value: 'edit' }, t('permEdit')), h('option', { value: 'owner' }, t('permOwner')));
+    sel.value = a.owner === u.id ? 'owner' : a.perms?.[u.id] ?? '';
     return h('label', { class: 'line' }, h('b', { class: 'grow', style: `color:${u.color}` }, u.name), sel);
   }));
 }
@@ -2165,6 +2169,9 @@ function openPopup(kind, data) {
   placeFloat(win, clampRect({ x: Math.round(innerWidth / 2 - w / 2) + n * 26, y: 70 + n * 26, w, h: Math.min(560, innerHeight - 100) }, innerWidth, innerHeight));
   win.style.height = 'auto'; win.style.maxHeight = Math.min(620, innerHeight - 60) + 'px';
   document.body.append(win);
+  // 0.6.4: it opens at the size of its content (620 px at most), then resizes like the other windows, up to the height of the screen
+  // (its max-height used to stay at 620 px, so it could not be made taller)
+  win.style.height = win.offsetHeight + 'px'; win.style.maxHeight = 'calc(100dvh - 8px)';
   win.style.zIndex = String(nextFloatZ());
   win.addEventListener('pointerdown', () => { win.style.zIndex = String(nextFloatZ()); });
   dragByHead(head, win);
@@ -2383,8 +2390,10 @@ function playerCompendium() {
     spells.length > 0 && fold('spells', h('h3', {}, t('spells')), spells.map(entry)),
     // a journal entry opens in its own window (ROADMAP 4 §7.2); an NPC shows the same pop-up as the GM's eye (§7.3)
     journals.length > 0 && fold('journal', h('h3', {}, t('journal')), journals.map((j) => h('div', { class: 'entry' }, h('button', { class: 'row grow', title: t('openWindow'), onclick: () => openPopup('journal', j) }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ⧉'))))),
-    npcs.length > 0 && fold('npcs', h('h3', {}, t('npcs')), h('div', { class: 'npcs' }, npcs.map((n) => h('button', { type: 'button', class: 'npc', title: t('openWindow'), onclick: () => openPopup('npc', n) },
-      n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name))))));
+    // 0.6.4: the player characters this player may see (their sheet opens in a window), then the NPCs (the GM's pop-up)
+    ...[['pcs', t('pcs'), npcs.filter((n) => n.pc)], ['npcs', t('npcs'), npcs.filter((n) => !n.pc)]].map(([k, title, list]) => list.length > 0 && fold(k, h('h3', {}, title),
+      h('div', { class: 'npcs' }, list.map((n) => h('button', { type: 'button', class: 'npc', title: t('openWindow'), onclick: () => (n.pc && actorById(n.id) ? popOut(sheetFloatId(n.id)) : openPopup('npc', n)) },
+        n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name)))))));
 }
 /** GM, this table: edit in place, show to players, update copies whose original changed, NPC list. */
 function tableCompendium() {

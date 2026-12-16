@@ -319,6 +319,14 @@ export function migrate064(database) {
 }
 migrate064(db);
 
+// ---- 0.6.4: a sheet has one owner (a player slot; none = the GM's sheet): its tokens' ring and its chat picture take the owner's colour.
+// Chosen in Player rights. Once: the slot that has the Edit right becomes the owner (the first one if there were several).
+addColumn('actors', 'owner_slot', 'INTEGER REFERENCES slots(id) ON DELETE SET NULL');
+if (!db.prepare("SELECT 1 FROM settings WHERE key = 'r7owner'").get()) {
+  db.exec(`UPDATE actors SET owner_slot = (SELECT min(slot_id) FROM actor_perms WHERE actor_id = actors.id AND level = 'edit') WHERE owner_slot IS NULL;
+    INSERT INTO settings (key, value) VALUES ('r7owner', '1');`);
+}
+
 const systems = new Map(); // table id -> parsed system (cache)
 export function getSystem(tableId) {
   if (!systems.has(tableId)) {
