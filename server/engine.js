@@ -118,10 +118,20 @@ export function hasDice(node) {
 
 const safe = (n) => (Number.isFinite(n) ? n : 0);
 
+/**
+ * Names that existed and were removed (0.6.4: "bonact", the actions bonus, replaced by the manual mode's "+X"). A formula still using
+ * one fails with a clear message instead of reading 0, unless something now gives that name a value (a stat named so).
+ */
+export const REMOVED_VARS = {
+  bonact: '"bonact" no longer exists (removed in 0.6.4): adjust actions with the manual mode (+X) and take it out of the formula',
+  actbon: '"actbon" (bonact) no longer exists (removed in 0.6.4): adjust actions with the manual mode (+X) and take it out of the formula',
+};
 function evalNode(n, ctx, rng, log) {
   switch (n.k) {
     case 'num': return n.v;
-    case 'var': return Number(ctx[n.name]) || 0; // unknown names resolve to 0
+    case 'var':
+      if (REMOVED_VARS[n.name] && !Object.hasOwn(ctx, n.name)) throw new FormulaError(REMOVED_VARS[n.name]);
+      return Number(ctx[n.name]) || 0; // unknown names resolve to 0
     case 'neg': return -evalNode(n.e, ctx, rng, log);
     case 'fn': return safe(FUNCS[n.name](n.args.map((a) => evalNode(a, ctx, rng, log))));
     case 'dice': {

@@ -2,7 +2,6 @@
   "id": "foxyverse",
   "name": "Foxyverse",
   "version": 1,
-  "moveSpeed": 6,
   "stats": [
     {
       "id": "constitution",
@@ -104,7 +103,7 @@
       "aliases": [
         "actions"
       ],
-      "formula": "max(1, lvl\\5) + agi\\10 + bonact"
+      "formula": "max(1, lvl\\5 + agi\\10)"
     }
   ],
   "quickRolls": [

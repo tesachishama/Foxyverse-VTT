@@ -1,20 +1,65 @@
 // Applies a system definition (system/foxyverse.json, editable in-app) to actors and rolls.
-import { evaluate, evaluateStatic, parseFormula, parseCommand, hasDice, norm, translate, annotate, FormulaError, defaultRng } from './engine.js';
+import { evaluate, evaluateStatic, parseFormula, parseCommand, hasDice, norm, translate, annotate, FormulaError, defaultRng, REMOVED_VARS } from './engine.js';
 import { canonizeSlotToken } from '../public/slots.js';
-import { MOVE_SPEED } from '../public/walls.js';
+import { MOVE_SPEED, OLD_MOVE_SPEED, cleanMoveSpeed } from '../public/walls.js';
 import { randomBytes } from 'node:crypto';
 
 const WORD = /^[a-z_]+$/;
 const KINDS = ['damage', 'heal', 'theal', 'mana', 'generic'];
 // Variable names the app itself provides to every formula.
 const BUILTIN = {
-  lvl: ['lvl', 'niv'], bonact: ['bonact', 'actbon'], bonspe: ['bonspe', 'spebon', 'vitbon', 'bonvit'],
+  lvl: ['lvl', 'niv'], bonspe: ['bonspe', 'spebon', 'vitbon', 'bonvit'],
   pdef: ['pdef', 'defp'], mdef: ['mdef', 'defm'],
   curhp: ['curhp', 'hpcur', 'pvact', 'actpv'],
   temhp: ['temhp', 'hptem', 'pvtem', 'tempv', 'temphp', 'hptemp', 'temppv', 'pvtemp'],
   curmp: ['curmp', 'mpcur', 'pmact', 'actpm'], curfav: ['curfav', 'favcur', 'favact', 'actfav'],
 };
 const REQUIRED_DERIVED = ['maxhp', 'maxmp', 'maxfav', 'act'];
+/**
+ * The actions formula (0.6.4): the minimum of 1 is on the whole total. The two earlier defaults (before 0.6.0, then 0.6.0 to 0.6.3) used
+ * "bonact", the actions bonus of the sheet, which is gone: the GM adjusts actions with the manual mode ("+X").
+ */
+export const ACT_FORMULA = 'max(1, lvl\\5 + agi\\10)';
+export const LEGACY_ACT_FORMULAS = ['max(1, lvl\\5 + agi\\10) + bonact', 'max(1, lvl\\5) + agi\\10 + bonact'];
+/**
+ * A system whose actions formula is still exactly one of the earlier defaults gets the current one (a new object), else null. An edited
+ * formula is never touched (if it still reads bonact, it fails with a clear message: see REMOVED_VARS).
+ */
+export function withCurrentActions(sys) {
+  if (!(sys?.derived ?? []).some((d) => d?.id === 'act' && LEGACY_ACT_FORMULAS.includes(d.formula))) return null;
+  return { ...sys, derived: sys.derived.map((d) => (d?.id === 'act' && LEGACY_ACT_FORMULAS.includes(d.formula) ? { ...d, formula: ACT_FORMULA } : d)) };
+}
+/**
+ * A sheet's old actions bonus (bonact, gone in 0.6.4) as a relative manual value on its actions: "+bonact" added to the adjustment already
+ * there ("+1" and bonact 2 give "+3"; "+lvl" gives "+lvl+2"). The manual mode is turned on for it; when it was off, the values it kept were
+ * not in use: they are cleared so that they do not come back into play. A typed value without a sign (it replaced the formula, so the bonus
+ * did not count) is kept as it is. Returns the new data (bonact removed) or null when the sheet has no bonact field.
+ */
+export function withoutBonact(data) {
+  if (!data || typeof data !== 'object' || !Object.hasOwn(data, 'bonact')) return null;
+  const { bonact, ...rest } = data, n = Math.trunc(Number(bonact)) || 0;
+  if (!n) return rest;
+  const was = rest.manual && typeof rest.manual === 'object' ? rest.manual : {};
+  const manual = was.on === true ? { ...was } : { on: true, ...Object.fromEntries(Object.keys(MANUAL_FIELDS).map((k) => [k, null])) };
+  const cur = was.on === true ? manual.act : null;
+  const rel = relativeManual(cur);
+  if (cur != null && cur !== '' && rel == null && Number.isFinite(Number(cur))) return { ...rest, manual }; // a plain typed value: the bonus never counted
+  const sign = (v) => (v < 0 ? `${v}` : `+${v}`);
+  if (rel == null) manual.act = sign(n);
+  else if (/^[+-]\d+$/.test(rel)) manual.act = sign(Number(rel) + n);
+  else manual.act = `${rel}${sign(n)}`;
+  return { ...rest, manual };
+}
+/**
+ * The token speed of a table (0.6.4: a table setting, no longer in the rules) from rules saved before: a speed that was changed is kept;
+ * none, or the old default (6), gives the new default (2.5).
+ */
+export function legacyMoveSpeed(sys) {
+  const v = sys?.moveSpeed;
+  if (v == null || v === '' || !Number.isFinite(Number(v))) return MOVE_SPEED;
+  const c = cleanMoveSpeed(v);
+  return c === OLD_MOVE_SPEED ? MOVE_SPEED : c;
+}
 /** The bio part of a sheet and its labels, renamed per language in the system editor (ROADMAP 3 §2.8). */
 export const BIO_FIELDS = ['race', 'class', 'element', 'level'];
 export const BIO_LABELS = { race: { fr: 'Race', en: 'Race' }, class: { fr: 'Classe', en: 'Class' }, element: { fr: 'Élément', en: 'Element' }, level: { fr: 'Niveau', en: 'Level' } };
@@ -95,8 +140,14 @@ export const isEquipped = (it) => (it.usedSlots?.length ?? 0) > 0;
 const setAll = (vars, names, v) => names.forEach((n) => { vars[n] = v; });
 
 // ---------------------------------------------------------------- system
-export function validateSystem(raw) {
+/**
+ * Check and clean a system. opts.lenient (rules already stored, loaded again): a formula still reading a removed name (bonact) does not
+ * stop the loading; it fails on the sheets with a clear message. Saving and importing are strict, except that the earlier default actions
+ * formulas become the current one (withCurrentActions). moveSpeed is no longer part of the rules (0.6.4: a table setting): it is dropped.
+ */
+export function validateSystem(raw, opts = {}) {
   if (!raw || typeof raw !== 'object') throw new Error('System must be a JSON object');
+  raw = withCurrentActions(raw) ?? raw;
   if (JSON.stringify(raw).length > 300_000) throw new Error('System definition is too large');
   const used = new Map(); // variable name -> owner
   const claim = (name, owner) => {
@@ -123,6 +174,7 @@ export function validateSystem(raw) {
   const probe = {};
   stats.forEach((s) => setAll(probe, [s.id, ...s.aliases], 10));
   Object.values(BUILTIN).forEach((names) => setAll(probe, names, 1));
+  if (opts.lenient) Object.keys(REMOVED_VARS).forEach((n) => { if (!Object.hasOwn(probe, n)) probe[n] = 0; });
   for (const d of derived) {
     try { setAll(probe, [d.id, ...d.aliases], evaluateStatic(d.formula, probe)); }
     catch (e) { throw new Error(`derived ${d.id}: ${e.message}`); }
@@ -156,10 +208,8 @@ export function validateSystem(raw) {
   // 0.6.3: each spell names the stat it is cast with; defaultStat is a new spell's. armedStat / unarmedStat only place older spells ("armed" box)
   const spells = { defaultStat: spellStat(raw.spells?.defaultStat, raw.spells?.unarmedStat ?? 'int'), armedStat: spellStat(raw.spells?.armedStat, 'foc'), unarmedStat: spellStat(raw.spells?.unarmedStat, 'int') };
   const rules = (raw.rules ?? []).slice(0, 100).map((r) => ({ title: str(r.title, 100), body: str(r.body, 20000) }));
-  // pass 5 §2.3: how fast tokens run along their way on the map, in cells a second (tables saved before have none: the default)
-  const sp = Number(raw.moveSpeed), moveSpeed = raw.moveSpeed != null && raw.moveSpeed !== '' && Number.isFinite(sp) ? Math.min(60, Math.max(0.5, Math.round(sp * 10) / 10)) : MOVE_SPEED;
   const { bio, labels } = cleanBio(raw);
-  return { id: norm(raw.id || 'custom'), name: str(raw.name || 'Custom system', 60), version: int(raw.version ?? 1, 0, 1e6), stats, character, spells, derived, quickRolls, rollTypes, knowledgeTiers: tiers, rules, bio, labels, moveSpeed };
+  return { id: norm(raw.id || 'custom'), name: str(raw.name || 'Custom system', 60), version: int(raw.version ?? 1, 0, 1e6), stats, character, spells, derived, quickRolls, rollTypes, knowledgeTiers: tiers, rules, bio, labels };
 }
 
 /**
@@ -189,7 +239,7 @@ export function defaultActorData(sys) {
   const stats = {};
   sys.stats.forEach((s) => { stats[s.id] = { base: sys.character.baseStat, passive: 0 }; });
   const data = { bio: Object.fromEntries((sys.bio ?? BIO_FIELDS.map((id) => ({ id }))).map((f) => [f.id, f.id === 'level' ? 1 : ''])), stats, hp: { cur: 0, temp: 0 }, mp: { cur: 0 }, fav: { cur: 0 },
-    bonact: 0, bonspe: 0, darkvision: false, hideName: false, hideImage: false, talents: [], spells: [], items: [], currency: { pc: 0, pa: 0, po: 0 }, notes: '' };
+    bonspe: 0, darkvision: false, hideName: false, hideImage: false, talents: [], spells: [], items: [], currency: { pc: 0, pa: 0, po: 0 }, notes: '' };
   return fillResources(sys, data);
 }
 
@@ -236,7 +286,7 @@ export function sanitizeActorData(raw, sys) {
     hp: { cur: int(r.hp?.cur, -9999, 999999), temp: int(r.hp?.temp, 0, 999999) },
     mp: { cur: int(r.mp?.cur, 0, 999999) },
     fav: { cur: int(r.fav?.cur, 0, 999) },
-    bonact: int(r.bonact, -99, 99), bonspe: int(r.bonspe, -999, 999),
+    bonspe: int(r.bonspe, -999, 999), // bonact (the actions bonus) is gone since 0.6.4: see withoutBonact
     tokenSize: Math.min(10, Math.max(0.25, Number(r.tokenSize) || 1)), // the size of its tokens when placed, in cells (pass 5 §3.7)
     darkvision: r.darkvision === true, // sees its whole vision zone without light (in black and white where it is dark)
     hideName: r.hideName === true, hideImage: r.hideImage === true, // the GM hides this NPC's name / picture from players (ROADMAP 4 §4.5-4.6; only the GM changes them)
@@ -284,7 +334,6 @@ export function actorContext(sys, data) {
     setAll(vars, [s.id, ...s.aliases], stats[s.id].total);
   }
   setAll(vars, BUILTIN.lvl, Number(data.bio?.level) || 1);
-  setAll(vars, BUILTIN.bonact, Number(data.bonact) || 0);
   setAll(vars, BUILTIN.bonspe, Number(data.bonspe) || 0);
   const pdef = withManual(data, 'pdef', equipped.reduce((a, i) => a + (Number(i.pdef) || 0), 0), vars);
   const mdef = withManual(data, 'mdef', equipped.reduce((a, i) => a + (Number(i.mdef) || 0), 0), vars);
@@ -295,6 +344,7 @@ export function actorContext(sys, data) {
     const typed = data?.manual?.on && data.manual[d.id] != null && typeof data.manual[d.id] !== 'string'; // a plain typed value: no formula at all
     if (!typed) { try { v = evaluateStatic(d.formula, vars); } catch (e) { errors[d.id] = e.message; } }
     v = withManual(data, d.id, v, vars);
+    if (d.id === 'act') v = Math.max(1, v); // 0.6.4: never fewer than 1 action, whatever the formula or the manual mode give
     derived[d.id] = v; setAll(vars, [d.id, ...d.aliases], v);
   }
   setAll(vars, BUILTIN.curhp, Number(data.hp?.cur) || 0);

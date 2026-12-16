@@ -13,11 +13,11 @@ import { db, UPLOAD_DIR, DATA_DIR, getSystem, setSystem, forgetSystem, loadDefau
 import { rollRows, rollStats } from './rollstats.js';
 import { parseCommand, evaluate, evaluateStatic, FormulaError } from './engine.js';
 import { resultSummary, rerollHistory } from '../public/format.js';
-import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, restActor, undoRest, tokenImage, fullImage, levelPointsUpTo, resourceMaxes, followMax, fillResources } from './rules.js';
+import { validateSystem, formulaUses, defaultActorData, sanitizeActorData, actorContext, pointBudget, executeRoll, applyRoll, castSpell, undoApply, restActor, undoRest, tokenImage, fullImage, levelPointsUpTo, resourceMaxes, followMax, fillResources, withoutBonact, legacyMoveSpeed } from './rules.js';
 import { logServerError } from './log.js';
 import { diffSystems } from './sysdiff.js';
 import { parseNarration, uniqueAlias, aliasFrom, NARRATOR } from './narration.js';
-import { normWall, moveBlocked, pathBlocked, cleanPath, radiusStep, W } from '../public/walls.js';
+import { normWall, moveBlocked, pathBlocked, cleanPath, radiusStep, W, cleanMoveSpeed } from '../public/walls.js';
 import { exploreDims } from '../public/vision.js';
 import { ghostStart } from '../public/tp.js';
 import { cleanRulerPts, rulerAllowed } from '../public/ruler.js';
@@ -51,7 +51,7 @@ const getRow = (table, id) => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).
 const inTable = (table, id, tableId) => { const r = getRow(table, id); return r && r.table_id === tableId ? r : null; };
 const tokenInTable = (id, tableId) => db.prepare('SELECT t.* FROM tokens t JOIN scenes s ON s.id = t.scene_id WHERE t.id = ? AND s.table_id = ?').get(idOf(id), tableId);
 const tableBySlug = (slug) => db.prepare('SELECT * FROM game_tables WHERE slug = ?').get(String(slug ?? ''));
-const tableView = (t) => ({ slug: t.slug, name: t.name, listed: !!t.listed, frozen: !!t.frozen });
+const tableView = (t) => ({ slug: t.slug, name: t.name, listed: !!t.listed, frozen: !!t.frozen, moveSpeed: cleanMoveSpeed(t.move_speed) }); // moveSpeed: the token speed (0.6.4, cells a second)
 /** The campaigns a library map belongs to (pass 5 §3.3). */
 const mapCampaignIds = (sceneId) => db.prepare('SELECT campaign_id FROM scene_campaigns WHERE scene_id = ? ORDER BY campaign_id').all(sceneId).map((r) => r.campaign_id);
 function setMapCampaigns(sceneId, list) {
@@ -235,18 +235,22 @@ const hangUp = (c, ev) => { clients.delete(c); send(c, ev); c.res.end(); };
 function dropPlayer(slotId, reason = 'kicked') {
   for (const c of [...clients]) if (c.user.role === 'player' && c.user.id === slotId) hangUp(c, { type: reason });
 }
-const lookShown = new Map(); // token id -> last look sent (dead, darkvision), so a sheet change only re-sends the tokens whose look changed
+// token id -> the look last sent (dead, darkvision), so a sheet change only re-sends the tokens whose look changed. 0.6.4: every push of a
+// token records it, and a deleted token's entry goes (SQLite gives a deleted token's id to the next one: a token put down while its sheet
+// was at 0 HP could find the "alive" look of an older token there, and then a heal sent nothing to the players, who kept seeing it dead)
+const lookShown = new Map();
+const tokenLook = (t) => `${tokenDead(t)}|${tokenDarkvision(t)}${t.hpbar === 'all' ? '|' + JSON.stringify(tokenHp(t, { role: 'player', id: -1 })) : ''}`; // a bar shown to all: its HP
 const pushActor = (row, by) => {
   broadcast(row.table_id, (u) => (canSeeActor(u, row) ? { type: 'actor', op: 'upsert', data: actorView(row, u), by } : null));
   for (const t of db.prepare('SELECT * FROM tokens WHERE actor_id = ?').all(row.id)) {
-    const look = `${tokenDead(t)}|${tokenDarkvision(t)}${t.hpbar === 'all' ? '|' + JSON.stringify(tokenHp(t, { role: 'player', id: -1 })) : ''}`; // a bar shown to all: its HP
-    if (lookShown.get(t.id) !== look) { lookShown.set(t.id, look); pushToken(t, null); } // no echo id: every page, the sender's included, updates the look
+    if (lookShown.get(t.id) !== tokenLook(t)) pushToken(t, null); // no echo id: every page, the sender's included, updates the look
   }
 };
 const sceneOf = (id) => getRow('scenes', id);
 /** path: [[x, y]...] the way the token went (start first), so that every page animates it along that way (not through walls). */
 const pushToken = (row, by, path = null) => {
   const sc = sceneOf(row.scene_id); if (!sc?.table_id) return;
+  lookShown.set(row.id, tokenLook(row));
   const pub = !!sc.active && !row.hidden;
   broadcast(sc.table_id, (u) => ({ type: 'token', op: 'upsert', data: tokenView(row, u), by, ...(path ? { path } : {}) }), (u) => u.role === 'gm' || pub);
   if (!pub) broadcast(sc.table_id, { type: 'token', op: 'delete', data: { id: row.id }, by }, (u) => u.role !== 'gm');
@@ -368,8 +372,9 @@ admin('PATCH', '/tables/:slug', ({ params, body }) => {
   const cur = tableBySlug(params.slug); if (!cur) throw notFound();
   const slug = body.slug !== undefined ? cleanSlug(body.slug) : cur.slug;
   if (slug !== cur.slug && tableBySlug(slug)) throw bad('That address is taken');
-  db.prepare('UPDATE game_tables SET slug = ?, name = ?, listed = ?, campaign_id = ? WHERE id = ?').run(slug, body.name !== undefined ? tableName(body.name, cur.name) : cur.name,
-    body.listed !== undefined ? (body.listed ? 1 : 0) : cur.listed, body.campaignId !== undefined ? campaignId(body.campaignId) : cur.campaign_id, cur.id);
+  db.prepare('UPDATE game_tables SET slug = ?, name = ?, listed = ?, campaign_id = ?, move_speed = ? WHERE id = ?').run(slug, body.name !== undefined ? tableName(body.name, cur.name) : cur.name,
+    body.listed !== undefined ? (body.listed ? 1 : 0) : cur.listed, body.campaignId !== undefined ? campaignId(body.campaignId) : cur.campaign_id,
+    body.moveSpeed !== undefined ? cleanMoveSpeed(body.moveSpeed) : cur.move_speed, cur.id); // the token speed (0.6.4): a table setting
   const row = getRow('game_tables', cur.id);
   broadcast(cur.id, { type: 'table', data: tableView(row) }); // a new address sends everyone to it
   return adminTableView(row);
@@ -818,6 +823,7 @@ tbl('DELETE', '/tokens/:id', 'gm', ({ table, by, params }) => {
   const row = tokenInTable(params.id, table.id); if (!row) throw notFound();
   const pub = !!sceneOf(row.scene_id)?.active;
   db.prepare('DELETE FROM tokens WHERE id = ?').run(row.id);
+  lookShown.delete(row.id);
   broadcast(table.id, { type: 'token', op: 'delete', data: { id: row.id }, by }, (u) => u.role === 'gm' || pub);
   return { ok: true };
 });
@@ -1716,7 +1722,7 @@ function tableData(table) {
   const actors = all('SELECT * FROM actors WHERE table_id = ? ORDER BY id'), journals = all('SELECT * FROM journals WHERE table_id = ? ORDER BY id');
   const comp = all('SELECT * FROM compendium WHERE table_id = ? ORDER BY id');
   return {
-    table: { name: table.name, slug: table.slug, listed: !!table.listed, campaignId: table.campaign_id ?? null },
+    table: { name: table.name, slug: table.slug, listed: !!table.listed, campaignId: table.campaign_id ?? null, moveSpeed: cleanMoveSpeed(table.move_speed) }, // the token speed: a table setting since 0.6.4
     campaigns: campaignRefs([table.campaign_id, ...libraryMapsOf(table.campaign_id).flatMap((m) => m.campaignIds), ...actors.map((a) => a.campaign_id), ...journals.map((j) => j.campaign_id), ...comp.map((c) => c.campaign_id)]),
     system: getSystem(table.id),
     slots: slotsOf(table.id).map((s) => ({ id: s.id, name: s.name, color: s.color })),
@@ -1741,7 +1747,7 @@ const list = (v) => (Array.isArray(v) ? v : []);
 function insertActors(tableId, sys, actors, campOf, { keepShown = true } = {}) {
   const map = new Map(), t = now();
   for (const a of list(actors)) {
-    const name = String(a?.name ?? 'Character').slice(0, 80) || 'Character', data = sanitizeActorData(a?.data, sys);
+    const name = String(a?.name ?? 'Character').slice(0, 80) || 'Character', data = sanitizeActorData(withoutBonact(a?.data) ?? a?.data, sys); // older files: the actions bonus becomes a manual "+X" (0.6.4)
     const r = db.prepare('INSERT INTO actors (table_id, name, owner_id, data, created, updated, campaign_id, alias, alias_auto, shown) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(tableId, name, null, JSON.stringify(data), t, t, campOf(a?.campaignId), uniqueAlias(aliasFrom(a?.alias ?? '') || name, aliasesOf(tableId)), a?.aliasAuto === false ? 0 : 1, keepShown && a?.shown ? 1 : 0);
     map.set(a?.id, Number(r.lastInsertRowid));
@@ -1771,12 +1777,17 @@ function remapPins(sceneMap, journalMap) {
 }
 /** A table backup into a new table; every id is remapped (slots, scenes, sheets, tokens, chat, journal visibility). */
 function importTable(d, { name, slug }) {
-  let sys; try { sys = validateSystem(d.system); } catch (e) { throw bad('Damaged archive: invalid rules (' + e.message + ')'); }
+  lookShown.clear(); // new tokens may take the ids of deleted ones: their looks are sent again on the next change
+  // lenient: rules saved with a formula that still reads a removed name (bonact) import as they are; the sheets show the error (0.6.4)
+  let sys; try { sys = validateSystem(d.system, { lenient: true }); } catch (e) { throw bad('Damaged archive: invalid rules (' + e.message + ')'); }
+  // the token speed (0.6.4): the table's own, else (older files) the one of its rules when it was changed, else the default
+  const speed = d.table?.moveSpeed != null ? cleanMoveSpeed(d.table.moveSpeed) : legacyMoveSpeed(d.system);
   db.exec('BEGIN');
   try {
     const campMap = mapCampaigns(d.campaigns), campOf = (id) => campMap.get(id) ?? null;
     const tSlug = freeSlug(slug || d.table?.slug), tName = freeTableName(name || d.table?.name || tSlug);
     const tableId = Number(db.prepare('INSERT INTO game_tables (slug, name, listed, system, created, campaign_id) VALUES (?,?,?,?,?,?)').run(tSlug, tName, d.table?.listed === false ? 0 : 1, JSON.stringify(sys), now(), campOf(d.table?.campaignId)).lastInsertRowid);
+    db.prepare('UPDATE game_tables SET move_speed = ? WHERE id = ?').run(speed, tableId);
     const slotMap = new Map();
     for (const s of list(d.slots)) slotMap.set(s?.id, Number(db.prepare('INSERT INTO slots (table_id, name, color, created) VALUES (?,?,?,?)').run(tableId, slotName(s?.name, 'Player'), color(s?.color), now()).lastInsertRowid));
     const sceneMap = new Map();
@@ -1893,9 +1904,10 @@ admin('POST', '/packs', ({ res, body }) => {
 });
 /** A pack into a table: copies, tagged with the pack's campaign; compendium copies remember their original (when it is on this server). */
 function importPack(table, d, { applySystem = false } = {}) {
+  lookShown.clear();
   const sys = getSystem(table.id), counts = { items: 0, spells: 0, actors: 0, scenes: 0, journals: 0, sounds: 0, system: false };
   let packSys = null;
-  if (d.system) { try { packSys = validateSystem(d.system); } catch (e) { throw bad('Damaged pack: invalid rules (' + e.message + ')'); } }
+  if (d.system) { try { packSys = validateSystem(d.system, { lenient: true }); } catch (e) { throw bad('Damaged pack: invalid rules (' + e.message + ')'); } }
   db.exec('BEGIN');
   try {
     const camp = d.campaign?.name ? mapCampaigns([{ id: 'pack', name: d.campaign.name }]).get('pack') : table.campaign_id ?? null;

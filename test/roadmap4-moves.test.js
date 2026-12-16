@@ -20,9 +20,10 @@ test('paths: blocked segment, length, cells (a diagonal step is one cell), point
 });
 
 test('paths: the animation runs at the table speed and never lasts longer than 12 cells', () => {
-  // pass 5 §2.3: 6 cells a second by default (half the old speed), capped at 12 cells (2 s); the cap follows the table's speed
-  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 600, y: 0 }], 100), 1000); // 6 cells
-  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 100000, y: 0 }], 100), 2000);
+  // 0.6.4: 2.5 cells a second by default (a table setting), capped at 12 cells (4.8 s); the cap follows the table's speed
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 500, y: 0 }], 100), 2000); // 5 cells
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 100000, y: 0 }], 100), 4800);
+  assert.equal(animDuration([{ x: 0, y: 0 }, { x: 600, y: 0 }], 100, 6), 1000);
   assert.equal(animDuration([{ x: 0, y: 0 }, { x: 600, y: 0 }], 100, 12), 500);
   assert.equal(animDuration([{ x: 0, y: 0 }, { x: 100000, y: 0 }], 100, 12), 1000);
   assert.equal(animDuration([{ x: 0, y: 0 }, { x: 300, y: 0 }], 100, 3), 1000);

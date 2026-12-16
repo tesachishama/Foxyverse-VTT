@@ -8,7 +8,7 @@ import { sortable, dragHandle } from './dragsort.js';
 import { openTokenCropper } from './tokencrop.js';
 import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, matchesSearch, MOD_BONUS, MOD_MALUS, pickStep, rollModifier, sheetMatches, sortEntries, COMP_SORTS, moveNear, rerollHistory } from './format.js';
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
-import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
+import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, animRate, MOVE_SPEED, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
 import { dingStart, tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
@@ -398,8 +398,8 @@ function viewersOf(tokens) {
 // stays where the token was.
 const anims = new Map(); // token id -> { segs: [{ pts, total, dur }] (queued ways, the first one running), p: ms into segs[0], last }
 let animFrame = 0;
-/** The table's animation speed, in cells a second (its rules; 6 by default). */
-const moveSpeed = () => Number(S.system?.moveSpeed) || 6;
+/** The table's animation speed, in cells a second (a table setting since 0.6.4; 2.5 by default). */
+const moveSpeed = () => Number(S.table?.moveSpeed) || MOVE_SPEED;
 /** Where a token is going: the end of its queued moves (where the server has it), else where it is drawn. */
 function goingTo(tok) { const a = anims.get(tok.id), s = a?.segs[a.segs.length - 1]; return s ? s.pts[s.pts.length - 1] : { x: tok.x, y: tok.y }; }
 /** Queue an accepted way: the token runs along it after the ways already queued (or from its start, now). */
@@ -420,9 +420,9 @@ function stepAnims() {
   for (const [id, a] of anims) {
     const tok = S.tokens.find((x) => x.id === id);
     if (!tok || held.has(id)) { anims.delete(id); continue; } // picked up again on this page: the drag wins
-    // far behind (keys held down, a burst of moves): it hurries, so it is never much more than a few cells late
-    const left = a.segs.reduce((s, q) => s + q.total, 0) - (a.p / a.segs[0].dur) * a.segs[0].total;
-    a.p += (now - a.last) * Math.max(1, left / (a.grid * 3)); a.last = now;
+    // 0.6.4: a constant speed; only while other moves wait behind this one (keys held down, a burst of moves) does it run faster, still
+    // at a constant pace, until the last one (the speed used to depend on the distance left: a long way started fast, then slowed down)
+    a.p += (now - a.last) * animRate(a.segs.length); a.last = now;
     while (a.segs.length && a.p >= a.segs[0].dur) { const done = a.segs.shift(); a.p -= done.dur; if (!a.segs.length) Object.assign(tok, done.pts[done.pts.length - 1]); }
     if (!a.segs.length) { anims.delete(id); continue; }
     const s = a.segs[0]; Object.assign(tok, pointAlong(s.pts, (a.p / s.dur) * s.total));
@@ -1562,7 +1562,7 @@ function sheetView(a, { floating = false } = {}) {
       h('span', { class: 'dim' }, `${t('points')}: `, C(a, 'points.spent'), ' / ', C(a, 'points.budget'))),
     h('table', { class: 'stats' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, t('base')), h('th', {}, t('item')), h('th', {}, t('passive')), h('th', {}, t('total')))), h('tbody', {}, rows)),
     h('div', { class: 'quick' }, sys.quickRolls.map((q) => rollBtn(q.id, q.label, 'roll wide')),
-      h('label', {}, t('actions') + ' +', lockable(num(d, 'bonact', -99))), h('label', {}, '+', lockable(num(d, 'bonspe', -999))))), statsLock);
+      h('label', {}, t('moveBonus') + ' +', lockable(num(d, 'bonspe', -999))))), statsLock); // 0.6.4: no more actions bonus (the manual mode's +X)
 
   // Tiers in roll terms, shown signed as they act on the die: T2 "-3" (a roll-under check gets easier). Display only.
   const tierMod = (n) => Number(sys.knowledgeTiers[n] ?? 0);
@@ -1890,6 +1890,9 @@ function tablePanel() {
     h('section', { class: 'sec' }, h('h3', {}, t('tableSettings')),
       h('label', {}, t('tableName'), h('input', { type: 'text', value: S.table.name, maxlength: 60, onchange: (e) => patchTable({ name: e.target.value }) })),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.table.listed, onchange: (e) => patchTable({ listed: e.target.checked }) }), t('listed')),
+      // 0.6.4: the token speed is a setting of the table (it was in the rules)
+      h('label', { title: t('moveSpeedHint') }, t('moveSpeed'), h('input', { type: 'number', class: 'n', min: 0.5, max: 60, step: 0.5, value: S.table.moveSpeed ?? MOVE_SPEED,
+        onchange: guard((e) => patchTable({ moveSpeed: Number(e.target.value) || MOVE_SPEED })) })),
       h('label', {}, t('campaign'), (() => {
         const sel = h('select', { onchange: guard(async (e) => {
           const id = e.target.value ? Number(e.target.value) : null;
@@ -2635,9 +2638,6 @@ function systemPanel() {
       h('div', { class: 'line' }, h('label', { title: t('defaultSpellStatHint') }, t('defaultSpellStat'),
         statPick((() => { const n = String(draft.spells.defaultStat ?? draft.spells.unarmedStat ?? '').toLowerCase(); return draft.stats.find((x) => x.id === n || (x.aliases ?? []).includes(n))?.id ?? draft.stats[0]?.id; })(),
           (v) => { draft.spells.defaultStat = v; }, t('defaultSpellStat'), draft.stats)))),
-    sec(t('mapRules'), h('label', { title: t('moveSpeedHint') }, t('moveSpeed'),
-      h('input', { type: 'number', class: 'n', min: 0.5, max: 60, step: 0.5, value: draft.moveSpeed ?? 6, oninput: (e) => { draft.moveSpeed = Number(e.target.value) || 6; } })),
-      h('p', { class: 'hint' }, t('moveSpeedHint'))),
     sec(t('derived'), manualSheets.length > 0 && h('p', { class: 'hint' }, t('manualSheets') + ' ' + manualSheets.join(', ')), draft.derived.map((d, i) => formulaRow(draft.derived, d, i, false, REQUIRED.includes(d.id))), addBtn(draft.derived, { id: 'new_value', label: 'Value', aliases: [], formula: '0' })),
     sec(t('quick'), draft.quickRolls.map((q, i) => formulaRow(draft.quickRolls, q, i, true, false)), addBtn(draft.quickRolls, { id: 'new_roll', label: 'Roll', formula: '1d20' })),
     sec(t('rollTypes'), draft.rollTypes.map((r, i) => h('div', { class: 'formula-row' },
