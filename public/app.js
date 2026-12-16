@@ -509,7 +509,7 @@ function sceneEdit(patch, { undoable = true, undoExtra = null } = {}) {
   const sc = viewScene(); if (!sc) return Promise.resolve();
   if (undoable) {
     const prev = {};
-    for (const k of ['walls', 'lights', 'reveal', 'tps', 'pins']) if (k in patch) prev[k] = structuredClone(sc[k] ?? []);
+    for (const k of ['walls', 'lights', 'reveal', 'tps']) if (k in patch) prev[k] = structuredClone(sc[k] ?? []);
     if (Object.keys(prev).length) { S.undo.push({ sceneId: sc.id, prev, ...(undoExtra ?? {}) }); if (S.undo.length > 60) S.undo.shift(); }
   }
   Object.assign(sc, patch); sc._rev = (sc._rev || 0) + 1; map.redraw(); editsPending++;
@@ -684,7 +684,7 @@ function buildShell() {
       // vision, lights and TP ghosts come from where the tokens' eyes are (a drag reveals nothing before the server accepts it)
       const seeing = tokens.map((x) => { const at = eyesAt(x); return at ? { ...x, x: at.x, y: at.y } : x; });
       const { eyes, own } = viewersOf(seeing);
-      const ghosts = sc ? ghostsOf(seeing.filter((x) => !x.hidden || isGM()), sc.tps, sc.grid) : []; // tokens on TP cells, copied on the linked cells
+      const ghosts = sc ? ghostsOf(seeing.filter((x) => (!x.hidden || isGM()) && x.journalId == null), sc.tps, sc.grid) : []; // tokens on TP cells, copied on the linked cells
       const eye = (x, at = x) => ({ x: at.x, y: at.y, vision: x.vision, darkvision: tokenDarkvision(x) });
       return {
         rulers: liveRulers(rulers, Date.now()), myColor: myColor(),
@@ -715,10 +715,8 @@ function buildShell() {
     onDoor: toggleDoor,
     onVision: rememberSeen,
     onPick: (item) => setSelection(new Set(), item ? [item] : []),
-    onOpen: (tok) => { if (tok.actorId && actorById(tok.actorId)) { S.sheetId = tok.actorId; openTab('sheets'); } },
+    onOpen: openTokenDoc, // a double click (0.6.5): what the token stands for, in its own window
     onSceneEdit: sceneEdit,
-    pinInfo: (p) => { const j = S.journals.find((x) => x.id === p.journalId); return j ? { image: j.image, title: j.title } : isGM() ? { image: null, title: '?' } : null; },
-    onPinOpen: (p) => { const j = p && S.journals.find((x) => x.id === p.journalId); if (j) openPopup('journal', j); },
     onRuler: (pts, end) => (end ? rulerSend.flush(null) : rulerSend.push(pts)),
   });
   buildChat();
@@ -726,6 +724,18 @@ function buildShell() {
   restoreFloats();
   renderAll();
   audio.sync(S.playing, S.sounds);
+}
+/**
+ * What a token stands for, opened by a double click on it (0.6.5): each kind says how to find its document (null: none, or this page may
+ * not see it; the server sends only what it may see) and how to open it in a window. A journal entry's token opens the entry; a sheet's
+ * token, the sheet in its own window (read-only when it can only be viewed). Another kind of token (creatures, later) adds a line here.
+ */
+const TOKEN_DOCS = [
+  { find: (tok) => (tok.journalId != null ? S.journals.find((j) => j.id === tok.journalId) : null), open: (j) => openPopup('journal', j) },
+  { find: (tok) => (tok.actorId ? actorById(tok.actorId) : null), open: (a) => popOut(sheetFloatId(a.id)) },
+];
+function openTokenDoc(tok) {
+  for (const kind of TOKEN_DOCS) { const doc = tok && kind.find(tok); if (doc) return kind.open(doc); }
 }
 function renderAll() { renderDock(); renderChat(); renderChatWho(); renderInspector(); renderHud(); map?.redraw(); syncExplored(); }
 
@@ -826,7 +836,7 @@ function gmNav() {
 const TAB_ICON = { sheets: 'bio', notes: 'edit', journal: 'notes', rules: 'stats', comp: 'inventory', table: 'tab', system: 'settings', map: 'tab', stats: 'd20' };
 // ROADMAP 3 §3.1: the journal tab is the GM's; players read the entries they may see in the compendium.
 const tabList = () => (S.mapMode ? [['map', t('mapLibrary')]] : [['sheets', t('sheets')], ['notes', t('notesTab')], ...(isGM() ? [['journal', t('journal')]] : []), ['rules', t('rules')], ['comp', t('compendium')],
-  ...(isGM() ? [['table', t('table')], ['sound', t('sound')], ['system', t('system')], ['stats', t('rollStats')]] : [])]);
+  ...(isGM() ? [['table', t('table')], ['sound', t('sound')], ['system', t('system')]] : []), ['stats', t('rollStats')]]); // 0.6.5: players have the roll statistics too (stat checks)
 const tabLabel = (id) => tabList().find(([x]) => x === id)?.[1] ?? id;
 /** What a tab needs when it comes into view. */
 function enterTab(id) { if (id === 'system') S.draft = null; if (id === 'comp') refreshComp(); if (id === 'stats') loadRollStats(); }
@@ -1231,7 +1241,20 @@ const loadOlderChat = guard(async () => {
 const doRoll = guard(async (text, actorId = S.actorId, extra = {}) => {
   const m = await api('POST', '/chat', { text, actorId, ...extra });
   upsert(S.chat, m); renderChat();
+  return m;
 });
+/** The selected token a roll button rolls for (0.6.5): the first selected token that has a sheet (journal entries have none). */
+const selectedSheetToken = () => [...S.selected].map((id) => S.tokens.find((x) => x.id === id)).find((tk) => tk?.actorId != null && tk.journalId == null);
+/**
+ * A roll button (a description, the journal, the chat, the rules...; 0.6.5): with the stats of the selected token's sheet when a token is
+ * selected and this page may edit its sheet (the server checks it again), else as before (the sheet given, else who speaks).
+ */
+const buttonRoll = (text, actorId = S.actorId) => {
+  const tok = selectedSheetToken();
+  if (!tok) return doRoll(text, actorId);
+  if (!isGM() && actorById(tok.actorId)?.perm !== 'edit') return toast(t('rollNotYourToken'));
+  return doRoll(text, null, { tokenId: tok.id });
+};
 /** Two messages in a row from the same person speaking as the same character (within 5 minutes): the second one does not repeat the token. */
 const sameSpeaker = (a, b) => !!a && !!b && a.userId === b.userId && (a.actorId ?? null) === (b.actorId ?? null) && a.whisper === b.whisper
   && ['text', 'roll'].includes(a.body.t) && ['text', 'roll'].includes(b.body.t) && Math.abs((b.ts ?? 0) - (a.ts ?? 0)) < 300_000;
@@ -1269,15 +1292,16 @@ function msgNode(m, cont = false) {
   const b = m.body, color = senderColor(m), del = isGM() && h('button', { class: 'x', title: t('del'), onclick: guard(() => api('DELETE', '/chat/' + m.id)) }, '×');
   const whisper = m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm'));
   if (b.t === 'info' && b.rest) return restNode(m, b, del);
-  if (b.t === 'info') return h('div', { class: 'msg info' }, stamp(m), b.cast?.name != null ? castText(b.cast) : b.text, del);
+  if (b.t === 'info') return h('div', { class: 'msg info' + (b.cast?.cancelled ? ' cancelled' : '') }, stamp(m), b.cast?.name != null ? (b.cast.cancelled ? h('s', {}, castText(b.cast)) : castText(b.cast)) : b.text,
+    b.cast?.cancelled && h('span', { class: 'dim' }, ' ' + t('castCancelled')), del);
   if (b.t === 'narration') return h('div', { class: 'msg narration' }, stamp(m), whisper,
-    b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, inline(p.text, (c) => doRoll(c)))
-      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), p.ring ?? color, false, p.actorId), nameEl(p.actorId, p.name), h('div', { class: 'body' }, inline(p.text, (c) => doRoll(c)))))), del);
+    b.parts.map((p) => (p.narration ? h('p', { class: 'narr' }, inline(p.text, (c) => buttonRoll(c)))
+      : h('div', { class: 'said' }, avatarEl(p.avatar ?? pictureOf(p.actorId), p.ring ?? color, false, p.actorId), nameEl(p.actorId, p.name), h('div', { class: 'body' }, inline(p.text, (c) => buttonRoll(c)))))), del);
   if (b.t === 'text') {
     const who = b.name ?? (m.actorId && actorById(m.actorId)?.name);
     return h('div', { class: 'msg said' + (cont ? ' cont' : '') }, avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? color, cont, m.actorId),
       !cont && h('div', { class: 'msg-head' }, nameEl(m.actorId, who || m.userName, { style: `color:${color}` }), who && playerTag(m), whisper, stamp(m)),
-      h('div', { class: 'body' }, cont && stamp(m), inline(b.text, (c) => doRoll(c))), del);
+      h('div', { class: 'body' }, cont && stamp(m), inline(b.text, (c) => buttonRoll(c))), del);
   }
   return rollCard(m, b, del, cont);
 }
@@ -1298,7 +1322,7 @@ const openFx = new Set(); // message ids whose effect is open
 function spellFx(m, b) {
   const a = m.actorId && actorById(m.actorId), as = isGM() || a?.perm === 'edit' ? m.actorId : undefined; // its buttons roll as that sheet when allowed
   const open = openFx.has(m.id);
-  const text = h('div', { class: 'spell-fx' + (open ? ' open' : ''), 'data-msg': m.id }, markdown(b.spell.effect || '', (c) => doRoll(c, as))); // Markdown, as on the sheet (pass 5 §6.11)
+  const text = h('div', { class: 'spell-fx' + (open ? ' open' : ''), 'data-msg': m.id }, markdown(b.spell.effect || '', (c) => buttonRoll(c, as))); // Markdown, as on the sheet (pass 5 §6.11)
   const more = !open && h('button', { type: 'button', class: 'quiet see-more hidden', onclick: () => {
     const stick = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 80; // at the bottom: stay there
     openFx.add(m.id); text.classList.add('open'); text.classList.remove('clamped'); more.remove();
@@ -1321,8 +1345,8 @@ function clampFx() {
 }
 function rollCard(m, b, del, cont = false) {
   const mine = m.userId === S.me.id, ownsActor = m.actorId && actorById(m.actorId)?.perm === 'edit';
-  const check = b.kind === 'stat';
-  return h('div', { class: 'msg roll' + (cont ? ' cont' : '') },
+  const check = b.kind === 'stat', cancelled = !!b.cast?.cancelled;
+  return h('div', { class: 'msg roll' + (cont ? ' cont' : '') + (cancelled ? ' cancelled' : '') },
     h('div', { class: 'roll-head' },
       h('span', { class: 'msg-head' }, !cont && avatarEl(b.avatar ?? pictureOf(m.actorId), b.ring ?? senderColor(m), false, m.actorId), nameEl(m.actorId, b.actorName), playerTag(m), ' · ', rollHeading(b), m.whisper && h('em', { class: 'whisper' }, ' → ' + t('gm')), stamp(m)),
       del),
@@ -1337,11 +1361,16 @@ function rollCard(m, b, del, cont = false) {
     b.talents && h('div', { class: 'formula' }, `${t('talents')} : ${b.talents.names.join(', ')} (${signed(b.talents.total)})`),
     b.count > 1 && h('div', { class: 'sum' }, 'Σ ', b.sum),
     b.spell && spellFx(m, b), // success or failure, the spell's effect and its roll buttons
-    h('div', { class: 'roll-actions' },
+    cancelled && h('div', { class: 'cast-cancelled' }, t('castCancelled')), // 0.6.5: the cast was cancelled, its cost given back
+    !cancelled && h('div', { class: 'roll-actions' },
       h('button', { title: mine && (ownsActor || (isGM() && !m.actorId)) ? '' : t('favorFromTokenHint'), onclick: rerollWithFavor(m, mine && ownsActor) }, '↻ ' + t('reroll')),
       isGM() && h('button', { title: t('freeRerollHint'), onclick: guard(() => api('POST', `/chat/${m.id}/reroll`, { free: true })) }, '↻ ' + t('freeReroll')),
+      // 0.6.5: the GM undoes the last reroll (its favor goes back to the sheet that paid it); one click per reroll, down to the first roll
+      isGM() && b.rerollUndo > 0 && h('button', { title: t('undoRerollHint'), onclick: guard(() => api('POST', `/chat/${m.id}/reroll-undo`)) }, '↶ ' + t('undoReroll')),
+      // 0.6.5: cancel a spell's cast: its cost goes back to the sheet that paid it, once (the caster and the GM; the server checks)
+      b.cast && (isGM() || mine) && h('button', { title: t('cancelCastHint'), onclick: guard(async () => { if (!(await ask(t('cancelCastConfirm')))) return; await api('POST', `/chat/${m.id}/cast-cancel`); }) }, '⊘ ' + t('cancelCast')),
       ['damage', 'heal', 'theal', 'mana'].includes(b.kind) && (isGM() || canTargetSelection() || (ownsActor && b.kind !== 'damage')) && [
-        h('button', { class: 'primary', onclick: applyRoll(m) }, t('apply') + (S.selected.size ? ` (${S.selected.size})` : '')), applyOptions(m)]),
+        h('button', { class: 'primary', onclick: applyRoll(m) }, t('apply') + (selectedIds().length ? ` (${selectedIds().length})` : '')), applyOptions(m)]),
     (b.applied ?? []).map((a) => h('div', { class: 'applied' + (a.undone ? ' undone' : '') }, `${a.name}: `, appliedText(a),
       a.id && !a.undone && actorById(a.actorId)?.perm === 'edit' && // the server checks it too: players undo on their own sheets only
         h('button', { class: 'undo', title: t('undoApply'), onclick: guard(() => api('POST', `/chat/${m.id}/undo`, { entryId: a.id })) }, '↶'))));
@@ -1353,17 +1382,19 @@ function rollCard(m, b, del, cont = false) {
 const rerollWithFavor = (m, ownPays) => guard(async () => {
   // the GM like the players (0.6.4): their own roll costs its character's favor (free with none), anyone else's the selected token's
   if (ownPays || (isGM() && m.byGm && !m.actorId)) return api('POST', `/chat/${m.id}/reroll`);
-  const sel = [...S.selected].map((id) => S.tokens.find((x) => x.id === id)).filter(Boolean);
+  const sel = selectedIds().map((id) => S.tokens.find((x) => x.id === id)).filter(Boolean);
   if (sel.length !== 1) return toast(t(sel.length ? 'favorOneToken' : 'favorNeedsToken'));
   const a = sel[0].actorId && actorById(sel[0].actorId);
   if (!a || a.perm !== 'edit') return toast(t('favorNotYours'));
   if ((a.data.fav?.cur ?? 0) < 1) return toast(t('favorNone').replace('{name}', a.name));
   await api('POST', `/chat/${m.id}/reroll`, { payerTokenId: sel[0].id });
 });
+/** The selected tokens that are not journal entries (a pin is never a target, nor pays a favor). */
+const selectedIds = () => [...S.selected].filter((id) => S.tokens.find((x) => x.id === id)?.journalId == null);
 /** Players apply to the selected tokens only when every one of them is theirs (edit right on the linked sheet). */
-const canTargetSelection = () => S.selected.size > 0 && [...S.selected].every((id) => { const tk = S.tokens.find((x) => x.id === id); return tk?.actorId && actorById(tk.actorId)?.perm === 'edit'; });
+const canTargetSelection = () => selectedIds().length > 0 && selectedIds().every((id) => { const tk = S.tokens.find((x) => x.id === id); return tk?.actorId && actorById(tk.actorId)?.perm === 'edit'; });
 const applyRoll = (m) => guard(async () => {
-  const tokenIds = [...S.selected], o = applyOpts.get(m.id) ?? {};
+  const tokenIds = selectedIds(), o = applyOpts.get(m.id) ?? {};
   if (!tokenIds.length && !(m.body.kind !== 'damage' && m.actorId)) return toast(t('noTarget'), false);
   const mult = o.mult === undefined || o.mult === '' ? 1 : Number(String(o.mult).replace(',', '.'));
   if (!Number.isFinite(mult) || mult < 0) return toast(t('badMult'));
@@ -1605,18 +1636,22 @@ function sheetView(a, { floating = false } = {}) {
     // cost, its resource, armed and continuous: shown, but changed only in edit mode (✎ Edit), like the description (pass 5 §6.9)
     h('div', { class: 'line' }, grip(), field(a, sp, 'name', 'text', { class: 'grow' }), spellLock(sp, field(a, sp, 'cost', 'int', { min: 0, class: 'n', title: t('cost') })),
       spellLock(sp, (() => { const sel = h('select', { title: t('costType'), onchange: (e) => { sp.costType = e.target.value; saveActor(a); } }, h('option', { value: 'mp' }, t('mp')), h('option', { value: 'hp' }, t('hp'))); sel.value = sp.costType; return sel; })())),
+    // 0.6.5: the spell's roll buttons, always on the line under its name (before its description); written with the roll button maker in edit mode
+    !sp.locked && a.perm === 'edit' ? h('label', { class: 'spell-buttons-edit' }, t('spellButtons'), withRollTool(field(a, sp, 'buttons', 'text', { class: 'code grow', placeholder: '[mdmg 2d10 | feu]' }), rollTypes))
+      : (sp.buttons ?? '').trim() && h('div', { class: 'spell-buttons inv-damage' }, inline(sp.buttons, (c) => buttonRoll(c, a.perm === 'edit' ? a.id : undefined))),
     // the stat the spell is cast with (0.6.3: it replaces the "armed" box)
     h('div', { class: 'line' }, spellLock(sp, statPick(sp.stat || defaultSpellStat(), (v) => { sp.stat = v; saveActor(a); }, t('spellStat'))), h('label', { class: 'check' }, spellLock(sp, field(a, sp, 'continuous', 'bool')), t('continuous')),
       h('button', { class: 'primary', onclick: guard(async () => {
         const stat = sp.stat || defaultSpellStat();
         if (pending.has(a.id)) await saveNow(a); // the card shows the effect as saved, so save first
-        await doRoll(`/${stat} ${takeModifier()}|${sp.name}`, a.id, { spellId: sp.id });
-        const r = await api('POST', `/actors/${a.id}/cast`, { spellId: sp.id }); upsert(S.actors, r); renderPanel();
+        const card = await doRoll(`/${stat} ${takeModifier()}|${sp.name}`, a.id, { spellId: sp.id });
+        if (!card) return; // the roll failed: nothing is spent
+        const r = await api('POST', `/actors/${a.id}/cast`, { spellId: sp.id, chatId: card.id }); upsert(S.actors, r); renderPanel(); // the card remembers the cost (cancel)
       }) }, t('cast')), compBtn('spell', sp), h('button', { class: 'x', title: t('del'), onclick: () => deleteFromSheet(a, 'spells', sp) }, '×')),
     h('div', { class: 'spell-effect' + (sp.locked || a.perm === 'view' ? ' locked' : '') },
       // locked or read-only: the text rendered (Markdown, pass 5 §6.11) with its roll buttons, rolled as this sheet; editing: the 🎲 roll button tool
       sp.locked || a.perm === 'view'
-        ? (sp.effect ?? '').trim() ? h('div', { class: 'effect-text md-text' }, markdown(sp.effect, (c) => doRoll(c, a.id)))
+        ? (sp.effect ?? '').trim() ? h('div', { class: 'effect-text md-text' }, markdown(sp.effect, (c) => buttonRoll(c, a.id)))
           : a.perm === 'edit' ? h('button', { type: 'button', class: 'tx-empty grow', onclick: () => { sp.locked = false; saveActor(a); renderPanel(); } }, '✎ ' + t('emptyTextEdit')) : h('div', { class: 'effect-text dim' }, '—')
         : withRollTool(field(a, sp, 'effect', 'area', { rows: 2, placeholder: t('effectHint') }), rollTypes),
       h('button', { class: 'quiet', title: sp.locked ? t('unlockText') : t('lockText'), onclick: () => { sp.locked = !sp.locked; saveActor(a); renderPanel(); } }, sp.locked ? '✎ ' + t('edit') : '🔒 ' + t('save')))))),
@@ -1624,11 +1659,11 @@ function sheetView(a, { floating = false } = {}) {
     () => { d.spells.push({ id: '', name: '', effect: '', cost: 1, costType: 'mp', stat: defaultSpellStat(), continuous: false, locked: false }); saveActor(a); renderPanel(); },
     (entry) => { d.spells.push({ ...entry, id: '' }); saveActor(a); renderPanel(); }) }, '+ ' + t('add'))));
 
-  const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, grip, sortable, moveNear, withRollTool: (ta) => withRollTool(ta, rollTypes), renderText: (text) => markdown(text, (c) => doRoll(c, a.id)), deleteItem: (it) => deleteFromSheet(a, 'items', it), rollButtons: (text) => inline(text, (c) => doRoll(c, a.id)) });
+  const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, grip, sortable, moveNear, withRollTool: (ta) => withRollTool(ta, rollTypes), renderText: (text) => markdown(text, (c) => buttonRoll(c, a.id)), deleteItem: (it) => deleteFromSheet(a, 'items', it), ammoAction: (it, op) => ammoAction(a, it, op), rollButtons: (text) => inline(text, (c) => buttonRoll(c, a.id)) });
   const money = section(t('currency'), h('div', { class: 'line' }, ['po', 'pa', 'pc'].map((k) => /* gold, silver, copper (pass 5 §6.4) */ h('label', {}, k.toUpperCase(), field(a, d.currency, k, 'int', { min: 0, class: 'n wide' })))));
   // the Background (data key "notes"): the shared text editor, read-only on a view-only sheet
   const notes = section(t('notes'), createEditor({ key: `bg:${a.id}`, value: d.notes, readOnly: a.perm === 'view', rows: 8,
-    onSave: (text) => { d.notes = text; saveActor(a); }, onRoll: (c) => doRoll(c, a.perm === 'edit' ? a.id : undefined), rollTypes }));
+    onSave: (text) => { d.notes = text; saveActor(a); }, onRoll: (c) => buttonRoll(c, a.perm === 'edit' ? a.id : undefined), rollTypes }));
   const gm = isGM() && section('GM', h('div', { class: 'line' },
     viewScene() && h('button', { title: t('placeTokenHint'), onclick: () => placeToken(a) }, t('placeToken')),
     eyeBtn('npc', a),
@@ -1651,6 +1686,14 @@ function statPick(value, onPick, title, stats = S.system?.stats ?? []) {
   sel.value = value; return sel;
 }
 /** Every element of a sheet (talent, spell, item) is deleted only after a confirmation (pass 5 §6.6). */
+/** A weapon's shot or reload (0.6.5): the server does it (and refuses a shot when the magazine is empty), the sheet takes its answer. */
+const ammoAction = guard(async (a, it, op) => {
+  if (pending.has(a.id) || !it.id) await saveNow(a); // a new weapon gets its id when saved (in place)
+  const id = it.id; if (!id) return;
+  try { upsert(S.actors, await api('POST', `/actors/${a.id}/items/${id}/${op}`)); }
+  catch (e) { const code = e.data?.code; return toast(code ? t(code) : errText(e)); }
+  renderPanel(); renderSheetFloats(actorById(a.id));
+});
 const confirmDelThing = (name) => ask(t('confirmDelThing').replace('{name}', String(name ?? '').trim() || t('unnamed')));
 async function deleteFromSheet(a, key, el) {
   if (!(await confirmDelThing(el.name))) return;
@@ -1732,7 +1775,7 @@ function permsEditor(a) {
 
 // ------------------------------------------------------------------ rules
 function rulesPanel() {
-  return h('div', { class: 'pad' }, S.system.rules.map((r, i) => h('details', { open: i === 0 }, h('summary', {}, r.title), markdown(r.body, (c) => doRoll(c)))));
+  return h('div', { class: 'pad' }, S.system.rules.map((r, i) => h('details', { open: i === 0 }, h('summary', {}, r.title), markdown(r.body, (c) => buttonRoll(c)))));
 }
 
 // ------------------------------------------------------------------ table (GM)
@@ -1958,18 +2001,6 @@ function itemInspector(sc) {
           : [row(t('blocksMove'), box(7), t('blocksMoveHint')), row(t('blocksSight'), box(8))]),
       h('button', { class: 'danger', onclick: () => { sceneEdit({ walls: sc.walls.filter((_, i) => i !== p.index) }); close(); } }, t('del'))];
   }
-  if (p.kind === 'pin') { // a journal entry on the map (pass 5 §3.6)
-    const pin = (sc.pins ?? []).find((x) => x.id === p.id); if (!pin) return null;
-    const j = S.journals.find((x) => x.id === pin.journalId);
-    const set = (patch) => { sceneEdit({ pins: sc.pins.map((x) => (x.id === pin.id ? { ...x, ...patch } : x)) }); renderInspector(); };
-    const style = h('select', { onchange: (e) => set({ style: e.target.value }) }, h('option', { value: 'pin' }, t('pinPin')), h('option', { value: 'token' }, t('pinToken')));
-    style.value = pin.style;
-    return [head(j?.title ?? t('pinTitle')), h('p', { class: 'hint' }, j ? visLabel(j) : '?'),
-      h('div', { class: 'insp-grid' }, row(t('pinStyle'), style),
-        pin.style === 'token' && row(t('size'), (() => { const sel = h('select', { onchange: (e) => set({ size: Number(e.target.value) }) }, TOKEN_SIZES.map((v) => h('option', { value: v }, v))); sel.value = pin.size; return sel; })())),
-      h('div', { class: 'line' }, j && h('button', { onclick: () => openPopup('journal', j) }, t('openEntry')),
-        h('button', { class: 'danger', onclick: () => { sceneEdit({ pins: sc.pins.filter((x) => x.id !== pin.id) }); close(); } }, t('del')))];
-  }
   if (p.kind === 'tp') {
     const c = (sc.tps ?? []).find((x) => x.id === p.id); if (!c) return null;
     const set = (group) => { sceneEdit({ tps: sc.tps.map((x) => (x.id === c.id ? { ...x, group } : x)) }); renderInspector(); map.redraw(); };
@@ -2025,6 +2056,19 @@ function renderInspector() {
   const row = (label, control, title) => [h('span', { class: 'k', title }, label), control];
   const cells = (key) => h('input', { type: 'number', class: 'n', min: 0, step: 0.5, value: tok[key], onchange: (e) => patch({ [key]: Number(e.target.value) || 0 }) });
   const flag = (key) => h('input', { type: 'checkbox', checked: tok[key], onchange: (e) => patch({ [key]: e.target.checked }) });
+  const orderRow = row(t('order'), h('span', { class: 'line' }, h('button', { title: t('toFrontHint'), onclick: () => patch({ order: 'front' }) }, '⤒ ' + t('toFront')), h('button', { title: t('toBackHint'), onclick: () => patch({ order: 'back' }) }, '⤓ ' + t('toBack'))));
+  const delBtn = h('button', { class: 'danger', onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await api('DELETE', '/tokens/' + tok.id); remove(S.tokens, tok.id); S.selected = new Set(); renderInspector(); map.redraw(); }) }, t('del'));
+  if (tok.journalId != null) { // a journal entry on the map (0.6.5: a token like the others): its look, size, hidden, order
+    const j = S.journals.find((x) => x.id === tok.journalId);
+    return fill(inspectorEl,
+      h('div', { class: 'insp-head' }, h('b', { class: 'grow' }, j?.title ?? tok.name ?? t('pinTitle')), h('button', { class: 'x', title: t('close'), onclick: () => setSelection(new Set(), []) }, '×')),
+      h('p', { class: 'hint' }, j ? visLabel(j) : '?'),
+      h('div', { class: 'insp-grid' },
+        row(t('pinStyle'), select(tok.style ?? 'pin', [['pin', t('pinPin')], ['token', t('pinToken')]], (e) => patch({ style: e.target.value }))),
+        row(t('size'), select(tok.size, TOKEN_SIZES.map((v) => [v, v]), (e) => patch({ size: Number(e.target.value) }))),
+        row(t('hidden'), flag('hidden')), orderRow),
+      h('div', { class: 'line' }, j && h('button', { onclick: () => openPopup('journal', j) }, t('openEntry')), delBtn));
+  }
   fill(inspectorEl,
     h('div', { class: 'insp-head' },
       h('input', { type: 'text', class: 'grow', value: tok.name, onchange: (e) => patch({ name: e.target.value }) }),
@@ -2039,8 +2083,8 @@ function renderInspector() {
       row(t('color'), h('input', { type: 'color', value: tok.color, onchange: (e) => patch({ color: e.target.value }) })),
       row(t('tokenImage'), h('span', { class: 'line' }, h('label', { class: 'filebtn' }, t('choose'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) patch({ image: await upload(f) }); }) })),
         linkBtn((url) => patch({ image: url })))),
-      row(t('order'), h('span', { class: 'line' }, h('button', { title: t('toFrontHint'), onclick: () => patch({ order: 'front' }) }, '⤒ ' + t('toFront')), h('button', { title: t('toBackHint'), onclick: () => patch({ order: 'back' }) }, '⤓ ' + t('toBack'))))),
-    h('button', { class: 'danger', onclick: guard(async () => { if (!(await ask(t('confirmDel')))) return; await api('DELETE', '/tokens/' + tok.id); remove(S.tokens, tok.id); S.selected = new Set(); renderInspector(); map.redraw(); }) }, t('del')));
+      orderRow),
+    delBtn);
 }
 
 // ------------------------------------------------------------------ journal & handouts
@@ -2070,11 +2114,11 @@ function notesPanel() {
   const changedMeanwhile = editing && (editorState('note:shared').meta.rev ?? shared.rev) !== shared.rev;
   return h('div', { class: 'pad notes-panel' },
     h('section', { class: 'sec' }, h('h3', {}, t(isGM() ? 'notesGm' : 'notesMine')), h('p', { class: 'hint' }, t(isGM() ? 'notesGmHint' : 'notesMineHint')),
-      createEditor({ key: 'note:mine', value: S.notes.mine.body, rows: 10, rollTypes, onRoll: (c) => doRoll(c),
+      createEditor({ key: 'note:mine', value: S.notes.mine.body, rows: 10, rollTypes, onRoll: (c) => buttonRoll(c),
         onSave: async (text) => { try { S.notes.mine = await api('PUT', '/notes/mine', { body: text }); return true; } catch (e) { toast(e.message); return false; } } })),
     h('section', { class: 'sec' }, h('h3', {}, t('notesShared')),
       h('p', { class: 'hint' }, t('notesSharedHint'), shared.by && shared.updated ? ` · ${t('lastEditBy').replace('{name}', shared.by)} ${new Date(shared.updated).toLocaleString(getLang())}` : ''),
-      createEditor({ key: 'note:shared', value: shared.body, rows: 12, rollTypes, onRoll: (c) => doRoll(c),
+      createEditor({ key: 'note:shared', value: shared.body, rows: 12, rollTypes, onRoll: (c) => buttonRoll(c),
         notice: changedMeanwhile ? t('notesChangedMeanwhile').replace('{name}', shared.by ?? '?') : null,
         onEdit: (meta) => { meta.rev = S.notes.shared.rev; },
         onSave: saveShared })));
@@ -2110,7 +2154,7 @@ function onNote(ev) {
 }
 function journalBody(j) {
   return h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
-    markdown(j.body, (c) => doRoll(c)));
+    markdown(j.body, (c) => buttonRoll(c)));
 }
 function journalView(j) {
   return h('div', { class: 'pad' },
@@ -2124,20 +2168,19 @@ function journalView(j) {
       h('button', { title: t('pinHint'), onclick: () => pinJournal(j, 'token') }, '⊕ ' + t('pinToken'))),
     isGM() ? h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
       // the GM writes the entry in place with the shared editor (ROADMAP 4 §5.1)
-      createEditor({ key: `journal:${j.id}`, value: j.body, rows: 14, rollTypes, onRoll: (c) => doRoll(c),
+      createEditor({ key: `journal:${j.id}`, value: j.body, rows: 14, rollTypes, onRoll: (c) => buttonRoll(c),
         onSave: async (text) => { try { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { body: text })); return true; } catch (e) { toast(e.message); return false; } } }))
       : journalBody(j));
 }
-/** GM: put a journal entry on the scene being viewed, as a pin or a token (pass 5 §3.6); it follows the pointer until a click. */
+/** GM: put a journal entry on the scene being viewed, as a pin or a token (pass 5 §3.6; a token of its own since 0.6.5); it follows the pointer until a click. */
 function pinJournal(j, style) {
   const sc = viewScene(); if (!sc) return toast(t('noScene'));
   toast(t('pinHint'), false);
   const size = style === 'token' ? Number(j.tokenSize) || 1 : 1;
-  map.place({ name: j.title, image: style === 'token' ? j.image : '/icons/pin.svg', color: '#3a0023', size, hidden: false }, ({ x, y }) => {
-    const id = Math.random().toString(36).slice(2, 10);
-    sceneEdit({ pins: [...(sc.pins ?? []), { id, x, y, journalId: j.id, style, size }] });
-    setSelection(new Set(), [{ kind: 'pin', id }]);
-  });
+  map.place({ name: j.title, image: j.image, color: '#3a0023', size, hidden: false, journalId: j.id, style }, guard(async ({ x, y }) => {
+    const r = await api('POST', '/tokens', { sceneId: sc.id, x, y, journalId: j.id, style, size });
+    upsert(S.tokens, r); setSelection(new Set([r.id]), []);
+  }));
 }
 function journalForm(j) {
   const d = { title: j.title, body: j.body, image: j.image, tokenSize: j.tokenSize ?? 1, campaignId: j.campaignId ?? null, mode: j.visibility === 'all' ? 'all' : Array.isArray(j.visibility) ? 'custom' : 'gm', users: Array.isArray(j.visibility) ? [...j.visibility] : [] };
@@ -2396,7 +2439,7 @@ function compPanel() {
 /** Players: items by category, spells, NPCs (name and picture only). Read-only. */
 function playerCompendium() {
   const entry = (e) => h('details', { class: 'entry' }, h('summary', {}, h('b', {}, e.name), h('span', { class: 'dim' }, ' ' + entrySummary(e))),
-    e.data.notes && h('div', { class: 'md-text' }, markdown(e.data.notes, (c) => doRoll(c))), e.data.effect && h('div', { class: 'effect-text md-text' }, markdown(e.data.effect, (c) => doRoll(c))));
+    e.data.notes && h('div', { class: 'md-text' }, markdown(e.data.notes, (c) => buttonRoll(c))), e.data.effect && h('div', { class: 'effect-text md-text' }, markdown(e.data.effect, (c) => buttonRoll(c))));
   const all = found(S.compendium), npcs = found(S.npcs), journals = found(S.journals);
   const items = byCategory(all), spells = all.filter((e) => e.kind === 'spell');
   return h('div', { class: 'pad' },
@@ -2506,9 +2549,11 @@ function globalCompendium() {
   ];
 }
 
-// ------------------------------------------------------------------ roll statistics (GM, pass 5 §5.8)
-// Recorded by the server at every roll (a roll deleted from the chat still counts); filters by dates, player, sheet and type of roll.
-const rollFilter = { from: '', to: '', user: '', actor: '', type: '' };
+// ------------------------------------------------------------------ roll statistics (pass 5 §5.8; players too since 0.6.5)
+// Recorded by the server at every roll (a roll deleted from the chat still counts); filters by dates, player, sheet and type of roll, first
+// rolls only or rerolls too, and the same statistics per character. A player gets only the stat checks of the PCs and of the sheets they may
+// see: the server filters them.
+const rollFilter = { from: '', to: '', user: '', actor: '', type: '', rerolls: '' };
 let rollData = null;
 const loadRollStats = guard(async () => {
   const q = new URLSearchParams(Object.entries(rollFilter).filter(([, v]) => v !== ''));
@@ -2527,7 +2572,9 @@ function statsPanel() {
     h('section', { class: 'sec' }, h('h3', {}, t('rollStats')), h('p', { class: 'hint' }, t('rollStatsHint')),
       h('div', { class: 'line' }, h('label', {}, t('statsFrom'), h('input', { type: 'date', value: rollFilter.from, onchange: set('from') })), h('label', {}, t('statsTo'), h('input', { type: 'date', value: rollFilter.to, onchange: set('to') }))),
       h('div', { class: 'line' }, pick('user', t('statsAllPlayers'), d.users.map((u) => [u.id, u.name])), pick('actor', t('statsAllSheets'), d.actors.map((a) => [a.id, a.name])),
-        pick('type', t('statsAllTypes'), d.types.map((x) => [x.id, typeName(x)]))),
+        pick('type', d.checksOnly ? t('statsAllChecks') : t('statsAllTypes'), d.types.map((x) => [x.id, typeName(x)])),
+        pick('rerolls', t('statsWithRerolls'), [['0', t('statsFirstOnly')]])),
+      d.checksOnly && h('p', { class: 'hint' }, t('statsPlayerHint')),
       Object.values(rollFilter).some(Boolean) && h('button', { class: 'quiet', onclick: () => { for (const k of Object.keys(rollFilter)) rollFilter[k] = ''; loadRollStats(); } }, t('statsClear'))),
     h('section', { class: 'sec' }, h('div', { class: 'stat-facts' }, fact(t('statsCount'), st.count), fact(t('statsAverage'), st.average), fact(t('statsRerolls'), st.rerolls))),
     st.checks.count > 0 && h('section', { class: 'sec' }, h('h3', {}, `${t('statsChecks')} (${st.checks.count})`),
@@ -2540,6 +2587,11 @@ function statsPanel() {
           return h('div', { class: 'col', title: `${v} : ${n}` }, h('i', { style: `height:${Math.round((n / max) * 100)}%` }), dd.faces <= 20 && h('span', {}, v));
         })) : h('p', { class: 'hint' }, t('statsTooMany')));
     }),
+    d.byActor?.length > 0 && h('section', { class: 'sec' }, h('h3', {}, t('statsByActor')), // 0.6.5: each character, with the filters above
+      h('table', { class: 'stats-by' }, h('tr', {}, h('th', {}, t('statsSheet')), h('th', {}, t('statsCount')), h('th', {}, t('statsAverage')), h('th', {}, t('success')), h('th', {}, t('critSuccess')), h('th', {}, t('critFailure'))),
+        d.byActor.map((x) => h('tr', { class: String(x.id) === rollFilter.actor ? 'on' : '', title: t('statsPickSheet'), onclick: () => { rollFilter.actor = String(x.id) === rollFilter.actor ? '' : String(x.id); loadRollStats(); } },
+          h('td', {}, x.name), h('td', {}, x.stats.count), h('td', {}, x.stats.average),
+          h('td', {}, x.stats.checks.count ? `${x.stats.checks.success} %` : '—'), h('td', {}, x.stats.checks.count ? `${x.stats.checks.critSuccess} %` : '—'), h('td', {}, x.stats.checks.count ? `${x.stats.checks.critFailure} %` : '—'))))),
     !st.count && h('p', { class: 'hint' }, t('empty')));
 }
 

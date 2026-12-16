@@ -38,18 +38,21 @@ test('3.3 library maps of the campaign: in the backup (restored in the library o
 
 test('3.6 pins follow their journal entries into a restored table and through a pack', async () => {
   const sc = (await gm('POST', '/scenes', { name: 'Pinned' })).body, j = (await gm('POST', '/journals', { title: 'Note' })).body;
-  await gm('PATCH', `/scenes/${sc.id}`, { pins: [{ x: 10, y: 10, journalId: j.id, style: 'token', size: 2 }] });
+  await gm('POST', '/tokens', { sceneId: sc.id, x: 10, y: 10, journalId: j.id, style: 'token', size: 2, hidden: true }); // 0.6.5: a pin is a token
   const zip = await get('/admin/api/tables/src/archive');
   const made = (await post('/admin/api/tables/archive?slug=pinsback', zip)).body;
   const st = (await srv.call('GET', `/admin/api/t/${made.slug}/state`)).body;
-  const pin = st.scenes.find((s) => s.name === 'Pinned').pins[0], note = st.journals.find((x) => x.title === 'Note');
-  assert.equal(pin.journalId, note.id); assert.notEqual(note.id, j.id); assert.equal(pin.size, 2);
+  const pinScene = st.scenes.find((s) => s.name === 'Pinned'), note = st.journals.find((x) => x.title === 'Note');
+  const pin = st.tokens.find((t) => t.sceneId === pinScene.id && t.journalId != null);
+  assert.equal(pin.journalId, note.id); assert.notEqual(note.id, j.id); assert.equal(pin.size, 2); assert.equal(pin.style, 'token'); assert.equal(pin.hidden, true);
+  assert.equal(st.tokens.filter((t) => t.sceneId === pinScene.id).length, 1); // once, not also as a plain token
   const contents = (await admin('GET', `/campaigns/${camp.id}/contents`)).body;
   const pack = await postJson('/admin/api/packs', { campaignId: camp.id, scenes: contents.scenes.filter((s) => s.name === 'Pinned' && s.table === 'src').map((s) => s.id), journals: contents.journals.filter((x) => x.name === 'Note').map((x) => x.id) });
   await srv.table('pinsdest');
   await post('/admin/api/t/pinsdest/packs/archive', pack);
   const st2 = (await srv.call('GET', '/admin/api/t/pinsdest/state')).body;
-  assert.equal(st2.scenes.find((s) => s.name === 'Pinned').pins[0].journalId, st2.journals.find((x) => x.title === 'Note').id);
+  const sc2 = st2.scenes.find((s) => s.name === 'Pinned');
+  assert.equal(st2.tokens.find((t) => t.sceneId === sc2.id).journalId, st2.journals.find((x) => x.title === 'Note').id);
 });
 
 test('3.7-3.8 token sizes (sheet, journal entry) and the HP bar setting travel in backups', async () => {
@@ -81,7 +84,7 @@ test('format 2: a version 1 backup (made before 0.6.1) still imports; its roll s
   const r = await post('/admin/api/tables/archive', Buffer.concat(parts));
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const st = (await srv.call('GET', `/admin/api/t/${r.body.slug}/state`)).body;
-  assert.equal(st.scenes[0].grid, 70); assert.deepEqual(st.scenes[0].pins, []); assert.equal(st.tokens[0].hpbar, 'gm');
+  assert.equal(st.scenes[0].grid, 70); assert.ok(!st.tokens.some((t) => t.journalId != null)); assert.equal(st.tokens[0].hpbar, 'gm');
   assert.deepEqual(st.actors[0].data.bio, { race: 'Elf', class: 'Mage', element: 'Fire', level: 3 }); assert.equal(st.actors[0].data.tokenSize, 1);
   assert.deepEqual(st.system.bio.map((f) => f.id), ['race', 'class', 'element', 'level']);
   assert.equal(st.journals[0].tokenSize, 1);

@@ -3,7 +3,8 @@
 
 /**
  * The rows a roll card makes: one per result ("/pdmg 3 2d6" makes three). body: the chat body of a roll (server/rules.js executeRoll).
- * meta: { tableId, chatId, ts, userId, userName, actorId, actorName, reroll }.
+ * meta: { tableId, chatId, ts, userId, userName, actorId, actorName, reroll, whisper, attempt }. attempt: 0 for the first roll, n for the n-th
+ * reroll (0.6.5: undoing a reroll takes its rows out); whisper: the roll was whispered to the GM (never in a player's statistics).
  */
 export function rollRows(body, meta) {
   if (body?.t !== 'roll' || !Array.isArray(body.results)) return [];
@@ -15,12 +16,17 @@ export function rollRows(body, meta) {
       type: String(body.type ?? '').slice(0, 40), kind: String(body.kind ?? '').slice(0, 20), label: String(body.label || body.title || '').slice(0, 80),
       formula: String(body.formula ?? '').slice(0, 300), total: Number(r.total) || 0,
       first: g ? Number(g.results[0]) : null, faces: g ? Number(g.faces) : null, outcome: r.outcome ?? null, reroll: meta.reroll ? 1 : 0,
+      whisper: meta.whisper ? 1 : 0, attempt: Math.max(0, Math.trunc(Number(meta.attempt) || 0)),
     };
   });
 }
 
-/** Do these rows pass the filters? f: { from, to (ms, inclusive), userId, actorId, type }; null / undefined = any. */
+/**
+ * Do these rows pass the filters? f: { from, to (ms, inclusive), userId, actorId, type, rerolls }; null / undefined = any. rerolls: false
+ * keeps only the first rolls (0.6.5; a reroll counts for whoever rerolled, in its own row).
+ */
 export function rowMatches(row, f = {}) {
+  if (f.rerolls === false && row.reroll) return false;
   if (f.from != null && row.ts < f.from) return false;
   if (f.to != null && row.ts > f.to) return false;
   if (f.userId != null && row.user_id !== f.userId) return false;
@@ -53,3 +59,10 @@ export function rollStats(rows) {
     firstDice, checks: rates(checks.length, c), graded: rates(graded.length, o),
   };
 }
+
+/**
+ * May a player see this row in their statistics (0.6.5)? Only stat checks, never a roll whispered to the GM, never a roll without a sheet,
+ * and only the sheets they may count: seeSheet(actorId) -> boolean (a PC or a sheet they may see, whose name is not hidden from them).
+ * The server filters the rows before any total is made, so nothing else is in the answer, not even in an average.
+ */
+export const playerMaySee = (row, seeSheet) => row.kind === 'stat' && !row.whisper && row.actor_id != null && !!seeSheet(row.actor_id);

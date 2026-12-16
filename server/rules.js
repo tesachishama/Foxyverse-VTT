@@ -1,4 +1,5 @@
 // Applies a system definition (system/foxyverse.json, editable in-app) to actors and rolls.
+import { cleanAmmo } from '../public/ammo.js';
 import { evaluate, evaluateStatic, parseFormula, parseCommand, hasDice, norm, translate, annotate, FormulaError, defaultRng, REMOVED_VARS } from './engine.js';
 import { canonizeSlotToken } from '../public/slots.js';
 import { MOVE_SPEED, OLD_MOVE_SPEED, cleanMoveSpeed } from '../public/walls.js';
@@ -295,7 +296,8 @@ export function sanitizeActorData(raw, sys) {
     // a ticked talent is a passive modifier on every stat check (see talentModifier)
     talents: list(r.talents, (t) => ({ id: str(t?.id, 16) || newId(), name: str(t?.name, 80), tier: int(t?.tier ?? 0, 0, 20), enabled: t?.enabled === true, description: str(t?.description, 4000) })),
     spells: list(r.spells, (s) => ({ id: str(s?.id, 16) || newId(), name: str(s?.name, 80), effect: str(s?.effect, 2000), cost: int(s?.cost, 0, 99999),
-      costType: s?.costType === 'hp' ? 'hp' : 'mp', stat: spellStatOf(sys, s), continuous: !!s?.continuous, locked: !!s?.locked })), // locked: description saved, read-only until unlocked
+      costType: s?.costType === 'hp' ? 'hp' : 'mp', stat: spellStatOf(sys, s), continuous: !!s?.continuous, locked: !!s?.locked,
+      buttons: str(s?.buttons, 500) })), // 0.6.5: the spell's roll buttons, shown under its name (like a weapon's Damage) // locked: description saved, read-only until unlocked
     items: dedupeSlots(list(r.items, (i) => {
       const bonuses = {};
       for (const k of Object.keys(i?.bonuses ?? {})) if (statIds.has(k)) bonuses[k] = int(i.bonuses[k], -999, 999);
@@ -304,6 +306,7 @@ export function sanitizeActorData(raw, sys) {
       if (!used.length && i?.equipped) used = ['other']; // sheets from before slots existed
       return { id: str(i?.id, 16) || newId(), name: str(i?.name, 80), type, qty: int(i?.qty ?? 1, 0, 99999), bonuses, pdef: int(i?.pdef, 0, 9999), mdef: int(i?.mdef, 0, 9999),
         notes: str(i?.notes, 2000), damage: str(i?.damage, 300), // a weapon's roll buttons, e.g. "[pdmg 2d30 | physique]" (shown for weapons only)
+        ammo: cleanAmmo(i?.ammo), // 0.6.5: magazine and reserve (public/ammo.js), used when ticked
         equipExpr: i?.equipExpr !== undefined ? str(i.equipExpr, 300) : type === 'weapon' ? '[weapons]' : '', usedSlots: used,
         locked: i?.locked !== false }; // ROADMAP 3 §2.4: an item's fields are locked (read-only) until "edit", so a stray click changes nothing
     })),
