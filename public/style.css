@@ -491,8 +491,9 @@ button.npc { background: none; border: 0; padding: 0; cursor: pointer; color: in
 /* reorder by drag and drop (pass 5 §6.7): the handle takes no scrolling (touch screens) */
 .drag-handle { display: inline-grid; place-items: center; width: 18px; height: 22px; flex: none; cursor: grab; touch-action: none; color: var(--lilac); opacity: .65; user-select: none; }
 .drag-handle:hover { opacity: 1; } .drag-ico { width: 13px; height: 11px; }
-.sort-list > .dragging { opacity: .45; } .sort-list > .dragging .drag-handle { cursor: grabbing; }
-.sort-list > .drop-before { box-shadow: 0 -3px 0 var(--ember); } .sort-list > .drop-after { box-shadow: 0 3px 0 var(--ember); }
+.sort-list > .dragging { opacity: .85; } .sort-list > .dragging .drag-handle { cursor: grabbing; }
+.sort-list.sorting > [data-sort] { transition: transform .16s ease; } /* 0.6.5: the other rows move aside while a row is dragged */
+.sort-list.sorting > .dragging { transition: none; position: relative; z-index: 5; box-shadow: 0 6px 16px rgba(0,0,0,.45); }
 /* the stats padlock (pass 5 §6.8) */
 .stats-lock { font-size: 14px; padding: 0 6px; } .stats-lock.open { color: var(--ember); }
 table.stats input.locked, .quick input.locked { opacity: .75; background: transparent; border-color: transparent; color: var(--blush); }
@@ -521,3 +522,18 @@ table.stats input.locked, .quick input.locked { opacity: .75; background: transp
 .points-table { border-collapse: collapse; font-size: 12px; margin: 2px 0 8px; } .points-table th { text-align: left; color: var(--lilac); font-weight: 500; padding-right: 8px; }
 .points-table td { text-align: right; padding: 0 6px; min-width: 22px; }
 .stat-pick { max-width: 150px; } .spell select.stat-pick.locked { padding-right: 4px; }
+/* 0.6.5 (pass 6B) */
+.msg.roll.cancelled .res, .msg.roll.cancelled .formula, .msg.roll.cancelled .sum { text-decoration: line-through; opacity: .55; }
+.cast-cancelled { color: var(--ember, #ff9a4d); font-weight: 600; font-size: .85em; text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+.msg.info.cancelled s { opacity: .65; }
+.ammo-line { gap: 8px; align-items: center; font-size: .9em; margin: 2px 0 2px 28px; }
+.ammo-line .ammo-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+.ammo-line.empty .ammo-count { color: #ff8a8a; }
+.ammo-edit { gap: 10px; flex-wrap: wrap; }
+.spell-buttons { margin: 2px 0 4px; }
+.spell-buttons-edit { display: flex; align-items: flex-start; gap: 6px; margin: 2px 0 4px; }
+.spell-buttons-edit .tx-mini { flex: 1; }
+.inv-damage-edit .tx-mini { flex: 1; }
+table.stats-by { width: 100%; border-collapse: collapse; font-size: .9em; }
+table.stats-by th, table.stats-by td { text-align: left; padding: 3px 6px; border-bottom: 1px solid rgba(255,219,255,.12); }
+table.stats-by tr[title] { cursor: pointer; } table.stats-by tr.on td { color: var(--ember, #ff9a4d); }

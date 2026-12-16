@@ -1177,7 +1177,8 @@ tbl('POST', '/chat/:id/reroll-undo', 'gm', ({ table, by, params }) => {
   if (!last?.body) throw bad('Nothing to undo');
   if ((body.applied ?? []).some((a) => a.actorId && !a.undone)) throw bad('Undo the applications of this reroll first');
   const attempt = body.rerolls ?? stack.length;
-  const prev = { ...last.body, ...(stack.length > 1 ? { undo: stack.slice(0, -1) } : {}) };
+  const prev = { ...last.body, ...(stack.length > 1 ? { undo: stack.slice(0, -1) } : {}), ...(body.cast ? { cast: body.cast } : {}) }; // a cast keeps its state (cancelled: once)
+  if (!prev.undo) delete prev.undo;
   db.prepare('UPDATE chat SET body = ? WHERE id = ?').run(JSON.stringify(prev), msg.id);
   db.prepare('DELETE FROM rolls WHERE chat_id = ? AND reroll = 1 AND attempt = ?').run(msg.id, attempt);
   const payer = last.payer != null ? inTable('actors', last.payer, table.id) : null;
@@ -1291,13 +1292,16 @@ tbl('GET', '/rolls/stats', 'player', ({ user, table, url }) => {
     type: q('type'), rerolls: q('rerolls') !== '0' };
   const rows = mine.filter((r) => rowMatches(r, f));
   const group = (key, name) => { const m = new Map(); for (const r of mine) if (r[key] != null && !m.has(r[key])) m.set(r[key], name(r)); return [...m].map(([id, n]) => ({ id, name: n })).sort((a, b) => String(a.name).localeCompare(String(b.name))); };
-  return {
+  const out = {
     stats: rollStats(rows), checksOnly: !gm,
     users: group('user_id', (r) => (r.user_id === GM.id ? GM.name : getRow('slots', r.user_id)?.name ?? r.user_name)),
     // a player lists only the sheets they may see (a PC they cannot see still counts in the totals, it is not listed)
     actors: group('actor_id', (r) => getRow('actors', r.actor_id)?.name ?? r.actor_name ?? '?').filter((a) => gm || sheets.get(a.id)),
     types: [...new Map(mine.filter((r) => r.type).map((r) => [r.type, { id: r.type, label: r.label, kind: r.kind }])).values()].sort((a, b) => a.id.localeCompare(b.id)),
   };
+  // per character (0.6.5): the same statistics for each sheet of the list (a player: the sheets they may see), with the filters applied
+  out.byActor = out.actors.map((a) => ({ id: a.id, name: a.name, stats: rollStats(rows.filter((r) => r.actor_id === a.id)) })).filter((x) => x.stats.count);
+  return out;
 });
 
 // ---- rules (each table has its own copy of a system)

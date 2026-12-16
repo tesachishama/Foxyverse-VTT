@@ -83,7 +83,17 @@ export const debounce =(fn, ms) => { let t; return (...a) => { clearTimeout(t); 
 // ------------------------------------------------------------------ i18n
 const DICT = {
   fr: {
-    rollStats: "Stats des jets", rollStatsHint: "Statistiques de tous les jets de la table, enregistrés à chaque jet (un jet supprimé du chat compte toujours).", statsFrom: "Du", statsTo: "au", statsAllPlayers: "Tous les joueurs", statsAllSheets: "Toutes les fiches", statsAllTypes: "Tous les types", statsClear: "Effacer les filtres", statsCount: "Jets", statsAverage: "Moyenne", statsRerolls: "Relances", statsChecks: "Tests de stat", statsFirstDie: "Premier dé", statsExpected: "attendu", statsTooMany: "Trop de faces pour un graphique",
+    // 0.6.5 (pass 6B)
+    rollNotYourToken: "Le token sélectionné n'est pas à vous : vous ne pouvez pas lancer avec sa fiche (désélectionnez-le pour lancer comme d'habitude).",
+    castCancelled: "annulé", cancelCast: "Annuler le lancement", cancelCastHint: "Rend le coût du sort (PM ou PV) à la fiche qui l'a payé ; le jet reste, barré", cancelCastConfirm: "Annuler ce lancement et rendre son coût ?",
+    undoReroll: "Annuler la relance", undoRerollHint: "Revient au résultat d'avant la dernière relance et rend la faveur à la fiche qui l'a payée (un clic par relance)",
+    statsAllChecks: "Tous les tests", statsWithRerolls: "Avec les relances", statsFirstOnly: "Premiers jets seulement",
+    statsPlayerHint: "Vous voyez les tests de stat des PJ et des fiches que vous pouvez voir.", statsByActor: "Par personnage", statsSheet: "Fiche", statsPickSheet: "Clic : ne garder que cette fiche",
+    magEmpty: "Chargeur vide : rechargez.", magFull: "Le chargeur est déjà plein.", noAmmo: "Plus de munitions.",
+    ammoOn: "Chargeur", ammoHint: "Cette arme a un chargeur et des munitions", ammoMag: "Chargeur", ammoMagMax: "Taille du chargeur", ammoTotal: "Munitions",
+    ammoFire: "Tir", ammoFireHint: "Retire une balle du chargeur", ammoReload: "Recharger", ammoReloadHint: "Remplit le chargeur avec les munitions restantes",
+    spellButtons: "Boutons",
+    rollStats: "Stats des jets", rollStatsHint: "Statistiques des jets de la table, enregistrés à chaque jet (un jet supprimé du chat compte toujours). Une relance compte pour qui l'a faite.", statsFrom: "Du", statsTo: "au", statsAllPlayers: "Tous les joueurs", statsAllSheets: "Toutes les fiches", statsAllTypes: "Tous les types", statsClear: "Effacer les filtres", statsCount: "Jets", statsAverage: "Moyenne", statsRerolls: "Relances", statsChecks: "Tests de stat", statsFirstDie: "Premier dé", statsExpected: "attendu", statsTooMany: "Trop de faces pour un graphique",
     passiveHint: "Passif, en demi-points (deux entraînements = un point) ; le total est arrondi à l'inférieur",
     bioExists: "Ce champ existe déjà", bioLevelLocked: "Le niveau sert dans les formules (lvl) : il peut être renommé, pas supprimé",
     resetFavors: "Réinitialiser les faveurs", resetFavorsHint: "Remet les faveurs de tous les PJ et PNJ de la table à leur maximum", confirmResetFavors: "Remettre les faveurs de tous les PJ et PNJ de la table à leur maximum ?", favorsReset: "Faveurs remises au maximum ({n} fiches)",
@@ -272,7 +282,17 @@ const DICT = {
     fitMap: 'Ajuster la vue',
   },
   en: {
-    rollStats: "Roll stats", rollStatsHint: "Statistics of every roll of the table, recorded at each roll (a roll deleted from the chat still counts).", statsFrom: "From", statsTo: "to", statsAllPlayers: "All players", statsAllSheets: "All sheets", statsAllTypes: "All types", statsClear: "Clear the filters", statsCount: "Rolls", statsAverage: "Average", statsRerolls: "Rerolls", statsChecks: "Stat checks", statsFirstDie: "First die", statsExpected: "expected", statsTooMany: "Too many faces for a chart",
+    // 0.6.5 (pass 6B)
+    rollNotYourToken: "The selected token is not yours: you cannot roll with its sheet (deselect it to roll as usual).",
+    castCancelled: "cancelled", cancelCast: "Cancel the cast", cancelCastHint: "Gives the spell's cost (mana or HP) back to the sheet that paid it; the roll stays, struck through", cancelCastConfirm: "Cancel this cast and give its cost back?",
+    undoReroll: "Undo the reroll", undoRerollHint: "Goes back to the result before the last reroll and gives the favor back to the sheet that paid it (one click per reroll)",
+    statsAllChecks: "All checks", statsWithRerolls: "With rerolls", statsFirstOnly: "First rolls only",
+    statsPlayerHint: "You see the stat checks of the PCs and of the sheets you may see.", statsByActor: "Per character", statsSheet: "Sheet", statsPickSheet: "Click: keep only this sheet",
+    magEmpty: "The magazine is empty: reload.", magFull: "The magazine is already full.", noAmmo: "No ammunition left.",
+    ammoOn: "Magazine", ammoHint: "This weapon has a magazine and ammunition", ammoMag: "Magazine", ammoMagMax: "Magazine size", ammoTotal: "Ammo",
+    ammoFire: "Fire", ammoFireHint: "Takes one round out of the magazine", ammoReload: "Reload", ammoReloadHint: "Fills the magazine from the ammunition left",
+    spellButtons: "Buttons",
+    rollStats: "Roll stats", rollStatsHint: "Statistics of the table's rolls, recorded at each roll (a roll deleted from the chat still counts). A reroll counts for whoever made it.", statsFrom: "From", statsTo: "to", statsAllPlayers: "All players", statsAllSheets: "All sheets", statsAllTypes: "All types", statsClear: "Clear the filters", statsCount: "Rolls", statsAverage: "Average", statsRerolls: "Rerolls", statsChecks: "Stat checks", statsFirstDie: "First die", statsExpected: "expected", statsTooMany: "Too many faces for a chart",
     passiveHint: "Passive, in half points (two trainings = one point); the total is rounded down",
     bioExists: "This field already exists", bioLevelLocked: "The level feeds the formulas (lvl): it can be renamed, not deleted",
     resetFavors: "Reset favors", resetFavorsHint: "Puts the favors of every PC and NPC of the table back to their maximum", confirmResetFavors: "Put the favors of every PC and NPC of the table back to their maximum?", favorsReset: "Favors back to their maximum ({n} sheets)",

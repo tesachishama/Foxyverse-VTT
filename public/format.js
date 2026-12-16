@@ -120,3 +120,22 @@ export function rerollHistory(b) {
   if (b.count === 1 && Array.isArray(b.history) && b.history.length) return b.history.map((sum, k) => (k === 0 && b.original?.[0] ? [b.original[0]] : [{ total: sum }]));
   return b.original ? [b.original] : [];
 }
+
+/**
+ * Reordering with the rows moving aside (0.6.5): where a dragged row would land. mids: the middle (y) of every row as they stood when the
+ * drag began, from: the dragged row, center: the dragged row's middle now. Returns k, the place it takes (0 .. mids.length - 1).
+ */
+export function dropSlot(mids, from, center) {
+  let k = 0;
+  for (let i = 0; i < mids.length; i++) if (i !== from && mids[i] < center) k++;
+  return k;
+}
+/** How far row i moves aside while the dragged row (from) would land at k: up or down by the dragged row's size, or not at all. */
+export function slotShift(i, from, k, size) {
+  if (i === from) return 0;
+  if (from < k && i > from && i <= k) return -size;
+  if (k < from && i >= k && i < from) return size;
+  return 0;
+}
+/** The drop as sortable() reports it: onMove(from, to, after), or null when the row stays where it was. */
+export const slotMove = (from, k) => (k === from ? null : k > from ? { to: k, after: true } : { to: k, after: false });
