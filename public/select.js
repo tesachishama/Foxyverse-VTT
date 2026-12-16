@@ -146,3 +146,17 @@ export function liveItems(scene, items) {
   return items.filter((it) => (it.kind === 'wall' ? !!scene.walls?.[it.index] : it.kind === 'reveal' ? !!scene.reveal?.[it.index]
     : it.kind === 'light' ? (scene.lights || []).some((l) => l.id === it.id) : it.kind === 'pin' ? (scene.pins || []).some((p) => p.id === it.id) : (scene.tps || []).some((c) => c.id === it.id)));
 }
+
+/**
+ * The token a click takes among the tokens under it (0.6.4): the first one, from the top, that the page controls; else the top one (to open
+ * its sheet, for instance). tokens: bottom first (the drawing order); hit(t): under the click; controls(t): the page has rights on it.
+ */
+export function pickTokenAt(tokens, hit, controls) {
+  let top = null;
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const t = tokens[i]; if (!hit(t)) continue;
+    if (controls(t)) return t;
+    top ??= t;
+  }
+  return top;
+}

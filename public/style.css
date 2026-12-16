@@ -286,7 +286,7 @@ button.on { outline: 0; background: var(--blush); border-color: var(--blush); co
 .msg.roll { border: 2px solid var(--lilac); border-radius: 14px; }
 .chat-head, .dock-foot { border-color: var(--lilac); }
 .tools button.on, .seg button.on { background: var(--blush); border-color: var(--blush); color: var(--plum); }
-.row.on b { color: var(--blush); } .sound.on, .inv-item.on { border-color: var(--lilac); box-shadow: inset 3px 0 0 var(--lilac); }
+.row.on, .row.on b { background: var(--blush); color: var(--plum); } /* 0.6.4: the picked line reads in reverse (plum on blush): its name was blush on blush */ .sound.on, .inv-item.on { border-color: var(--lilac); box-shadow: inset 3px 0 0 var(--lilac); }
 .suggest button.on { background: var(--raised); color: var(--blush); border: 0; }
 
 /* ROADMAP 2 — sheet "+" window, compendium search, weapon damage line */

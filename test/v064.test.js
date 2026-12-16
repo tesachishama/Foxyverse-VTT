@@ -314,3 +314,66 @@ test('§2.6 migration: the slot with the Edit right becomes the owner, once', as
     assert.equal(st.actors[0].owner, a.id);
   });
 });
+
+// ---------------------------------------------------------------- §2.7 the GM spends the selected token's favor
+test('§2.7 on a player\'s roll the GM\'s favor comes from the selected token; without one, a clear error and nothing spent', async () => {
+  const s = await startServer();
+  try {
+    const T = await s.table('fav');
+    const sc = (await T.gm('POST', '/scenes', { name: 'A' })).body; await T.gm('POST', `/scenes/${sc.id}/activate`);
+    const a = await T.slot('Ann');
+    const hero = (await T.gm('POST', '/actors', { name: 'Hero' })).body; await T.gm('PUT', `/actors/${hero.id}/perms`, { perms: { [a.id]: 'edit' } });
+    const npc = (await T.gm('POST', '/actors', { name: 'Boss' })).body;
+    const tok = (await T.gm('POST', '/tokens', { sceneId: sc.id, actorId: npc.id, x: 1, y: 1, hidden: true })).body;
+    const pa = await T.join(a.id);
+    const roll = (await pa('POST', '/chat', { text: '/con', actorId: hero.id })).body;
+    const fav = async (id) => (await T.gm('GET', '/state')).body.actors.find((x) => x.id === id).data.fav.cur;
+    const none = await T.gm('POST', `/chat/${roll.id}/reroll`);
+    assert.equal(none.status, 400); assert.match(none.body.error, /Select/);
+    assert.equal(await fav(hero.id), 1); assert.equal(await fav(npc.id), 1);
+    assert.equal((await T.gm('POST', `/chat/${roll.id}/reroll`, { payerTokenId: tok.id })).status, 200); // a hidden token is fine for the GM
+    assert.equal(await fav(npc.id), 0); assert.equal(await fav(hero.id), 1);
+    const own = (await T.gm('POST', '/chat', { text: '/con', actorId: npc.id })).body; // the GM's own roll: its character pays (none left)
+    assert.match((await T.gm('POST', `/chat/${own.id}/reroll`)).body.error, /No favor left/);
+  } finally { await s.stop(); }
+});
+
+// ---------------------------------------------------------------- §2.9 stacked tokens
+test('§2.9 a click takes the first token from the top this page controls, even under one it does not', async () => {
+  const { pickTokenAt } = await import('../public/select.js');
+  const toks = [{ id: 1, mine: true }, { id: 2, mine: false }, { id: 3, mine: true }, { id: 4, mine: false }]; // bottom first
+  const all = () => true, mine = (t) => t.mine;
+  assert.equal(pickTokenAt(toks, all, mine).id, 3);
+  assert.equal(pickTokenAt(toks, (t) => t.id <= 2, mine).id, 1);
+  assert.equal(pickTokenAt(toks, (t) => t.id === 2 || t.id === 4, mine).id, 4); // nothing controlled there: the top one
+  assert.equal(pickTokenAt(toks, () => false, mine), null);
+  assert.equal(pickTokenAt(toks, all, all).id, 4); // the GM: the top one
+});
+
+// ---------------------------------------------------------------- §2.10 a GM message with a mention in the middle
+test('§2.10 the GM speaking as themselves: the text before the first @alias is the GM\'s narration (as @mj)', async () => {
+  const s = await startServer();
+  try {
+    const T = await s.table('narr');
+    const gwen = (await T.gm('POST', '/actors', { name: 'Gwen' })).body;
+    const m = (await T.gm('POST', '/chat', { text: 'The door opens. @Gwen Who is there?' })).body;
+    assert.equal(m.body.t, 'narration');
+    assert.deepEqual(m.body.parts.map((p) => [!!p.narration, p.actorId ?? null, p.text]), [[true, null, 'The door opens.'], [false, gwen.id, 'Who is there?']]);
+    const as = (await T.gm('POST', '/chat', { text: 'Hello @Gwen Hi', actorId: gwen.id })).body; // speaking as a sheet: that sheet says it
+    assert.deepEqual(as.body.parts.map((p) => [!!p.narration, p.actorId]), [[false, gwen.id], [false, gwen.id]]);
+  } finally { await s.stop(); }
+});
+
+// ---------------------------------------------------------------- §2.12 "Show to players" moves the GM pages too
+test('§2.12 "Show to players" tells every page, the GM pages included, which scene to go to', async () => {
+  const s = await startServer();
+  try {
+    const T = await s.table('show');
+    await T.gm('POST', '/scenes', { name: 'A' }); const b = (await T.gm('POST', '/scenes', { name: 'B' })).body;
+    const ev = await s.events('/admin/api/t/show/events');
+    await T.gm('POST', `/scenes/${b.id}/activate`);
+    const e = await Promise.race([ev.next((x) => x.type === 'refresh'), new Promise((r) => setTimeout(() => r(null), 3000))]);
+    ev.close();
+    assert.equal(e?.scene, b.id);
+  } finally { await s.stop(); }
+});

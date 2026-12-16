@@ -277,7 +277,10 @@ function onEvent(ev) {
     if (data.slug !== S.table.slug) return location.assign((isGM() ? '/admin/' : '/') + data.slug);
     S.table = data; document.title = `${S.table.name} · Foxyverse VTT`; if (shown('table')) renderPanel('table'); renderHud(); return;
   }
-  if (type === 'refresh') return loadState().then(renderAll);
+  if (type === 'refresh') { // "Show to players": the GM pages go to that scene too (0.6.4), not only the players
+    if (ev.scene && isGM()) { S.viewId = ev.scene; S.selected = new Set(); S.items = []; S.picked = null; }
+    return loadState().then(renderAll);
+  }
   if (type === 'user') { upsert(S.users, data); if (shown('table')) renderPanel('table'); return; }
   if (type === 'scene') {
     if (editsPending) return; // our own queued edits are newer than this echo
@@ -696,6 +699,7 @@ function buildShell() {
           ...ghostLights(ghosts)],
       };
     },
+    canControl: (tok) => isGM() || (!!tok.actorId && actorById(tok.actorId)?.perm === 'edit'), // a click on stacked tokens takes the first of these (0.6.4)
     canMove: (tok) => isGM() || (!S.table?.frozen && !!tok.actorId && actorById(tok.actorId)?.perm === 'edit'), // frozen by the GM: nothing moves
     onPing: (w) => api('POST', '/ping', { x: Math.round(w.x), y: Math.round(w.y), sceneId: viewScene()?.id }).catch(() => {}),
     onFog: (total) => fogNote.classList.toggle('hidden', !total),
@@ -1323,7 +1327,7 @@ function rollCard(m, b, del, cont = false) {
     b.count > 1 && h('div', { class: 'sum' }, 'Σ ', b.sum),
     b.spell && spellFx(m, b), // success or failure, the spell's effect and its roll buttons
     h('div', { class: 'roll-actions' },
-      h('button', { title: isGM() || (mine && ownsActor) ? '' : t('favorFromTokenHint'), onclick: rerollWithFavor(m, mine && ownsActor) }, '↻ ' + t('reroll')),
+      h('button', { title: mine && (ownsActor || (isGM() && !m.actorId)) ? '' : t('favorFromTokenHint'), onclick: rerollWithFavor(m, mine && ownsActor) }, '↻ ' + t('reroll')),
       isGM() && h('button', { title: t('freeRerollHint'), onclick: guard(() => api('POST', `/chat/${m.id}/reroll`, { free: true })) }, '↻ ' + t('freeReroll')),
       ['damage', 'heal', 'theal', 'mana'].includes(b.kind) && (isGM() || canTargetSelection() || (ownsActor && b.kind !== 'damage')) && [
         h('button', { class: 'primary', onclick: applyRoll(m) }, t('apply') + (S.selected.size ? ` (${S.selected.size})` : '')), applyOptions(m)]),
@@ -1336,7 +1340,8 @@ function rollCard(m, b, del, cont = false) {
  * token you selected pays, if you may edit it; otherwise a clear message and nothing is spent (the server checks it too).
  */
 const rerollWithFavor = (m, ownPays) => guard(async () => {
-  if (isGM() || ownPays) return api('POST', `/chat/${m.id}/reroll`);
+  // the GM like the players (0.6.4): their own roll costs its character's favor (free with none), anyone else's the selected token's
+  if (ownPays || (isGM() && m.byGm && !m.actorId)) return api('POST', `/chat/${m.id}/reroll`);
   const sel = [...S.selected].map((id) => S.tokens.find((x) => x.id === id)).filter(Boolean);
   if (sel.length !== 1) return toast(t(sel.length ? 'favorOneToken' : 'favorNeedsToken'));
   const a = sel[0].actorId && actorById(sel[0].actorId);

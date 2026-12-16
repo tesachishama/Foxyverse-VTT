@@ -633,7 +633,7 @@ tbl('PATCH', '/scenes/:id', 'gm', ({ table, params, body }) => { const cur = inT
 tbl('POST', '/scenes/:id/activate', 'gm', ({ table, params }) => {
   const sc = inTable('scenes', params.id, table.id); if (!sc) throw notFound();
   db.prepare('UPDATE scenes SET active = 0 WHERE table_id = ?').run(table.id); db.prepare('UPDATE scenes SET active = 1 WHERE id = ?').run(sc.id);
-  broadcast(table.id, { type: 'refresh' });
+  broadcast(table.id, { type: 'refresh', scene: sc.id }); // 0.6.4: every GM page goes to that scene too (scene), not only the players
   return { ok: true };
 });
 // Doors: anyone at the table opens or closes them (on the active scene); a locked door only by the GM.
@@ -1024,7 +1024,9 @@ tbl('POST', '/chat', 'player', ({ user, table, by, body }) => {
       return chatView(postChat(table, user, speaker?.id, whisper, { t: 'narration', parts: parts.map((p) =>
         p.kind === 'narration' ? { narration: true, text: p.text }
           : p.kind === 'actor' ? { actorId: p.actorId, text: p.text }
-            : { actorId: speaker?.id ?? null, ...(speaker ? {} : { name: user.name }), text: p.text }) }), user);
+            // the text before the first mention: said by the chosen sheet; 0.6.4: when the GM speaks as themselves, it is the GM's
+            // narration, as if it began with "@mj" (it showed as a line titled "MJ" with no colour)
+            : speaker ? { actorId: speaker.id, text: p.text } : { narration: true, text: p.text }) }), user);
     }
   }
   return chatView(postChat(table, user, speaker?.id, whisper, { t: 'text', text }), user);
@@ -1085,11 +1087,13 @@ tbl('POST', '/chat/:id/reroll', 'player', ({ user, table, by, params, body: req 
   const free = req.free === true;
   if (free && !gm) throw forbidden('Only the GM rerolls without a favor');
   let payer = null; // { row, data }
-  if (free) { /* nothing to pay */ } else if (gm) { if (actorRow) payer = { row: actorRow, data }; }
-  else if (msg.user_id === user.id && actorRow && canEditActor(user, actorRow)) payer = { row: actorRow, data };
+  // 0.6.4: the GM follows the players' rule: their own roll is paid by its character (free with none), anyone else's by the sheet of the
+  // token the GM selected (it used to be always the rolling character's).
+  if (free) { /* nothing to pay */ } else if (gm && msg.user_id === user.id) { if (actorRow) payer = { row: actorRow, data }; }
+  else if (!gm && msg.user_id === user.id && actorRow && canEditActor(user, actorRow)) payer = { row: actorRow, data };
   else {
     const tok = req.payerTokenId != null ? tokenInTable(req.payerTokenId, table.id) : null;
-    const row = tok && !tok.hidden && tok.actor_id ? getRow('actors', tok.actor_id) : null;
+    const row = tok && (gm || !tok.hidden) && tok.actor_id ? getRow('actors', tok.actor_id) : null;
     if (!tok) throw bad('Select one of your tokens: its sheet pays the favor');
     if (!row || !canEditActor(user, row)) throw forbidden('The favor must come from a sheet you can edit');
     payer = { row, data: row.id === actorRow?.id ? data : sanitizeActorData(JSON.parse(row.data), sys) };
