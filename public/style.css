@@ -537,3 +537,21 @@ table.stats input.locked, .quick input.locked { opacity: .75; background: transp
 table.stats-by { width: 100%; border-collapse: collapse; font-size: .9em; }
 table.stats-by th, table.stats-by td { text-align: left; padding: 3px 6px; border-bottom: 1px solid rgba(255,219,255,.12); }
 table.stats-by tr[title] { cursor: pointer; } table.stats-by tr.on td { color: var(--ember, #ff9a4d); }
+/* 0.6.6 (pass 6C): sections of the sheet list that fold and open in their own window, the new item window, the GM's gallery, hidden entries */
+.fold-sec > h3.fold-head { display: flex; }
+.fold-mark { color: var(--lilac); width: 1em; display: inline-block; }
+.sec-pop { font-size: 14px; padding: 0 6px; }
+.fold-head > .sec-pop ~ .sec-pop, .fold-head > button + .sec-pop, .fold-head > button + button { margin-left: 4px; }
+.copy-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+select.need { outline: 2px solid var(--ember); }
+.modal-card.new-item { max-width: 560px; }
+.modal-card.gallery { max-width: 760px; display: grid; gap: 8px; }
+.gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; max-height: 60dvh; overflow-y: auto; }
+.gallery-item { display: grid; gap: 4px; padding: 4px; text-align: center; background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+.gallery-item:hover { border-color: var(--lilac); }
+.gallery-item img { width: 100%; aspect-ratio: 1; object-fit: contain; background: rgba(0, 0, 0, .25); border-radius: 4px; }
+.gallery-item span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hide-boxes { flex-wrap: wrap; gap: 10px; }
+.hidden-note { margin: 2px 0 6px; }
+.section-win .float-body .pad { padding-top: 6px; }
+.hide-boxes label { flex: none; white-space: nowrap; }

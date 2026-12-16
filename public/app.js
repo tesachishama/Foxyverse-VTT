@@ -10,10 +10,11 @@ import { stampText, rollHeading, onlyMentions, signed, tierLabel, damageText, ma
 import { isTokenDead, pickViewers, markSeen, orBits, bitsToBase64, bitsFromBase64 } from './vision.js';
 import { radiusStep, moveBlocked, pathLength, pathSamples, pointAlong, animDuration, animRate, MOVE_SPEED, wallsFlag, setWallsFlag, W as WALL } from './walls.js';
 import { ghostsOf, ghostLights, newGroup, tpGroups, ghostForStep } from './tp.js';
-import { dingStart, tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup } from './layout.js';
+import { dingStart, tabColumns, clampRect, readJSON, writeJSON, createBubbles, keyStep, typingTarget, mapShortcut, toggleFold, sizeToSave, sideWidth, sheetFloatId, floatTarget, isGroupOpen, toggleGroup, pickLayout, applyLayout, sectionFloatId } from './layout.js';
 import { TOOLS, TOOL_BUTTONS, REVEAL_MODES, WALL_SHAPES, WALL_FLAGS, iconUrl } from './tools.js';
 import { defaultFilter, SELECT_KINDS, deleteItems, liveItems, placeAt, pastePositions } from './select.js';
 import { splitSheets, isPC } from './sheets.js';
+import { modelNameFor } from './creatures.js';
 import { headerImageSize, mapTooBig, MAP_ADVISED_SIDE } from './imagesize.js';
 import { searchSounds, sortSounds, groupSounds } from './sounds.js';
 import { throttle, liveRulers, RULER_TTL } from './ruler.js';
@@ -67,6 +68,7 @@ async function boot() {
   }
   if (ROUTE.gm) { await loadGmLists(); S.table.campaignId = S.allTables.find((x) => x.slug === S.table.slug)?.campaignId ?? null; }
   document.title = `${S.table.name} · Foxyverse VTT`;
+  await loadLayout(); // this person's layout of this table (0.6.6), before anything is drawn
   buildShell();
   connect();
 }
@@ -250,7 +252,7 @@ async function loadState() {
   setKnownRollTypes(S.system);
   // the System editor's draft: untouched, it follows the rules as they are now (another page, a saved system applied, a floating window)
   if (S.draft && JSON.stringify(S.draft) === S.draftBase) S.draft = null;
-  const mine = S.actors.filter((a) => a.perm === 'edit'); // the characters this page can speak and roll as
+  const mine = S.actors.filter((a) => a.perm === 'edit' && !a.copy); // the characters this page can speak and roll as (a creature's copy is chosen by hand)
   if (S.actorId && !mine.some((a) => a.id === S.actorId)) S.actorId = null;
   if (!S.actorId && mine.length === 1 && st.me.role !== 'gm') S.actorId = mine[0].id; // a player with one sheet speaks as it; the GM picks
   if (S.sheetId && !actorById(S.sheetId)) S.sheetId = null;
@@ -334,7 +336,7 @@ function onEvent(ev) {
       had.computed = data.computed; patchComputed(had); map.redraw(); renderChatWho(); return;
     }
     upsert(S.actors, data);
-    if (!had) { if (!S.actorId && !isGM()) S.actorId = data.id; renderAll(); return; } // a player's first sheet speaks; the GM's speaker never changes by itself
+    if (!had) { if (!S.actorId && !isGM() && !data.copy) S.actorId = data.id; renderAll(); return; } // a player's first sheet speaks; the GM's speaker never changes by itself
     map.redraw(); renderChatWho();
     if (shown('sheets') && S.sheetId === data.id) renderPanel('sheets');
     else if (shown('sheets') && !S.sheetId) refreshSheetList(); // the list: its HP column (the search keeps its focus)
@@ -596,9 +598,10 @@ function copyPasteTokens(e) {
 const pasteTokens = guard(async (sc, at, free = false) => {
   const made = new Set(), spots = pastePositions(sc, tokenClip, at, { mode: S.tool.snap, free }); // the exact layout, its anchor on the cell under the pointer
   for (const [i, tk] of tokenClip.entries()) {
-    const { id, sceneId, dead, pc, darkvision, z, path, actorId, ...rest } = tk;
+    const { id, sceneId, dead, pc, darkvision, z, path, actorId, copyOf, ...rest } = tk; // eslint-disable-line no-unused-vars
     const pos = spots[i];
-    const r = await api('POST', '/tokens', { ...rest, ...pos, sceneId: sc.id, actorId: S.actors.some((a) => a.id === actorId) ? actorId : null });
+    const { actor, ...r } = await api('POST', '/tokens', { ...rest, ...pos, sceneId: sc.id, actorId: S.actors.some((a) => a.id === actorId) ? actorId : null });
+    if (actor) upsert(S.actors, actor); // a creature's copy pasted: a new copy, the next number (0.6.6)
     upsert(S.tokens, r); made.add(r.id);
   }
   setSelection(made, []); map.redraw();
@@ -617,8 +620,12 @@ const undoSceneEdit = guard(async () => {
     Object.assign(tok, { x: p.x, y: p.y }); api('PATCH', '/tokens/' + tok.id, { x: p.x, y: p.y }).catch((e) => toast(e.message));
   }
   for (const tk of last.recreate ?? []) {
-    const { id, sceneId, actorId, dead, pc, darkvision, ...rest } = tk;
-    upsert(S.tokens, await api('POST', '/tokens', { ...rest, sceneId, actorId }));
+    const { id, sceneId, actorId, dead, pc, darkvision, copyOf, ...rest } = tk;
+    // a creature's copy went with its token (0.6.6): it comes back from its model, with its name, number, state and rights
+    const via = copyOf && S.actors.some((a) => a.id === copyOf.templateId) ? copyOf.templateId : copyOf ? null : actorId;
+    const { actor, ...made } = await api('POST', '/tokens', { ...rest, sceneId, actorId: via, ...(copyOf && via ? { restore: copyOf } : {}) });
+    if (actor) upsert(S.actors, actor);
+    upsert(S.tokens, made);
   }
   setSelection(new Set(), []); renderHud();
 });
@@ -636,12 +643,18 @@ function onGroupMove(moves, patch) {
   else { S.undo.push({ sceneId: viewScene().id, prev: {}, tokens }); renderHud(); }
   map.redraw();
 }
+/** A token about to be deleted keeps what its creature's copy was (0.6.6), so that an undo can make it again. */
+function withCopy(tk) {
+  const a = tk.actorId && actorById(tk.actorId);
+  if (a?.copy) tk.copyOf = { templateId: a.templateId, name: a.name, copyNo: a.copyNo, data: structuredClone(a.data), perms: { ...(a.perms ?? {}) }, owner: a.owner ?? null };
+  return tk;
+}
 /** Delete everything selected (GM): tokens and map items, one undo step (deleted tokens come back as new tokens). */
 const deleteSelection = guard(async () => {
   const sc = viewScene(); if (!sc || !isGM()) return;
   const toks = S.tokens.filter((x) => S.selected.has(x.id) && x.sceneId === sc.id), items = liveItems(sc, S.items);
   if (!toks.length && !items.length) return;
-  const recreate = toks.map((x) => structuredClone(x));
+  const recreate = toks.map((x) => withCopy(structuredClone(x)));
   setSelection(new Set(), []);
   for (const tk of toks) { remove(S.tokens, tk.id); api('DELETE', '/tokens/' + tk.id).catch((e) => toast(e.message)); }
   if (items.length) sceneEdit(deleteItems(sc, items), { undoExtra: { recreate } });
@@ -854,16 +867,19 @@ function renderDock() {
     h('nav', { class: 'tabs', style: `--cols:${tabColumns(tabs.length)}` }, tabs.map(([id, label]) => {
       const on = S.tab === id && !floats.has(id), floating = floats.has(id);
       return h('div', { class: 'tab' + (on ? ' on' : '') + (floating ? ' floating' : '') },
-        h('button', { class: 'tab-main', title: floating ? `${label} (${t('floating')})` : label, onclick: () => openTab(id) }, TAB_ICON[id] && icon(TAB_ICON[id], 'ico tab-ico'), h('span', { class: 'tab-label' }, label)),
+        h('button', { class: 'tab-main', title: floating ? `${label} (${t('floating')})` : label, 'data-float': S.mapMode ? null : id, onclick: () => openTab(id) }, TAB_ICON[id] && icon(TAB_ICON[id], 'ico tab-ico'), h('span', { class: 'tab-label' }, label)),
         on && !S.mapMode && h('button', { class: 'tab-pop', title: t('popOut'), onclick: () => popOut(id) }, '⧉'));
     })),
-    panelEl, footEl);
+    panelEl, footEl,
+    // the left side's inner edge (0.6.6): drawing the tabs again used to drop it, so the left side could not be resized like the chat
+    resizeEdge('dock'));
   renderPanel(); renderFoot();
   if (sideModes.dock === 'dynamic') paneOf('dock')?.querySelector(':scope > .strip')?.replaceWith(dockStrip()); // which tabs float
 }
 const PANELS = () => ({ stats: statsPanel, map: mapPanel, sheets: sheetsPanel, notes: notesPanel, journal: journalPanel, rules: rulesPanel, table: tablePanel, sound: soundPanel, comp: compPanel, system: systemPanel });
 /** Is this tab on screen (docked or floating)? */
-const shown = (id) => (S.tab === id && !floats.has(id)) || floats.has(id);
+const shownTab = (id) => (S.tab === id && !floats.has(id)) || floats.has(id);
+const shown = (id) => shownTab(id) || [...floats.keys()].some((k) => k.startsWith(`sec:${id}:`)); // or one of its sections in a window (0.6.6)
 /** Is this element inside the docked panel or a floating window? */
 const inPanels = (el) => !!el && (panelEl.contains(el) || [...floats.values()].some((f) => f.body.contains(el)));
 const typingIn = (root) => root.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox';
@@ -878,12 +894,13 @@ function renderPanel(only = null, { force = false } = {}) {
     panelEl.replaceChildren(floats.has(S.tab) ? h('p', { class: 'hint pad' }, t('allFloating')) : panels[S.tab]());
   }
   for (const [id, f] of floats) {
-    if (only && only !== id) continue;
-    if (!force && !only && typingIn(f.body)) continue;
-    const top = f.body.scrollTop;
     const target = floatTarget(id);
-    f.body.className = 'float-body panel-' + (target.kind === 'sheet' ? 'sheets' : id);
-    f.body.replaceChildren(target.kind === 'sheet' ? sheetFloat(target.actorId) : panels[id]());
+    if (only && only !== id && !(target.kind === 'section' && target.tab === only)) continue; // a tab's sections follow it
+    if (!force && !only && typingIn(f.body)) continue;
+    if (target.kind === 'section' && only && only !== id && typingIn(f.body)) continue;
+    const top = f.body.scrollTop;
+    f.body.className = 'float-body panel-' + (target.kind === 'sheet' ? 'sheets' : target.kind === 'section' ? target.tab : id);
+    f.body.replaceChildren(target.kind === 'sheet' ? sheetFloat(target.actorId) : target.kind === 'section' ? sectionFloat(target) : panels[id]());
     f.body.scrollTop = top;
   }
 }
@@ -894,7 +911,7 @@ const floats = new Map(); // tab id -> { win, body }
 let floatZ = 15;
 const storage = () => { try { return window.localStorage; } catch { return null; } };
 const floatStore = () => readJSON(storage(), 'floatTabs', {});
-function saveFloat(id, patch) { const all = floatStore(); all[id] = { ...(all[id] ?? {}), ...patch }; writeJSON(storage(), 'floatTabs', all); }
+function saveFloat(id, patch) { const all = floatStore(); all[id] = { ...(all[id] ?? {}), ...patch }; writeJSON(storage(), 'floatTabs', all); layoutChanged(); }
 function raiseFloat(id) { const f = floats.get(id); if (f) f.win.style.zIndex = String(nextFloatZ()); }
 /** The z-index for the window brought to the front. Windows stay under menus, dialogs and messages (1000+): past 900 they are renumbered in order. */
 function nextFloatZ() {
@@ -908,13 +925,14 @@ function placeFloat(win, r) { Object.assign(win.style, { left: r.x + 'px', top: 
 function popOut(id, { remember = true } = {}) {
   const target = floatTarget(id), sheet = target.kind === 'sheet' ? actorById(target.actorId) : null;
   if (floats.has(id)) return raiseFloat(id);
-  if (target.kind === 'sheet' ? !sheet : !tabList().some(([x]) => x === id)) return; // a sheet this page can at least see, or a tab it has
-  const title = sheet ? sheet.name : tabLabel(id), ico = TAB_ICON[sheet ? 'sheets' : id];
+  const section = target.kind === 'section' ? target : null; // a section of a tab in its own window (0.6.6)
+  if (section ? !sectionAllowed(section) : target.kind === 'sheet' ? !sheet : !tabList().some(([x]) => x === id)) return; // a sheet this page can at least see, or a tab it has
+  const title = sheet ? sheet.name : section ? sectionTitle(section) : tabLabel(id), ico = TAB_ICON[sheet ? 'sheets' : section ? section.tab : id];
   const body = h('div', { class: 'float-body' });
   const head = h('div', { class: 'float-head', title: t('foldHint') }, ico && icon(ico, 'ico tab-ico'), h('b', { class: 'grow float-title' }, title),
-    sheet ? h('button', { class: 'quiet', title: t('close'), onclick: () => closeFloat(id) }, '×')
+    sheet || section ? h('button', { class: 'quiet', title: section ? t('dockBack') : t('close'), onclick: () => { closeFloat(id); if (section) renderPanel(section.tab, { force: true }); } }, section ? '⇲' : '×')
       : h('button', { class: 'quiet', title: t('dockBack'), onclick: () => dockBack(id) }, '⇲'));
-  const win = h('div', { class: 'float-win' + (sheet ? ' sheet-win' : ''), role: 'dialog', 'aria-label': title }, head, body);
+  const win = h('div', { class: 'float-win' + (sheet ? ' sheet-win' : '') + (section ? ' section-win' : ''), role: 'dialog', 'aria-label': title }, head, body);
   const saved = floatStore()[id];
   win.classList.toggle('folded', !!saved?.folded);
   // double click on the title bar: fold to the title bar only, and back
@@ -942,6 +960,7 @@ function popOut(id, { remember = true } = {}) {
   new ResizeObserver(debounce(() => { const size = sizeToSave(win.classList.contains('folded'), win.offsetWidth, win.offsetHeight); if (size && floats.get(id)?.win === win) saveFloat(id, size); }, 300)).observe(win);
   if (remember) saveFloat(id, { ...r, open: true });
   if (sheet) return renderPanel(id, { force: true });
+  if (section) { renderPanel(id, { force: true }); return renderPanel(section.tab, { force: true }); } // the docked tab leaves it out
   enterTab(id);
   renderDock();
 }
@@ -949,6 +968,54 @@ function popOut(id, { remember = true } = {}) {
 function closeFloat(id) {
   const f = floats.get(id); if (!f) return;
   f.win.remove(); floats.delete(id); saveFloat(id, { open: false });
+}
+/**
+ * Sections in their own windows (0.6.6): each section of the GM's sheet list (PCs, NPCs, Creatures) and each group of the compendium
+ * ("items", "spells", "journal", "npcs", "pcs") opens alone in a window (⧉ on its title, or a middle click); the tab then leaves it out.
+ */
+const sectionAllowed = (sec) => tabList().some(([x]) => x === sec.tab) && (sec.tab === 'comp' ? COMP_SECTIONS.includes(sec.key) : sec.tab === 'sheets' && isGM() && SHEET_SECTIONS.includes(sec.key));
+const sectionTitle = (sec) => `${tabLabel(sec.tab)} · ${sec.tab === 'sheets' ? sheetSectionTitle(sec.key) : compSectionTitle(sec.key)}`;
+function sectionFloat(sec) {
+  if (sec.tab === 'sheets') return h('div', { class: 'pad sheet-lists' }, sheetLists(sec.key));
+  return h('div', { class: 'pad' }, compSectionOnly(sec.key));
+}
+/** The ⧉ of a section's title: its own window (not while it is already in one). */
+const sectionPop = (tab, key) => { const id = sectionFloatId(tab, key); return !floats.has(id) && h('button', { type: 'button', class: 'quiet sec-pop', title: t('popOut'), 'aria-label': t('popOut'), onclick: (e) => { e.stopPropagation(); popOut(id); } }, '⧉'); };
+/**
+ * A middle click (0.6.6) on anything that opens in a window (a tab, a sheet, a section, a journal entry: elements marked data-float) opens
+ * it in its window, like its ⧉. The browser's middle-click scrolling is kept off those elements.
+ */
+function openInWindow(key) {
+  const j = /^journal:(\d+)$/.exec(key);
+  if (j) { const e = S.journals.find((x) => x.id === Number(j[1])); if (e) openPopup('journal', e); return; }
+  popOut(key);
+}
+document.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest?.('[data-float]')) e.preventDefault(); });
+document.addEventListener('auxclick', (e) => {
+  if (e.button !== 1) return;
+  const el = e.target.closest?.('[data-float]'); if (!el?.dataset.float) return;
+  e.preventDefault(); openInWindow(el.dataset.float);
+});
+// ---- the layout kept by the server (0.6.6): per table and per person (a player: their slot; the GM: their Remote-User, else the GMs'
+// shared one). The browser keeps a copy (localStorage): the first time a table has none on the server, this browser's layout is sent.
+let layoutReady = false, layoutTimer = 0;
+function layoutPush() { clearTimeout(layoutTimer); layoutTimer = setTimeout(layoutFlush, 700); }
+function layoutFlush() { // also when the page goes away: keepalive lets the request finish
+  if (!layoutTimer || !layoutReady) return; layoutTimer = 0;
+  fetch(`${ROUTE.gm ? '/admin/api/t/' : '/api/t/'}${ROUTE.slug}/layout`, { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ layout: pickLayout(storage()) }) }).catch(() => {});
+}
+addEventListener('pagehide', layoutFlush);
+function layoutChanged() { if (!S.mapMode) layoutPush(); }
+const layoutGet = (key, d) => readJSON(storage(), key, d);
+const layoutSet = (key, v) => { writeJSON(storage(), key, v); layoutChanged(); };
+async function loadLayout() {
+  let r = null;
+  try { r = await api('GET', '/layout'); } catch { /* the browser's layout, as before */ }
+  if (r?.layout) applyLayout(storage(), r.layout);
+  layoutReady = true;
+  if (r && !r.layout) layoutPush(); // the first time: this browser's layout becomes this person's
+  for (const k of Object.keys(sideModes)) sideModes[k] = (() => { try { return localStorage.getItem(k + 'Mode') === 'dynamic' ? 'dynamic' : 'pinned'; } catch { return 'pinned'; } })();
+  applySideWidths();
 }
 /** A sheet in its own window: the same sheet as in the tab, read-only when this page can only view it. */
 function sheetFloat(actorId) {
@@ -983,6 +1050,7 @@ const paneOf = (key) => (key === 'chat' ? chatPane : dockPane);
 function setSideMode(key, mode) {
   sideModes[key] = mode;
   try { localStorage.setItem(key + 'Mode', mode); } catch { /* private window */ }
+  layoutChanged();
   mountSide(key);
 }
 function sideToggle(key) {
@@ -998,7 +1066,7 @@ const dockFolded = () => sideModes.dock === 'dynamic' && !S.mapMode;
 function dockStrip() {
   return h('div', { class: 'strip dock-strip' },
     h('button', { type: 'button', class: 'quiet strip-unfold', title: t('dockUnfold'), 'aria-label': t('dockUnfold'), onclick: () => setSideMode('dock', 'pinned') }, '»'),
-    tabList().map(([id, label]) => h('button', { type: 'button', class: 'strip-tab' + (floats.has(id) ? ' floating' : ''), title: S.mapMode ? label : `${label} — ${t('openWindow')}`, 'aria-label': label,
+    tabList().map(([id, label]) => h('button', { type: 'button', class: 'strip-tab' + (floats.has(id) ? ' floating' : ''), title: S.mapMode ? label : `${label} — ${t('openWindow')}`, 'aria-label': label, 'data-float': S.mapMode ? null : id,
       onclick: () => (S.mapMode ? setSideMode('dock', 'pinned') : popOut(id)) }, TAB_ICON[id] ? icon(TAB_ICON[id], 'ico tab-ico') : h('span', { class: 'strip-letter' }, STRIP_GLYPH[id] ?? label[0]))));
 }
 const STRIP_GLYPH = { sound: '♪' }; // tabs without an icon of their own
@@ -1046,7 +1114,7 @@ applySideWidths();
 function resizeEdge(key) {
   const edge = h('div', { class: 'resize-edge', title: t('resizeSide'), ondblclick: () => {
     try { localStorage.removeItem(key + 'Width'); } catch { /* not kept */ }
-    applySideWidths(); map?.redraw();
+    layoutChanged(); applySideWidths(); map?.redraw();
   } });
   edge.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -1058,7 +1126,7 @@ function resizeEdge(key) {
     const up = () => {
       edge.removeEventListener('pointermove', move); edge.removeEventListener('pointerup', up); edge.removeEventListener('pointercancel', up);
       edge.classList.remove('on'); document.body.classList.remove('resizing');
-      if (Math.abs(w - start) >= 1) writeJSON(globalThis.localStorage, key + 'Width', w);
+      if (Math.abs(w - start) >= 1) { writeJSON(globalThis.localStorage, key + 'Width', w); layoutChanged(); }
       clampFx();
     };
     edge.addEventListener('pointermove', move); edge.addEventListener('pointerup', up); edge.addEventListener('pointercancel', up);
@@ -1078,6 +1146,7 @@ function bubble(m) {
 function pinChat() {
   sideModes.chat = 'pinned';
   try { localStorage.setItem('chatMode', 'pinned'); } catch { /* private window */ }
+  layoutChanged();
   bubbles.clear(); bubblesEl.replaceChildren();
   mountSide('chat');
   if (chatList) chatList.scrollTop = chatList.scrollHeight;
@@ -1484,23 +1553,41 @@ function sheetsPanel() {
 }
 let sheetListBox = null;
 /** The GM: two automatic sections, player characters (a player can edit the sheet) and NPCs (the others), filtered by the search. */
-function sheetLists() {
-  if (!isGM()) return sheetRows(S.actors);
-  const q = S.sheetQuery ?? '', { pcs, npcs } = splitSheets(S.actors.filter((a) => sheetMatches(a, q)));
-  if (q.trim() && !pcs.length && !npcs.length) return h('p', { class: 'hint' }, t('noMatch'));
-  return [[t('pcs'), pcs], [t('npcs'), npcs]].map(([title, list]) => list.length > 0 && h('section', { class: 'sec' }, h('h3', {}, `${title} (${list.length})`), sheetRows(list)));
+function sheetLists(only = null) {
+  if (!isGM()) return sheetRows(S.actors.filter((a) => !a.copy)); // creatures' copies open from their token (0.6.6)
+  const q = S.sheetQuery ?? '', { pcs, npcs, creatures } = splitSheets(S.actors.filter((a) => sheetMatches(a, q)));
+  if (q.trim() && !pcs.length && !npcs.length && !creatures.length) return h('p', { class: 'hint' }, t('noMatch'));
+  return SHEET_SECTIONS.filter((k) => (only ? k === only : !floats.has(sectionFloatId('sheets', k)))).map((k) => {
+    const list = { pcs, npcs, creatures }[k];
+    return (list.length > 0 || only) && sheetSection(k, list);
+  });
+}
+/** A section of the GM's sheet list (0.6.6: PCs, NPCs, Creatures): folds with a click on its title, and opens in its own window (⧉, middle click). */
+const SHEET_SECTIONS = ['pcs', 'npcs', 'creatures'];
+const sheetSectionTitle = (k) => t(k === 'creatures' ? 'creatures' : k);
+function sheetSection(k, list) {
+  const id = sectionFloatId('sheets', k), open = !layoutGet('sheetFolds', {})[k];
+  return h('section', { class: 'sec fold-sec' + (open ? '' : ' folded') },
+    h('h3', { class: 'fold-head', title: t('foldGroup'), onclick: (e) => { if (e.target.closest('button')) return; layoutSet('sheetFolds', { ...layoutGet('sheetFolds', {}), [k]: open || undefined }); refreshSheetList(); },
+      'data-float': id },
+      h('span', { class: 'fold-mark' }, open ? '▾' : '▸'), ` ${sheetSectionTitle(k)} (${list.length})`,
+      !floats.has(id) && h('button', { class: 'quiet sec-pop', title: t('popOut'), onclick: () => popOut(id) }, '⧉')),
+    open && (list.length ? sheetRows(list) : h('p', { class: 'hint' }, t(k === 'creatures' ? 'noCreatures' : 'empty'))));
 }
 /** Redraw only the lines (live HP, search): the search box keeps its focus. */
-function refreshSheetList() { if (sheetListBox?.isConnected) fill(sheetListBox, sheetLists()); else renderPanel('sheets'); }
+function refreshSheetList() {
+  if (sheetListBox?.isConnected) fill(sheetListBox, sheetLists()); else if (shownTab('sheets')) renderPanel('sheets');
+  for (const id of floats.keys()) if (id.startsWith('sec:sheets:')) renderPanel(id, { force: true }); // its sections in their own windows (0.6.6)
+}
 /** One line per sheet: its token, open it; the GM can also put down a token of it (it follows the pointer until a click). */
 function sheetRows(list) {
   return h('ul', { class: 'list' }, list.map((x) => h('li', { class: 'line sheet-row' },
-    h('button', { class: 'row grow', onclick: () => { S.sheetId = x.id; renderPanel(); } },
+    h('button', { class: 'row grow', 'data-float': sheetFloatId(x.id), onclick: (e) => { if (e.currentTarget.closest('.section-win')) return popOut(sheetFloatId(x.id)); S.sheetId = x.id; renderPanel('sheets'); } },
       (x.data.token || x.data.portrait) ? h('img', { class: 'sheet-thumb', src: x.data.token || x.data.portrait, alt: '' }) : h('span', { class: 'sheet-thumb none' }, (x.name[0] || '?').toUpperCase()),
       h('b', {}, x.name), h('span', { class: 'dim' }, ` ${bioLabel('level')} ${x.data.bio.level}${isGM() ? ' · ' + permSummary(x) : x.perm === 'view' ? ' · ' + t('permView') : ''}`),
       h('span', { class: 'dim right' }, `${x.data.hp.cur}/${x.computed.derived.maxhp} ${t('hp')}`)),
     h('button', { class: 'quiet', title: t('popOutSheet'), 'aria-label': t('popOutSheet'), onclick: () => popOut(sheetFloatId(x.id)) }, '⧉'),
-    isGM() && viewScene() && h('button', { class: 'quiet', title: t('placeTokenHint'), 'aria-label': t('placeToken'), onclick: () => placeToken(x) }, '⊕ ' + t('tokenShort')))));
+    isGM() && viewScene() && h('button', { class: 'quiet', title: t(x.creature ? 'placeCreatureHint' : 'placeTokenHint'), 'aria-label': t('placeToken'), onclick: () => placeToken(x) }, '⊕ ' + t('tokenShort')))));
 }
 
 const compBtn = () => null; // every named item / spell enters the compendium by itself
@@ -1567,7 +1654,14 @@ function sheetView(a, { floating = false } = {}) {
         onchange: guard(async (e) => { if (pending.has(a.id)) await saveNow(a); const r = await api('PATCH', '/actors/' + a.id, { alias: e.target.value }); a.alias = r.alias; e.target.value = r.alias; }) })),
       // the GM hides an NPC's name / picture from players (ROADMAP 4 §4.5-4.6): the server masks them in everything it sends to players
       isGM() && h('label', { class: 'check', title: t('hideNameHint') }, field(a, d, 'hideName', 'bool'), t('hideName')),
-      isGM() && h('label', { class: 'check', title: t('hideImageHint') }, field(a, d, 'hideImage', 'bool'), t('hideImage'))));
+      isGM() && h('label', { class: 'check', title: t('hideImageHint') }, field(a, d, 'hideImage', 'bool'), t('hideImage')),
+      // creatures (0.6.6): a model (its tokens are numbered copies), or a copy, which can become a new model
+      isGM() && !a.copy && h('label', { class: 'check', title: t('creatureHint') }, h('input', { type: 'checkbox', checked: !!a.creature, onchange: guard(async (e) => {
+        if (pending.has(a.id)) await saveNow(a);
+        Object.assign(a, await api('PATCH', '/actors/' + a.id, { creature: e.target.checked })); renderAll();
+      }) }), t('creatureOne'))),
+    a.copy && h('p', { class: 'hint copy-line' }, t('copyOf').replace('{name}', actorById(a.templateId)?.name ?? '—'),
+      isGM() && h('button', { type: 'button', class: 'quiet', title: t('saveCreatureHint'), onclick: () => saveAsCreature(a) }, '⇪ ' + t('saveCreature'))));
 
   // the GM's manual mode (ROADMAP 3 §2.3): typed maxima, actions and defenses win over the formulas, for this sheet only (empty = formula)
   const man = d.manual ??= { on: false };
@@ -1662,7 +1756,7 @@ function sheetView(a, { floating = false } = {}) {
   const items = inventoryView({ a, S, field, saveActor, rerender: renderPanel, compBtn, addMenu, grip, sortable, moveNear, withRollTool: (ta) => withRollTool(ta, rollTypes), renderText: (text) => markdown(text, (c) => buttonRoll(c, a.id)), deleteItem: (it) => deleteFromSheet(a, 'items', it), ammoAction: (it, op) => ammoAction(a, it, op), rollButtons: (text) => inline(text, (c) => buttonRoll(c, a.id)) });
   const money = section(t('currency'), h('div', { class: 'line' }, ['po', 'pa', 'pc'].map((k) => /* gold, silver, copper (pass 5 §6.4) */ h('label', {}, k.toUpperCase(), field(a, d.currency, k, 'int', { min: 0, class: 'n wide' })))));
   // the Background (data key "notes"): the shared text editor, read-only on a view-only sheet
-  const notes = section(t('notes'), createEditor({ key: `bg:${a.id}`, value: d.notes, readOnly: a.perm === 'view', rows: 8,
+  const notes = section(t('notes'), createEditor({ gallery: isGM() && !S.mapMode ? pickImage : null, key: `bg:${a.id}`, value: d.notes, readOnly: a.perm === 'view', rows: 8,
     onSave: (text) => { d.notes = text; saveActor(a); }, onRoll: (c) => buttonRoll(c, a.perm === 'edit' ? a.id : undefined), rollTypes }));
   const gm = isGM() && section('GM', h('div', { class: 'line' },
     viewScene() && h('button', { title: t('placeTokenHint'), onclick: () => placeToken(a) }, t('placeToken')),
@@ -1724,10 +1818,20 @@ function placeToken(a) {
   const size = Number(a.data.tokenSize) || 1; // the sheet's token size (pass 5 §3.7)
   map.place({ name: a.name, image: a.data.token || a.data.portrait || null, color: '#eba5ff', size, hidden: false },
     guard(async ({ x, y }) => {
-      const tok = await api('POST', '/tokens', { sceneId: sc.id, actorId: a.id, name: a.name, x, y, size });
+      const { actor, ...tok } = await api('POST', '/tokens', { sceneId: sc.id, actorId: a.id, name: a.name, x, y, size });
+      if (actor) upsert(S.actors, actor); // a creature: its new copy (0.6.6)
       upsert(S.tokens, tok); setSelection(new Set([tok.id]), []);
     }));
 }
+/** "Save as a creature sheet" (0.6.6): a new model from this copy as it is now; the GM can change the proposed name. */
+const saveAsCreature = guard(async (a) => {
+  if (pending.has(a.id)) await saveNow(a);
+  const models = S.actors.filter((x) => x.creature).map((x) => x.name);
+  const name = await ask(t('saveCreatureName'), { input: modelNameFor(a.name, actorById(a.templateId)?.name ?? null, models) });
+  if (name == null) return;
+  const r = await api('POST', `/actors/${a.id}/save-creature`, { name });
+  upsert(S.actors, r); toast(t('creatureSaved').replace('{name}', r.name), false); renderAll();
+});
 /** Portrait (the whole character) and token (round, framed: map, chat, NPC list). A new portrait asks for the token's framing. */
 function pictureDialog(a) {
   const d = a.data;
@@ -1751,6 +1855,7 @@ function pictureDialog(a) {
         d.portrait && h('button', { onclick: crop }, t('cropToken')),
         h('label', { class: 'filebtn' }, t('readyToken'), pick(async (f) => { d.token = await upload(f); done(); })),
         linkBtn(async (url) => { d.portrait = url; const tok = await openTokenCropper(url); if (tok) d.token = await upload(tok); done(); }, '🔗 ' + t('fromLink')), // a portrait from a link, framed like an upload
+        galleryBtn(async (url) => { d.portrait = url; const tok = await openTokenCropper(url); if (tok) d.token = await upload(tok); done(); }), // one already sent (0.6.6)
         (d.portrait || d.token) && h('button', { class: 'danger', onclick: () => { d.portrait = ''; d.token = ''; done(); } }, t('del'))))));
 }
 /** Names of the players who can edit a sheet ("—" for none). */
@@ -1787,6 +1892,36 @@ const linkBtn = (done, label = '🔗', { map: isMap = false } = {}) => h('button
   let r;
   try { r = await api('POST', '/upload-url', { url: url.trim(), map: isMap || undefined }); } catch (e) { throw mapError(e); }
   await done(r.url, r.width && r.height ? { w: r.width, h: r.height } : null);
+}) }, label);
+/**
+ * The GM's gallery (0.6.6): the images already sent in this table or its campaign (the server lists them), searched by name; a click picks
+ * one. Resolves { url, name } or null. Not in the map library (no table there).
+ */
+function pickImage() {
+  return new Promise((resolve) => {
+    let list = null, q = '';
+    const close = (v) => { wrap.remove(); document.removeEventListener('keydown', esc, true); resolve(v); };
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(null); } };
+    const grid = h('div', { class: 'gallery-grid' }, h('p', { class: 'hint' }, '…'));
+    const draw = () => {
+      const hits = (list ?? []).filter((x) => !q.trim() || x.names.some((n) => matchesSearch(n, q)));
+      fill(grid, !list ? h('p', { class: 'hint' }, '…') : hits.length ? hits.map((x) => h('button', { type: 'button', class: 'gallery-item', title: x.names.join(' · ') || x.url,
+        onclick: () => close({ url: x.url, name: x.names[0] ?? '' }) }, h('img', { src: x.url, alt: '', loading: 'lazy' }), h('span', { class: 'dim' }, x.names[0] ?? '—')))
+        : h('p', { class: 'hint' }, list.length ? t('noMatch') : t('galleryEmpty')));
+    };
+    const wrap = h('div', { class: 'modal', onclick: (e) => { if (e.target === e.currentTarget) close(null); } },
+      h('div', { class: 'modal-card gallery' }, h('button', { class: 'x close', onclick: () => close(null) }, '×'), h('h3', {}, t('gallery')),
+        h('p', { class: 'hint' }, t('galleryHint')),
+        h('input', { type: 'search', class: 'search wide', placeholder: '🔍 ' + t('search'), oninput: (e) => { q = e.target.value; draw(); } }), grid));
+    document.body.append(wrap);
+    document.addEventListener('keydown', esc, true);
+    $('input', wrap)?.focus();
+    api('GET', '/images').then((r) => { list = r.images; draw(); }).catch((e) => { toast(errText(e)); close(null); });
+  });
+}
+/** "🖼 Gallery" next to an upload and a link (GM, at a table): done(url, { w, h } | null) with an image already sent. */
+const galleryBtn = (done, label = '🖼 ' + t('gallery')) => isGM() && !S.mapMode && h('button', { type: 'button', class: 'quiet', title: t('galleryHint'), onclick: guard(async () => {
+  const r = await pickImage(); if (r) await done(r.url, null, r.name);
 }) }, label);
 /** The words for a map that is too big (pixels found, pixels advised). */
 const tooBigText = (w, h) => t('mapTooBig').replace('{size}', `${w} × ${h}`).replace('{advised}', MAP_ADVISED_SIDE);
@@ -1834,7 +1969,8 @@ function sceneSettings(sc) {
       h('button', { onclick: guard(async () => (await ask(t('confirmDel'))) && sceneEdit({ lights: [] })) }, t('clearLights')),
       h('button', { onclick: () => sceneEdit({ reveal: [] }) }, t('clearReveal'))),
     h('label', {}, t('mapImage'), h('input', { type: 'file', accept: 'image/*', onchange: guard(async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const { url, dim } = await uploadMap(f); sceneEdit({ image: url, width: dim.w, height: dim.h }); }) })),
-    h('div', { class: 'line' }, linkBtn(async (url, size) => { const dim = size ?? await urlImageSize(url); sceneEdit({ image: url, width: dim.w, height: dim.h }); }, '🔗 ' + t('fromLink'), { map: true })),
+    h('div', { class: 'line' }, linkBtn(async (url, size) => { const dim = size ?? await urlImageSize(url); sceneEdit({ image: url, width: dim.w, height: dim.h }); }, '🔗 ' + t('fromLink'), { map: true }),
+      galleryBtn(async (url) => { const dim = await urlImageSize(url); if (mapTooBig(dim.w, dim.h)) throw new Error(tooBigText(dim.w, dim.h)); sceneEdit({ image: url, width: dim.w, height: dim.h }); })),
     !S.mapMode && sceneImagesEditor(sc),
   ];
 }
@@ -1854,7 +1990,7 @@ function sceneImagesEditor(sc) {
       x.url !== sc.image && h('button', { class: 'x', title: t('del'), onclick: () => save(list.filter((_, k) => k !== i)) }, '×'))),
     h('div', { class: 'line' },
       h('label', { class: 'filebtn' }, '+ ' + t('addImage'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) addImage((await uploadMap(f)).url); }) })),
-      linkBtn(addImage, '🔗', { map: true })));
+      linkBtn(addImage, '🔗', { map: true }), galleryBtn(addImage, '🖼')));
 }
 /**
  * Import a Universal VTT map (.uvtt, .dd2vtt, .df2vtt) into a new scene: the server reads the image, the grid, the walls (tangible and
@@ -1933,7 +2069,12 @@ function tablePanel() {
         x.active ? h('span', { class: 'badge success' }, t('active')) : h('button', { onclick: guard(() => api('POST', `/scenes/${x.id}/activate`)) }, t('activate')),
         h('button', { class: 'x', title: t('toLibrary'), onclick: guard(async () => { await request('POST', `/admin/api/scenes/${x.id}/copy`, { table: null }); toast(t('saved'), false); }) }, '⇪'),
         h('button', { class: 'x', title: t('del'), onclick: guard(async () => { if ((await ask(t('confirmDel')))) await api('DELETE', '/scenes/' + x.id); }) }, '×')))),
-      h('div', { class: 'line' }, nameIn, fileIn),
+      h('div', { class: 'line' }, nameIn, fileIn,
+        galleryBtn(async (url) => { // a new scene on a map image already sent (0.6.6)
+          const dim = await urlImageSize(url); if (mapTooBig(dim.w, dim.h)) throw new Error(tooBigText(dim.w, dim.h));
+          const r = await api('POST', '/scenes', { name: nameIn.value || t('newScene'), image: url, width: dim.w, height: dim.h });
+          S.viewId = r.id; await loadState(); renderAll();
+        }, '🖼')),
       h('div', { class: 'line' }, h('button', { class: 'primary', onclick: create }, '+ ' + t('newScene')), libraryPicker()),
       h('div', { class: 'line' }, uvttButton(`/admin/api/t/${ROUTE.slug}/scenes/uvtt`, () => nameIn.value.trim(), async (r) => { S.viewId = r.id; await loadState(); renderAll(); }))),
     sc && h('section', { class: 'sec' }, h('h3', {}, h('input', { type: 'text', class: 'title', value: sc.name, maxlength: 80, title: t('renameScene'), 'aria-label': t('renameScene'),
@@ -2074,7 +2215,9 @@ function renderInspector() {
       h('input', { type: 'text', class: 'grow', value: tok.name, onchange: (e) => patch({ name: e.target.value }) }),
       h('button', { class: 'x', title: t('close'), onclick: () => { S.selected = new Set(); map.redraw(); renderInspector(); } }, '×')),
     h('div', { class: 'insp-grid' },
-      row(t('linked'), select(tok.actorId ?? '', [['', t('none')], ...S.actors.map((a) => [a.id, a.name])], (e) => patch({ actorId: e.target.value ? Number(e.target.value) : null }))),
+      // a creature model links to a new copy of it (the server makes it); copies are not offered, but the token's own
+      row(t('linked'), select(tok.actorId ?? '', [['', t('none')], ...S.actors.filter((a) => !a.copy || a.id === tok.actorId).map((a) => [a.id, a.creature ? `${a.name} (${t('creatureOne')})` : a.name])],
+        guard(async (e) => { const r = await api('PATCH', '/tokens/' + tok.id, { actorId: e.target.value ? Number(e.target.value) : null }); Object.assign(tok, r); map.redraw(); renderInspector(); }))),
       row(t('size'), select(tok.size, TOKEN_SIZES.map((v) => [v, v]), (e) => patch({ size: Number(e.target.value) }))),
       row(t('vision'), cells('vision')), row(t('light'), cells('light')),
       tok.actorId && row(t('hpBar'), select(tok.hpbar ?? 'gm', [['gm', t('hpBarGm')], ['all', t('hpBarAll')]], (e) => patch({ hpbar: e.target.value })), t('hpBarHint')),
@@ -2082,12 +2225,24 @@ function renderInspector() {
       row(t('hidden'), flag('hidden')), row(t('sight'), flag('sight'), t('sightHint')),
       row(t('color'), h('input', { type: 'color', value: tok.color, onchange: (e) => patch({ color: e.target.value }) })),
       row(t('tokenImage'), h('span', { class: 'line' }, h('label', { class: 'filebtn' }, t('choose'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) patch({ image: await upload(f) }); }) })),
-        linkBtn((url) => patch({ image: url })))),
+        linkBtn((url) => patch({ image: url })), galleryBtn((url) => patch({ image: url }), '🖼'))),
       orderRow),
     delBtn);
 }
 
 // ------------------------------------------------------------------ journal & handouts
+/**
+ * Hidden from players (0.6.6), journal and compendium entries: the GM's three boxes (name, picture, text). The server masks them; the GM
+ * sees the real ones, struck through, like a hidden NPC.
+ */
+function hideBoxes(hide) {
+  const box = (k, label) => h('label', { class: 'check', title: t('hideEntryHint') }, h('input', { type: 'checkbox', checked: !!hide[k], onchange: (e) => { hide[k] = e.target.checked; } }), label);
+  return h('div', { class: 'line hide-boxes' }, h('span', { class: 'dim' }, t('hideFromPlayers')), box('name', t('hideWhatName')), box('image', t('hideWhatImage')), box('body', t('hideWhatBody')));
+}
+/** An entry's title for this page: struck through for the GM when it is hidden from players (they get "???"). */
+const entryTitle = (e, text) => (isGM() && e?.hide?.name ? h('b', {}, h('s', { title: t('hiddenFromPlayers') }, text)) : h('b', {}, text));
+/** GM: a short line saying what players do not see of this entry. */
+const hiddenNote = (e) => { const k = Object.entries(e?.hide ?? {}).filter(([, v]) => v).map(([x]) => t({ name: 'hideWhatName', image: 'hideWhatImage', body: 'hideWhatBody' }[x])); return k.length > 0 && h('p', { class: 'hint hidden-note' }, `${t('hiddenFromPlayers')} : ${k.join(', ')}`); };
 const visLabel = (j) => (j.visibility === 'all' ? t('visAll') : j.visibility === 'gm' ? t('visGM') : t('visCustom'));
 function journalPanel() {
   const j = S.journals.find((x) => x.id === S.journalId);
@@ -2096,7 +2251,7 @@ function journalPanel() {
   return h('div', { class: 'pad' },
     isGM() && h('button', { class: 'primary wide', onclick: guard(async () => { const r = await api('POST', '/journals', { title: t('newEntry') }); upsert(S.journals, r); S.journalId = r.id; S.journalEdit = true; renderPanel(); }) }, '+ ' + t('newEntry')),
     !S.journals.length && h('p', { class: 'hint' }, t('empty')),
-    h('ul', { class: 'list' }, S.journals.map((x) => h('li', {}, h('button', { class: 'row', onclick: () => { S.journalId = x.id; S.journalEdit = false; renderPanel(); } }, h('b', {}, x.title), isGM() && h('span', { class: 'dim right' }, visLabel(x) + (x.campaignId ? ' · ' + (S.campaigns.find((c) => c.id === x.campaignId)?.name ?? '') : '')))))));
+    h('ul', { class: 'list' }, S.journals.map((x) => h('li', {}, h('button', { class: 'row', 'data-float': `journal:${x.id}`, onclick: () => { S.journalId = x.id; S.journalEdit = false; renderPanel(); } }, h('b', {}, x.title), isGM() && h('span', { class: 'dim right' }, visLabel(x) + (x.campaignId ? ' · ' + (S.campaigns.find((c) => c.id === x.campaignId)?.name ?? '') : '')))))));
 }
 /** Roll types for the editor's roll button form: stats, roll types, quick rolls of this table's system. */
 const rollTypes = () => !S.system ? [] : [
@@ -2114,11 +2269,11 @@ function notesPanel() {
   const changedMeanwhile = editing && (editorState('note:shared').meta.rev ?? shared.rev) !== shared.rev;
   return h('div', { class: 'pad notes-panel' },
     h('section', { class: 'sec' }, h('h3', {}, t(isGM() ? 'notesGm' : 'notesMine')), h('p', { class: 'hint' }, t(isGM() ? 'notesGmHint' : 'notesMineHint')),
-      createEditor({ key: 'note:mine', value: S.notes.mine.body, rows: 10, rollTypes, onRoll: (c) => buttonRoll(c),
+      createEditor({ gallery: isGM() && !S.mapMode ? pickImage : null, key: 'note:mine', value: S.notes.mine.body, rows: 10, rollTypes, onRoll: (c) => buttonRoll(c),
         onSave: async (text) => { try { S.notes.mine = await api('PUT', '/notes/mine', { body: text }); return true; } catch (e) { toast(e.message); return false; } } })),
     h('section', { class: 'sec' }, h('h3', {}, t('notesShared')),
       h('p', { class: 'hint' }, t('notesSharedHint'), shared.by && shared.updated ? ` · ${t('lastEditBy').replace('{name}', shared.by)} ${new Date(shared.updated).toLocaleString(getLang())}` : ''),
-      createEditor({ key: 'note:shared', value: shared.body, rows: 12, rollTypes, onRoll: (c) => buttonRoll(c),
+      createEditor({ gallery: isGM() && !S.mapMode ? pickImage : null, key: 'note:shared', value: shared.body, rows: 12, rollTypes, onRoll: (c) => buttonRoll(c),
         notice: changedMeanwhile ? t('notesChangedMeanwhile').replace('{name}', shared.by ?? '?') : null,
         onEdit: (meta) => { meta.rev = S.notes.shared.rev; },
         onSave: saveShared })));
@@ -2154,11 +2309,12 @@ function onNote(ev) {
 }
 function journalBody(j) {
   return h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
-    markdown(j.body, (c) => buttonRoll(c)));
+    j.bodyHidden ? h('p', { class: 'hint' }, t('descHidden')) : markdown(j.body, (c) => buttonRoll(c))); // hidden by the GM (0.6.6)
 }
 function journalView(j) {
   return h('div', { class: 'pad' },
-    h('div', { class: 'line' }, h('button', { class: 'quiet', onclick: () => { S.journalId = null; renderPanel(); } }, '← ' + t('back')), h('h3', { class: 'grow' }, j.title)),
+    h('div', { class: 'line' }, h('button', { class: 'quiet', onclick: () => { S.journalId = null; renderPanel(); } }, '← ' + t('back')), h('h3', { class: 'grow' }, entryTitle(j, j.title))),
+    isGM() && hiddenNote(j),
     isGM() && h('div', { class: 'line' },
       h('button', { onclick: () => { S.journalEdit = true; renderPanel(); } }, t('entrySettings')),
       eyeBtn('journal', j),
@@ -2168,7 +2324,7 @@ function journalView(j) {
       h('button', { title: t('pinHint'), onclick: () => pinJournal(j, 'token') }, '⊕ ' + t('pinToken'))),
     isGM() ? h('div', { class: 'journal-body' }, j.image && h('img', { class: 'handout', src: j.image, alt: j.title }),
       // the GM writes the entry in place with the shared editor (ROADMAP 4 §5.1)
-      createEditor({ key: `journal:${j.id}`, value: j.body, rows: 14, rollTypes, onRoll: (c) => buttonRoll(c),
+      createEditor({ gallery: isGM() && !S.mapMode ? pickImage : null, key: `journal:${j.id}`, value: j.body, rows: 14, rollTypes, onRoll: (c) => buttonRoll(c),
         onSave: async (text) => { try { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { body: text })); return true; } catch (e) { toast(e.message); return false; } } }))
       : journalBody(j));
 }
@@ -2193,15 +2349,17 @@ function journalForm(j) {
   const renderPanel2 = () => picks.classList.toggle('hidden', d.mode !== 'custom');
   const img = h('div', { class: 'line' }, h('label', { class: 'filebtn' }, t('image'), h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: guard(async (e) => { const f = e.target.files[0]; if (f) { d.image = await upload(f); toast(t('saved'), false); } }) })),
     linkBtn((url) => { d.image = url; toast(t('saved'), false); }),
+    galleryBtn((url) => { d.image = url; toast(t('saved'), false); }),
     h('button', { class: 'quiet', onclick: () => { d.image = null; toast(t('saved'), false); } }, t('del') + ' ' + t('image').toLowerCase()));
   return h('div', { class: 'pad' },
     h('input', { type: 'text', class: 'title', value: d.title, oninput: (e) => { d.title = e.target.value; } }),
-    img, createEditor({ key: `journalform:${j.id}`, form: true, value: d.body, rows: 14, rollTypes, onInput: (v) => { d.body = v; } }),
+    img, createEditor({ gallery: isGM() && !S.mapMode ? pickImage : null, key: `journalform:${j.id}`, form: true, value: d.body, rows: 14, rollTypes, onInput: (v) => { d.body = v; } }),
     h('div', { class: 'line' }, t('visibility'), modeSel), picks,
+    hideBoxes(d.hide ??= { ...(j.hide ?? {}) }), // hidden from players (0.6.6)
     h('div', { class: 'line', title: t('tokenSizeHint') }, t('tokenSize'), (() => { const sel = h('select', { onchange: (e) => { d.tokenSize = Number(e.target.value); } }, TOKEN_SIZES.map((v) => h('option', { value: v }, v))); sel.value = d.tokenSize; return sel; })()),
     h('div', { class: 'line' }, t('campaign'), (() => { const sel = h('select', { onchange: (e) => { d.campaignId = e.target.value ? Number(e.target.value) : null; } }, h('option', { value: '' }, t('noCampaign')), S.campaigns.map((c) => h('option', { value: c.id }, c.name))); sel.value = d.campaignId ?? ''; return sel; })()),
     h('div', { class: 'line' },
-      h('button', { class: 'primary', onclick: guard(async () => { const r = await api('PATCH', '/journals/' + j.id, { title: d.title, body: d.body, image: d.image, tokenSize: d.tokenSize, visibility: vis(), campaignId: d.campaignId }); upsert(S.journals, r); S.journalEdit = false; renderPanel(); }) }, t('save')),
+      h('button', { class: 'primary', onclick: guard(async () => { const r = await api('PATCH', '/journals/' + j.id, { title: d.title, body: d.body, image: d.image, tokenSize: d.tokenSize, visibility: vis(), campaignId: d.campaignId, hide: d.hide }); upsert(S.journals, r); S.journalEdit = false; renderPanel(); }) }, t('save')),
       h('button', { onclick: () => { S.journalEdit = false; renderPanel(); } }, t('back'))));
 }
 /** What the GM shows with the eye: a whole journal entry, or an NPC's portrait and name (click the picture to see it big). */
@@ -2379,7 +2537,7 @@ function entrySummary(e) {
 }
 /** The GM's in-place editor of an entry. save(body) sends { name, data }. */
 function entryEditor(e, save) {
-  const d = structuredClone(e.data); let name = e.name;
+  const d = structuredClone(e.data); let name = e.name; const hide = { ...(e.hide ?? {}) };
   const num = (key) => h('input', { type: 'number', class: 'n', value: d[key] ?? 0, oninput: (ev) => { d[key] = Number(ev.target.value) || 0; } });
   const txt = (key, attrs = {}) => h('input', { type: 'text', value: d[key] ?? '', ...attrs, oninput: (ev) => { d[key] = ev.target.value; } });
   const chk = (key, label) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!d[key], onchange: (ev) => { d[key] = ev.target.checked; } }), label);
@@ -2389,16 +2547,35 @@ function entryEditor(e, save) {
         statPick(d.stat || defaultSpellStat(), (v) => { d.stat = v; }, t('spellStat')), chk('continuous', t('continuous'))),
       withRollTool(h('textarea', { rows: 3, placeholder: t('effect'), oninput: (ev) => { d.effect = ev.target.value; } }, d.effect ?? ''), rollTypes)]
     : [h('div', { class: 'line' },
-        (() => { const sel = h('select', { onchange: (ev) => { d.type = ev.target.value; } }, CATS().map(([k, l]) => h('option', { value: k }, l))); sel.value = d.type ?? 'other'; return sel; })(),
+        // a new item has no type yet (0.6.6): it is saved only once one is chosen
+        (() => { const sel = h('select', { class: d.type ? '' : 'need', onchange: (ev) => { d.type = ev.target.value || undefined; sel.classList.toggle('need', !d.type); if (saveBtn) saveBtn.disabled = !d.type; } },
+          !d.type && h('option', { value: '' }, t('chooseType')), CATS().map(([k, l]) => h('option', { value: k }, l))); sel.value = d.type ?? ''; return sel; })(),
         h('label', {}, t('defP'), num('pdef')), h('label', {}, t('defM'), num('mdef'))),
       h('label', {}, t('slotsExpr'), txt('equipExpr', { class: 'code' })),
       h('label', {}, t('damage'), txt('damage', { class: 'code grow', placeholder: '[pdmg 2d30 | physique]' })),
       S.system && h('div', { class: 'line' }, S.system.stats.map((st) => h('label', {}, st.label, h('input', { type: 'number', class: 'n', value: d.bonuses?.[st.id] ?? 0,
         oninput: (ev) => { const v = Number(ev.target.value) || 0; d.bonuses ??= {}; if (v) d.bonuses[st.id] = v; else delete d.bonuses[st.id]; } })))),
       withRollTool(h('textarea', { rows: 3, placeholder: t('effect'), oninput: (ev) => { d.notes = ev.target.value; } }, d.notes ?? ''), rollTypes)];
+  const saveBtn = h('button', { class: 'primary', disabled: e.kind === 'item' && !d.type, title: e.kind === 'item' && !d.type ? t('chooseTypeFirst') : null, onclick: guard(async () => {
+    if (e.kind === 'item' && !d.type) return toast(t('chooseTypeFirst'));
+    await save({ name, data: { ...d, name }, hide }); compOpen.delete(e.id); toast(t('saved'), false); renderPanel();
+  }) }, t('save'));
   return h('div', { class: 'entry-edit' },
     h('input', { type: 'text', class: 'title', value: name, maxlength: 80, oninput: (ev) => { name = ev.target.value; } }),
-    fields, h('div', { class: 'line' }, h('button', { class: 'primary', onclick: guard(async () => { await save({ name, data: { ...d, name } }); compOpen.delete(e.id); toast(t('saved'), false); renderPanel(); }) }, t('save'))));
+    hideBoxes(hide), fields, h('div', { class: 'line' }, saveBtn));
+}
+/**
+ * A new item (0.6.6): a window with the item itself, with no type at first; it is created (create(body)) only once a type is chosen, and
+ * nothing is created if the window is closed.
+ */
+function newItemDialog(create) {
+  $('.modal')?.remove();
+  const close = () => $('.modal')?.remove();
+  const draft = { id: 'new', kind: 'item', name: t('newItem'), data: {} };
+  document.body.append(h('div', { class: 'modal', onclick: (ev) => { if (ev.target === ev.currentTarget) close(); } },
+    h('div', { class: 'modal-card new-item' }, h('button', { class: 'x close', onclick: close }, '×'), h('h3', {}, t('newItem')),
+      entryEditor(draft, async (body) => { await create(body); close(); }))));
+  $('.modal .entry-edit input.title')?.select();
 }
 /** Live name filter shared by every compendium view; keeps the caret where it was across re-renders. */
 let compSearch = '';
@@ -2420,15 +2597,47 @@ function searchBox() {
 const byCategory = (entries) => CATS().map(([k, label]) => [label, entries.filter((e) => e.kind === 'item' && e.category === k), k]).filter(([, list]) => list.length);
 /** A group of the compendium that folds when its title is clicked (buttons and boxes in the title still work). */
 const compGroups = () => readJSON(storage(), 'compGroups', {});
+/**
+ * Groups that start open (0.6.6: the Items block, which holds the categories, folds at once with a click on its title; the others start
+ * folded as before). The state keeps the open ones (true), and for these, the folded ones (false).
+ */
+const OPEN_BY_DEFAULT = new Set(['items']);
+const groupOpen = (key) => (OPEN_BY_DEFAULT.has(key) ? compGroups()[key] !== false || !!compSearch.trim() : isGroupOpen(compGroups(), key, !!compSearch.trim()));
+function toggleCompGroup(key) {
+  const st = compGroups();
+  if (OPEN_BY_DEFAULT.has(key)) { const next = { ...st }; if (st[key] === false) delete next[key]; else next[key] = false; layoutSet('compGroups', next); }
+  else layoutSet('compGroups', toggleGroup(st, key));
+}
+/** Open or fold every sub-group of a block at once (its ⊞ / ⊟ button). */
+function setGroups(keys, open) { const next = { ...compGroups() }; for (const k of keys) if (open) next[k] = true; else delete next[k]; layoutSet('compGroups', next); renderPanel('comp', { force: true }); }
 function fold(key, head, ...kids) {
-  const open = isGroupOpen(compGroups(), key, !!compSearch.trim());
+  const open = groupOpen(key);
   head.classList.add('fold-head');
   head.prepend(h('span', { class: 'chev' + (open ? ' open' : '') }, '›'));
+  if (COMP_SECTIONS.includes(key)) { head.dataset.float = sectionFloatId('comp', key); head.append(sectionPop('comp', key) || ''); } // its own window (0.6.6)
+  const btns = [...head.children].filter((c) => c.tagName === 'BUTTON');
+  if (btns.length > 1) head.append(h('span', { class: 'sec-actions' }, btns)); // side by side, at the right of the title
   head.addEventListener('click', (e) => {
     if (e.target.closest('button, input, label, select, a')) return;
-    writeJSON(storage(), 'compGroups', toggleGroup(compGroups(), key)); renderPanel('comp', { force: true });
+    toggleCompGroup(key); renderPanel('comp', { force: true });
   });
   return h('section', { class: 'sec fold' + (open ? ' open' : '') }, head, open && kids);
+}
+/** The Items block: its categories fold one by one, the block at once, and ⊟ / ⊞ fold or open every category. */
+function itemsBlock(button, cats, extra = null) {
+  const keys = CATS().map(([k]) => 'cat:' + k), anyOpen = keys.some((k) => isGroupOpen(compGroups(), k));
+  return fold('items', h('h3', {}, t('items'), button,
+    h('button', { type: 'button', class: 'quiet', title: t(anyOpen ? 'foldAll' : 'unfoldAll'), onclick: () => setGroups(keys, !anyOpen) }, anyOpen ? '⊟' : '⊞')), extra, cats);
+}
+// ---- compendium sections, each of which can open alone in a window (0.6.6)
+const COMP_SECTIONS = ['items', 'spells', 'journal', 'pcs', 'npcs'];
+const compSectionTitle = (k) => t({ items: 'items', spells: 'spells', journal: 'journal', pcs: 'pcs', npcs: 'npcs' }[k] ?? k);
+let compOnly = null; // while drawing one section for its window
+/** A section of the compendium: drawn in the tab unless it has its own window; drawn alone for its window. */
+const csec = (key, build) => (compOnly ? (key === compOnly ? build() : null) : floats.has(sectionFloatId('comp', key)) ? null : build());
+function compSectionOnly(key) {
+  compOnly = key;
+  try { return !isGM() ? playerCompendium() : S.compView === 'global' ? globalCompendium() : tableCompendium(); } finally { compOnly = null; }
 }
 function compPanel() {
   if (!isGM()) return playerCompendium();
@@ -2438,21 +2647,22 @@ function compPanel() {
 }
 /** Players: items by category, spells, NPCs (name and picture only). Read-only. */
 function playerCompendium() {
-  const entry = (e) => h('details', { class: 'entry' }, h('summary', {}, h('b', {}, e.name), h('span', { class: 'dim' }, ' ' + entrySummary(e))),
+  const entry = (e) => h('details', { class: 'entry' }, h('summary', {}, h('b', {}, e.name), h('span', { class: 'dim' }, ' ' + entrySummary(e))), e.bodyHidden && h('p', { class: 'hint' }, t('descHidden')),
     e.data.notes && h('div', { class: 'md-text' }, markdown(e.data.notes, (c) => buttonRoll(c))), e.data.effect && h('div', { class: 'effect-text md-text' }, markdown(e.data.effect, (c) => buttonRoll(c))));
   const all = found(S.compendium), npcs = found(S.npcs), journals = found(S.journals);
   const items = byCategory(all), spells = all.filter((e) => e.kind === 'spell');
-  return h('div', { class: 'pad' },
-    (S.compendium.length > 0 || S.npcs.length > 0 || S.journals.length > 0) && h('div', { class: 'line comp-tools' }, searchBox(), compSortBox()),
-    !S.compendium.length && !S.npcs.length && !S.journals.length && h('p', { class: 'hint' }, t('compPlayerHint')),
-    items.length > 0 && h('section', { class: 'sec' }, h('h3', {}, t('items')), items.map(([label, list, k]) => fold('cat:' + k, h('h4', {}, label), list.map(entry)))),
-    spells.length > 0 && fold('spells', h('h3', {}, t('spells')), spells.map(entry)),
+  const only = !!compOnly;
+  return h('div', { class: only ? '' : 'pad' },
+    !only && (S.compendium.length > 0 || S.npcs.length > 0 || S.journals.length > 0) && h('div', { class: 'line comp-tools' }, searchBox(), compSortBox()),
+    !only && !S.compendium.length && !S.npcs.length && !S.journals.length && h('p', { class: 'hint' }, t('compPlayerHint')),
+    csec('items', () => (items.length > 0 || only) && itemsBlock(null, items.map(([label, list, k]) => fold('cat:' + k, h('h4', {}, label), list.map(entry))))),
+    csec('spells', () => (spells.length > 0 || only) && fold('spells', h('h3', {}, t('spells')), spells.map(entry))),
     // a journal entry opens in its own window (ROADMAP 4 §7.2); an NPC shows the same pop-up as the GM's eye (§7.3)
-    journals.length > 0 && fold('journal', h('h3', {}, t('journal')), journals.map((j) => h('div', { class: 'entry' }, h('button', { class: 'row grow', title: t('openWindow'), onclick: () => openPopup('journal', j) }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ⧉'))))),
+    csec('journal', () => (journals.length > 0 || only) && fold('journal', h('h3', {}, t('journal')), journals.map((j) => h('div', { class: 'entry' }, h('button', { class: 'row grow', title: t('openWindow'), 'data-float': `journal:${j.id}`, onclick: () => openPopup('journal', j) }, entryTitle(j, j.title), h('span', { class: 'dim' }, ' ⧉')))))),
     // 0.6.4: the player characters this player may see (their sheet opens in a window), then the NPCs (the GM's pop-up)
-    ...[['pcs', t('pcs'), npcs.filter((n) => n.pc)], ['npcs', t('npcs'), npcs.filter((n) => !n.pc)]].map(([k, title, list]) => list.length > 0 && fold(k, h('h3', {}, title),
+    ...[['pcs', t('pcs'), npcs.filter((n) => n.pc)], ['npcs', t('npcs'), npcs.filter((n) => !n.pc)]].map(([k, title, list]) => csec(k, () => (list.length > 0 || only) && fold(k, h('h3', {}, title),
       h('div', { class: 'npcs' }, list.map((n) => h('button', { type: 'button', class: 'npc', title: t('openWindow'), onclick: () => (n.pc && actorById(n.id) ? popOut(sheetFloatId(n.id)) : openPopup('npc', n)) },
-        n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name)))))));
+        n.portrait ? h('img', { src: n.portrait, alt: '' }) : h('span', { class: 'avatar' }, '?'), h('b', {}, n.name))))))));
 }
 /** GM, this table: edit in place, show to players, update copies whose original changed, NPC list. */
 function tableCompendium() {
@@ -2460,7 +2670,7 @@ function tableCompendium() {
     const open = compOpen.has(e.id);
     return h('div', { class: 'entry' + (open ? ' open' : '') },
       h('div', { class: 'line' },
-        h('button', { class: 'row grow', onclick: () => { if (open) compOpen.delete(e.id); else compOpen.add(e.id); renderPanel(); } }, h('b', {}, e.name), h('span', { class: 'dim' }, ' ' + entrySummary(e))),
+        h('button', { class: 'row grow', onclick: () => { if (open) compOpen.delete(e.id); else compOpen.add(e.id); renderPanel(); } }, entryTitle(e, e.name), h('span', { class: 'dim' }, ' ' + entrySummary(e))),
         e.auto && h('span', { class: 'badge', title: t('autoHint') }, 'auto'),
         e.source?.stale && h('button', { class: 'primary', title: t('staleCopy'), onclick: guard(async () => { upsert(S.compendium, await api('POST', `/compendium/${e.id}/refresh`)); renderPanel(); }) }, '↻ ' + t('updateCopy')),
         h('label', { class: 'check', title: t('visibleToPlayers') }, h('input', { type: 'checkbox', checked: e.visible, onchange: guard(async (ev) => { upsert(S.compendium, await api('PATCH', '/compendium/' + e.id, { visible: ev.target.checked })); }) }), '👁'),
@@ -2471,23 +2681,24 @@ function tableCompendium() {
     const r = await api('POST', '/compendium', { kind, name: kind === 'spell' ? t('newSpell') : t('newItem'), data: type ? { type } : {} });
     upsert(S.compendium, r); compOpen.add(r.id); renderPanel();
   });
+  const newItem = () => newItemDialog(async (body) => { const r = await api('POST', '/compendium', { kind: 'item', ...body }); upsert(S.compendium, r); });
   const items = found(S.compendium).filter((e) => e.kind === 'item'), spells = found(S.compendium).filter((e) => e.kind === 'spell');
   return [
-    h('p', { class: 'hint' }, t('compGmHint')),
-    h('section', { class: 'sec' }, h('h3', {}, t('items'), h('button', { class: 'quiet', onclick: create('item', 'other') }, '+ ' + t('newItem'))),
-      !items.length && h('p', { class: 'hint' }, t('empty')),
-      CATS().map(([k, label]) => { const list = items.filter((e) => e.category === k); return list.length > 0 && fold('cat:' + k, h('h4', {}, label), list.map(row)); })),
-    fold('spells', h('h3', {}, t('spells'), h('button', { class: 'quiet', onclick: create('spell') }, '+ ' + t('newSpell'))),
-      !spells.length && h('p', { class: 'hint' }, t('empty')), spells.map(row)),
-    fold('journal', h('h3', {}, t('journal')),
+    !compOnly && h('p', { class: 'hint' }, t('compGmHint')),
+    csec('items', () => itemsBlock(h('button', { class: 'quiet', onclick: newItem }, '+ ' + t('newItem')),
+      CATS().map(([k, label]) => { const list = items.filter((e) => e.category === k); return list.length > 0 && fold('cat:' + k, h('h4', {}, label), list.map(row)); }),
+      !items.length && h('p', { class: 'hint' }, t('empty')))),
+    csec('spells', () => fold('spells', h('h3', {}, t('spells'), h('button', { class: 'quiet', onclick: create('spell') }, '+ ' + t('newSpell'))),
+      !spells.length && h('p', { class: 'hint' }, t('empty')), spells.map(row))),
+    csec('journal', () => fold('journal', h('h3', {}, t('journal')),
       !S.journals.length && h('p', { class: 'hint' }, t('empty')),
       found(S.journals).map((j) => h('div', { class: 'entry' }, h('div', { class: 'line' },
-        h('button', { class: 'row grow', title: t('openWindow'), onclick: () => openPopup('journal', j) }, h('b', {}, j.title), h('span', { class: 'dim' }, ' ' + visLabel(j) + ' ⧉')),
+        h('button', { class: 'row grow', title: t('openWindow'), 'data-float': `journal:${j.id}`, onclick: () => openPopup('journal', j) }, entryTitle(j, j.title), h('span', { class: 'dim' }, ' ' + visLabel(j) + ' ⧉')),
         eyeBtn('journal', j),
-        h('label', { class: 'check', title: t('journalVisibleHint') }, h('input', { type: 'checkbox', checked: j.visibility === 'all', onchange: guard(async (ev) => { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { visibility: ev.target.checked ? 'all' : 'gm' })); renderPanel(); }) }), '👁'))))),
-    fold('npcs', h('h3', {}, t('npcs')), h('p', { class: 'hint' }, t('npcHint')),
-      found(S.actors).filter((a) => !isPC(a)).map((a) => h('label', { class: 'line check' }, h('input', { type: 'checkbox', checked: a.shown, onchange: guard(async (ev) => { Object.assign(a, await api('PATCH', '/actors/' + a.id, { shown: ev.target.checked })); }) }),
-        h('b', { class: 'grow' }, a.name), h('span', { class: 'dim' }, `${t('level')} ${a.data.bio.level}`), eyeBtn('npc', a)))),
+        h('label', { class: 'check', title: t('journalVisibleHint') }, h('input', { type: 'checkbox', checked: j.visibility === 'all', onchange: guard(async (ev) => { upsert(S.journals, await api('PATCH', '/journals/' + j.id, { visibility: ev.target.checked ? 'all' : 'gm' })); renderPanel(); }) }), '👁')))))),
+    csec('npcs', () => fold('npcs', h('h3', {}, t('npcs')), h('p', { class: 'hint' }, t('npcHint')),
+      found(S.actors).filter((a) => !isPC(a) && !a.copy).map((a) => h('label', { class: 'line check' }, h('input', { type: 'checkbox', checked: a.shown, onchange: guard(async (ev) => { Object.assign(a, await api('PATCH', '/actors/' + a.id, { shown: ev.target.checked })); }) }),
+        h('b', { class: 'grow' }, a.name), h('span', { class: 'dim' }, `${t('level')} ${a.data.bio.level}`), eyeBtn('npc', a))))),
   ];
 }
 /** A dropdown of checkboxes: null = everything ticked. */
@@ -2524,15 +2735,17 @@ function globalCompendium() {
   const entries = found(g.entries.filter(keep)), npcs = found(g.npcs.filter(keep)), journals = (g.journals ?? []).filter(keep).filter((j) => matchesSearch(j.title, compSearch));
   const newCamp = h('select', {}, h('option', { value: '' }, t('noCampaign')), g.campaigns.map((c) => h('option', { value: c.id }, c.name)));
   const create = (kind) => guard(async () => {
-    const r = await request('POST', '/admin/api/compendium', { kind, name: kind === 'spell' ? t('newSpell') : t('newItem'), table: S.table.slug, campaignId: newCamp.value ? Number(newCamp.value) : null });
+    const campaign = newCamp.value ? Number(newCamp.value) : null;
+    if (kind === 'item') return newItemDialog(async (body) => { await request('POST', '/admin/api/compendium', { kind, ...body, table: S.table.slug, campaignId: campaign }); await refreshComp(); }); // 0.6.6
+    const r = await request('POST', '/admin/api/compendium', { kind, name: t('newSpell'), table: S.table.slug, campaignId: campaign });
     compOpen.add(r.id); await refreshComp();
   });
   return [
-    h('div', { class: 'line' }, multiPick(t('tables'), tableOpts, f.tables, (v) => { f.tables = v; renderPanel(); }), multiPick(t('campaigns'), campOpts, f.campaigns, (v) => { f.campaigns = v; renderPanel(); })),
-    h('div', { class: 'line' }, h('span', { class: 'dim' }, t('outside') + ' :'), newCamp, h('button', { onclick: create('item') }, '+ ' + t('newItem')), h('button', { onclick: create('spell') }, '+ ' + t('newSpell'))),
-    h('section', { class: 'sec' }, h('h3', {}, t('items')), byCategory(entries).map(([label, list, k]) => fold('cat:' + k, h('h4', {}, label), list.map(row))), !entries.some((e) => e.kind === 'item') && h('p', { class: 'hint' }, t('empty'))),
-    fold('spells', h('h3', {}, t('spells')), entries.filter((e) => e.kind === 'spell').map(row), !entries.some((e) => e.kind === 'spell') && h('p', { class: 'hint' }, t('empty'))),
-    fold('journal', h('h3', {}, t('journal'), h('button', { class: 'quiet', onclick: guard(async () => { const r = await request('POST', '/admin/api/journals', { title: t('newEntry'), campaignId: newCamp.value ? Number(newCamp.value) : null }); compOpen.add('j' + r.id); await refreshComp(); }) }, '+ ' + t('newEntry'))),
+    !compOnly && h('div', { class: 'line' }, multiPick(t('tables'), tableOpts, f.tables, (v) => { f.tables = v; renderPanel(); }), multiPick(t('campaigns'), campOpts, f.campaigns, (v) => { f.campaigns = v; renderPanel(); })),
+    !compOnly && h('div', { class: 'line' }, h('span', { class: 'dim' }, t('outside') + ' :'), newCamp, h('button', { onclick: create('item') }, '+ ' + t('newItem')), h('button', { onclick: create('spell') }, '+ ' + t('newSpell'))),
+    csec('items', () => itemsBlock(null, byCategory(entries).map(([label, list, k]) => fold('cat:' + k, h('h4', {}, label), list.map(row))), !entries.some((e) => e.kind === 'item') && h('p', { class: 'hint' }, t('empty')))),
+    csec('spells', () => fold('spells', h('h3', {}, t('spells')), entries.filter((e) => e.kind === 'spell').map(row), !entries.some((e) => e.kind === 'spell') && h('p', { class: 'hint' }, t('empty')))),
+    csec('journal', () => fold('journal', h('h3', {}, t('journal'), h('button', { class: 'quiet', onclick: guard(async () => { const r = await request('POST', '/admin/api/journals', { title: t('newEntry'), campaignId: newCamp.value ? Number(newCamp.value) : null }); compOpen.add('j' + r.id); await refreshComp(); }) }, '+ ' + t('newEntry'))),
       journals.map((j) => { const open = compOpen.has('j' + j.id), outside = !j.table, d = { title: j.title, body: j.body };
         return h('div', { class: 'entry' + (open ? ' open' : '') },
           h('div', { class: 'line' }, h('button', { class: 'row grow', onclick: () => { if (!outside) return; if (open) compOpen.delete('j' + j.id); else compOpen.add('j' + j.id); renderPanel(); } }, h('b', {}, j.title), tag(j)),
@@ -2541,11 +2754,11 @@ function globalCompendium() {
           open && h('div', { class: 'entry-edit' }, h('input', { type: 'text', class: 'title', value: d.title, maxlength: 120, oninput: (ev) => { d.title = ev.target.value; } }),
             h('textarea', { rows: 6, oninput: (ev) => { d.body = ev.target.value; } }, d.body),
             h('button', { class: 'primary', onclick: guard(async () => { await request('PATCH', '/admin/api/journals/' + j.id, d); compOpen.delete('j' + j.id); toast(t('saved'), false); await refreshComp(); }) }, t('save'))));
-      }), !journals.length && h('p', { class: 'hint' }, t('empty'))),
+      }), !journals.length && h('p', { class: 'hint' }, t('empty')))),
     // sheets in two groups, as in the Sheets tab: NPCs, and player characters (a player can edit them) apart
-    ...[['npcs', t('npcs'), npcs.filter((n) => !n.pc)], ['pcs', t('pcs'), npcs.filter((n) => n.pc)]].map(([k, title, list]) => fold(k, h('h3', {}, title),
+    ...[['npcs', t('npcs'), npcs.filter((n) => !n.pc)], ['pcs', t('pcs'), npcs.filter((n) => n.pc)]].map(([k, title, list]) => csec(k, () => fold(k, h('h3', {}, title),
       list.map((n) => h('div', { class: 'line entry' }, h('span', { class: 'row grow' }, h('b', {}, n.name), h('span', { class: 'dim' }, ` ${t('level')} ${n.level}`), tag(n)), addHere('/actors/import', n))),
-      !list.length && h('p', { class: 'hint' }, t('empty')))),
+      !list.length && h('p', { class: 'hint' }, t('empty'))))),
   ];
 }
 

@@ -37,7 +37,8 @@ export async function request(method, url, body) {
 }
 export const api = (method, path, body) => request(method, apiBase + path, body);
 export async function upload(file) {
-  const res = await fetch(uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type, 'X-Client': CLIENT_ID }, body: file });
+  // the file's name (0.6.6): the GM's gallery finds an image by it
+  const res = await fetch(uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type, 'X-Client': CLIENT_ID, ...(file.name ? { 'X-File-Name': encodeURIComponent(file.name).slice(0, 300) } : {}) }, body: file });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data.url;
@@ -280,6 +281,31 @@ const DICT = {
     groupHint: "Glisse l'un d'eux pour tout déplacer. Suppr : tout supprimer, Ctrl+Z : annuler.",
     delKey: "Supprimer (Suppr)",
     fitMap: 'Ajuster la vue',
+    creatures: "Créatures",
+    noCreatures: "Aucune créature : coche « Créature » dans l'en-tête d'une fiche pour en faire un modèle.",
+    creatureOne: "Créature",
+    creatureHint: "Fiche modèle de créature : chaque jeton posé crée une copie numérotée et indépendante de cette fiche (Loup 1, Loup 2…).",
+    placeCreatureHint: "Le jeton suit la souris : clic sur la carte pour poser une nouvelle copie de cette créature, Échap pour annuler",
+    copyOf: "Copie de la créature « {name} » : elle disparaît avec son jeton.",
+    saveCreature: "Enregistrer comme fiche de créature",
+    saveCreatureHint: "Crée un nouveau modèle de créature à partir de cette copie telle qu'elle est maintenant (le modèle d'origine ne change pas)",
+    saveCreatureName: "Nom de la nouvelle fiche de créature :",
+    creatureSaved: "Fiche de créature « {name} » créée",
+    foldGroup: "Clic : replier / déplier",
+    foldAll: "Replier toutes les catégories",
+    unfoldAll: "Déplier toutes les catégories",
+    gallery: "Galerie",
+    galleryHint: "Choisir une image déjà envoyée dans cette table ou sa campagne",
+    galleryEmpty: "Aucune image envoyée dans cette table ou sa campagne pour l'instant.",
+    hideFromPlayers: "Masquer aux joueurs :",
+    hideEntryHint: "Les joueurs voient « ??? », l'image par défaut ou pas de texte. Toi, tu vois tout (barré).",
+    hideWhatName: "le nom",
+    hideWhatImage: "l'image",
+    hideWhatBody: "la description",
+    hiddenFromPlayers: "Masqué aux joueurs",
+    chooseType: "— Choisir le type —",
+    chooseTypeFirst: "Choisis d'abord le type de l'objet (arme, armure…)",
+    descHidden: "Description masquée par le MJ.",
   },
   en: {
     // 0.6.5 (pass 6B)
@@ -479,6 +505,31 @@ const DICT = {
     groupHint: "Drag one of them to move them all. Delete: delete them all, Ctrl+Z: undo.",
     delKey: "Delete (Del)",
     fitMap: 'Fit to view',
+    creatures: "Creatures",
+    noCreatures: "No creature yet: tick “Creature” in a sheet's header to make it a model.",
+    creatureOne: "Creature",
+    creatureHint: "Creature model sheet: each token put down makes a numbered, independent copy of this sheet (Wolf 1, Wolf 2…).",
+    placeCreatureHint: "The token follows the mouse: click on the map to put down a new copy of this creature, Esc to cancel",
+    copyOf: "Copy of the creature “{name}”: it goes with its token.",
+    saveCreature: "Save as a creature sheet",
+    saveCreatureHint: "Makes a new creature model from this copy as it is now (the original model does not change)",
+    saveCreatureName: "Name of the new creature sheet:",
+    creatureSaved: "Creature sheet “{name}” created",
+    foldGroup: "Click: fold / unfold",
+    foldAll: "Fold every category",
+    unfoldAll: "Unfold every category",
+    gallery: "Gallery",
+    galleryHint: "Pick an image already sent in this table or its campaign",
+    galleryEmpty: "No image sent in this table or its campaign yet.",
+    hideFromPlayers: "Hide from players:",
+    hideEntryHint: "Players see “???”, the default picture or no text. You still see everything (struck through).",
+    hideWhatName: "the name",
+    hideWhatImage: "the picture",
+    hideWhatBody: "the description",
+    hiddenFromPlayers: "Hidden from players",
+    chooseType: "— Choose the type —",
+    chooseTypeFirst: "Choose the type of the item first (weapon, armor…)",
+    descHidden: "Description hidden by the GM.",
   },
 };
 // Browser storage can be missing or throw (private window, blocked site data, and Node for the tests): reads fall back.

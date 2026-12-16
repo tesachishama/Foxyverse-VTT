@@ -137,7 +137,9 @@ test('5.2 campaign packs: the GM picks what goes in; importing copies it into a 
   assert.equal(d.users.length, 0); assert.equal(d.chat.length, 0);
   const copy = d.compendium.find((c) => c.name === 'Potion');
   assert.equal(copy.campaignId, camp.id); assert.equal(copy.source.id, potion.id); // the copy remembers its original
-  assert.equal(d.scenes[0].name, 'Crypt'); assert.equal(d.tokens.length, 0); // maps without tokens
+  assert.equal(d.scenes[0].name, 'Crypt');
+  // 0.6.6: a table scene brings its tokens whose sheet is in the pack (Hero, linked to its copy) and those with no sheet (Barrel)
+  assert.deepEqual(d.tokens.map((x) => x.name).sort(), ['Barrel', 'Hero']); assert.equal(d.tokens.find((x) => x.name === 'Hero').actorId, d.actors[0].id);
   assert.equal(d.journals[0].visibility, 'gm'); assert.equal(d.journals[0].campaignId, camp.id);
   assert.equal(d.sounds.length, 2);
   assert.ok((await srv.call('GET', '/admin/api/systems')).body.systems.some((s) => s.name === 'Saga (pack)'));

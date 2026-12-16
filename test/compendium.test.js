@@ -46,7 +46,7 @@ test('players see the entries on sheets they can see, plus the ones the GM shows
   const pip = await T.join(slot.id);
   const mineSheet = await sheetWith(T.gm, 'Pip hero', [{ name: 'Rope' }], [{ name: 'Light' }]);
   const secret = await sheetWith(T.gm, 'Villain', [{ name: 'Cursed blade' }]);
-  await T.gm('POST', '/compendium', { kind: 'item', name: 'Treasure map' });
+  await T.gm('POST', '/compendium', { kind: 'item', name: 'Treasure map', data: { type: 'other' } });
   assert.deepEqual(names((await pip('GET', '/compendium')).body.entries), []);
   await T.gm('PUT', `/actors/${mineSheet.id}/perms`, { perms: { [slot.id]: 'view' } }); // view is enough
   assert.deepEqual(names((await pip('GET', '/compendium')).body.entries), ['item:Rope', 'spell:Light']);

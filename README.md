@@ -4,8 +4,8 @@ A self-hosted virtual tabletop for the **Foxyverse** ruleset. It runs as one sma
 install, and the rules themselves (stats, formulas, roll types, rules text) are **data you edit inside the app**.
 
 * Real-time shared map with tokens, walls (sight and / or movement), doors, lights and anti-lights, teleport cells, fog of war with exploration memory, darkness and darkvision
-* Tabs on the left and chat on the right, both foldable; any tab can float in its own window
-* Character sheets driven by your formulas, with the full 33-slot equipment system and silhouette
+* Tabs on the left and chat on the right, both foldable and resizable; any tab, sheet or section can float in its own window; the layout follows each person from one device to another
+* Character sheets driven by your formulas, with the full 33-slot equipment system and silhouette; **creatures** (a model sheet whose every token is a numbered copy)
 * Dice chat with the Foxyverse roll language, nat 1 / nat max grading, favors and one-click damage/heal application
 * Journal and image handouts (shown to chosen players with the GM's eye), synchronized soundboard with groups, tags, YouTube music (downloaded by the server) and YouTube live radios, compendium of items / spells / journal entries / NPCs
 * One-file **table backups** and **campaign packs** (ZIP, versioned format)
@@ -92,6 +92,10 @@ So that nobody can walk around Caddy, Caddy adds a secret header that the app ch
             }
         }
     }
+
+**`copy_headers Remote-User`** (in the `forward_auth` block above) matters since 0.6.6: the app reads the `Remote-User` header Authelia gives to name the GM, and
+keeps **one page layout per GM** (see [Layout](#4-layout-and-rolling)). Without it, the GMs of a table share one layout. The header is only read behind `/admin`
+(where the secret header proves the request came through Caddy); the app never sets a cookie to tell GMs apart.
 
 In Authelia's `configuration.yml`, give the hostname a rule (only `/admin` is ever sent to Authelia):
 
@@ -181,8 +185,17 @@ Mouse wheel zooms, right/middle-drag pans, two-finger pinch works on touch scree
 
 ### 3. Characters and tokens
 **Sheets** tab, *New character* (GM only; creating a sheet never changes who speaks in the chat). Click the picture to set a **portrait** (the whole character) and frame its round **token** (drag and zoom; or send a ready-made token): the token is what the map, the chat and the sheet list show; the **whole picture** (the portrait, else the token) is what the open sheet, the compendium's NPCs and the pop-ups show (a hidden picture stays hidden: the server masks it). Fill stats, level and equipment. In *Player rights* at the bottom of the sheet, give each player **Owner**, **Edit**, **View only** or **None** (the sheet is then invisible to them). **Owner** (0.6.4) is *Edit* plus the sheet's **colour**: the ring of its tokens on the map and of its picture in the chat is the owner's colour, or the **GM's** (orange) when the sheet has no owner. One owner per sheet: choosing another one leaves the previous one in *Edit*; an owner who loses *Edit* is no longer the owner. At the first start of 0.6.4, the player who had *Edit* on a sheet became its owner; then **Place token**: the token **follows the mouse** and is put down with a click on the map (on the grid, by the snapping mode); Esc cancels. Nothing appears for players before that click.
-The GM's sheet list has two automatic sections: **PCs** (a player can edit the sheet) and **NPCs** (the others), each line with the sheet's token, its HP (live), `⧉` (open in a window) and `⊕ Token`.
-The **search box** above it filters both sections by name or `@` alias.
+The GM's sheet list has three automatic sections: **PCs** (a player can edit the sheet), **NPCs** (the others) and **Creatures** (0.6.6, see below), each line with the sheet's token, its HP (live), `⧉` (open in a window) and `⊕ Token`.
+Each section **folds** with a click on its title and **opens alone in a window** with its `⧉` (or a middle click on its title); the tab then leaves it out, and `⇲` puts it back (0.6.6).
+The **search box** above it filters every section by name or `@` alias.
+**Creatures (0.6.6, GM).** Tick **Creature** in a sheet's header (next to the hiding boxes): the sheet becomes a **model** and moves to the *Creatures* section.
+Putting its token down (`⊕ Token`, or linking a token to it in the token's inspector) makes a **copy**: a new sheet copied from the model as it is at that moment, then **independent** (changing the model never changes its copies, and the other way round).
+Copies are **numbered** by the server (*Wolf 1*, *Wolf 2*…: one more than the highest number of that model's copies that exist now, so never twice the same number, even when two tokens are put down at once; once every wolf is gone, the next one is *Wolf 1* again), can be renamed like any sheet,
+and take the model's **player rights and owner**. Copies are **in no list**: **double-click the token** to open its sheet in a window. They speak, roll, take damage and spend like any sheet (they are in *As* and have an `@` alias).
+A copy lives **as long as its token**: deleting the token (alone, with a selection, or with its scene; or linking the token to another sheet) **deletes the copy**, and deleting the copy's sheet deletes its token; past chat messages **keep its name** (and its picture; a hidden name stays `???` for players).
+**Ctrl+Z** after deleting such a token brings back the token *and* its copy (same name, number, state and rights). **Copying and pasting** a copy's token makes a **new copy** (the next number) with the **state of the copied one**, not the model's.
+A copy's sheet says which model it comes from and has **⇪ Save as a creature sheet**: a **new model** made from the copy as it is now (the original model is untouched), under a proposed name (*Wolf (2)* when *Wolf* is taken) the GM can change.
+A copy can never be ticked *Creature* itself. Players never make copies (only the GM puts tokens down; the server checks it). Every sheet that existed before 0.6.6 stays a PC or an NPC.
 **Hiding an NPC (GM):** two boxes in the sheet's header, *Hide the name from players* and *Hide the picture from players*. Players then see `???` and a default picture (`public/icons/unknown.svg`, square; it keeps its proportions everywhere, the map tokens included, like any picture: a token's image is cropped to its middle square, never stretched) everywhere: token, chat (the past messages too), compendium, pop-ups, and the sheet itself if they may view it. The server does it when it sends each piece of data to a player, from the sheet's id; chat messages never store a sheet's name, so ticking the box later also covers the history. A player who has the *Edit* right on the sheet is not concerned. Backups keep the real names.
 Any sheet you can at least see opens in its **own window** with `⧉` (several at once, read-only when you can only view it); double-click a window's title to fold it.
 **Double-click a token** to open what it stands for **in its own window** (0.6.5; it used to open the *Sheets* tab): a sheet's token, the sheet (read-only when you can only view it; a player only gets the sheets they may see, so a double click on any other token does nothing); a journal entry's token, the entry. A single click only selects. Players move the tokens of the sheets they can edit. Tokens snap to the grid; a **small token** (size 0.5) snaps to **half cells** (four fit in a cell, like the *Half cell* mode of the drawing tools). Hold **Alt** when you let go of a token to put it down anywhere.
@@ -209,8 +222,13 @@ The **bio fields** are the system's (race, class, element and level by default):
 Tabs and panels sit on the **left**, the map in the middle, the **chat on the right**. Tabs never scroll (two rows for the GM). Each side can stay open or fold away
 (the `«` button at the bottom of the tabs, the `»` at the top of the chat). The folded **chat** is a thin strip that opens on hover or when typing. The folded **left side** is a strip of the tabs' icons:
 **a click on an icon opens that tab in a window** (a tab opened another way, e.g. a double click on a token, opens in a window too); the side unfolds only with the **»** button at the top of the strip, never on hover.
-**Drag the inner edge** of either side to make it wider or narrower (remembered in this browser); a **double click on that edge** puts the default width back. While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat, **clicking** it pins the chat again. Pinning the chat again keeps where it was scrolled (at the bottom if it was there).
-The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar (just as wide as its title) and back. A folded window unfolds to the size it had, even after being moved or after the browser window changed size. Menus (the **+** of a sheet's spells and items, the slot picker), dialogs and messages always show above the windows, a sheet in a window works like the sheet in its tab. Windows come back where they were after a reload (remembered in this browser).
+**Drag the inner edge** of either side to make it wider or narrower; a **double click on that edge** puts the default width back (0.6.6: the left side's edge vanished as soon as a tab was drawn, so only the chat could be resized; fixed). While the chat is folded, each new message shows alone as a **bubble** for 5 seconds; hovering a bubble opens the whole chat, **clicking** it pins the chat again. Pinning the chat again keeps where it was scrolled (at the bottom if it was there).
+The `⧉` button on the active tab **pops it out** into a window you can drag (by its title) and resize (bottom-right corner); `⇲` puts it back. **Double-click the title** to fold a window to its title bar (just as wide as its title) and back. A folded window unfolds to the size it had, even after being moved or after the browser window changed size. Menus (the **+** of a sheet's spells and items, the slot picker), dialogs and messages always show above the windows, a sheet in a window works like the sheet in its tab. Windows come back where they were after a reload.
+**Middle click** (0.6.6): on anything that opens in a window (a tab, a tab's icon on the folded strip, a sheet in a list, a section's title, a journal entry in the journal or the compendium) it opens it in its window, like its `⧉`.
+**Your layout follows you (0.6.6).** The widths and folding of both sides, the open windows and their places, the folded sections of the sheet list and the folded groups of the compendium are kept **by the server, per table and per person**:
+a player has one layout per **player slot** (the slot picked at the table: on another device, picking the same slot brings the same layout); the GM has one layout **per GM** when the reverse proxy passes Authelia's
+`Remote-User` header (see [GM access](#gm-access-caddy--authelia)), else **one layout shared by the table's GMs**. The first time a table has no layout on the server for you, the one of your browser is taken, then the server's counts.
+A player can only read and write their own (the server takes the slot from the player's cookie, never from the request). The layout is the same on every screen size (a phone gets the PC's widths and windows, kept inside its screen); preferences such as the chat's text size, its sounds or the language stay in each browser.
 
 Shift+Enter makes a new line in the chat. Each message shows the speaker's token (about 48 px, ringed with the colour of the sheet's **owner**, or the GM's for a sheet without one; with no sheet, the sender's colour; the ring lies exactly over the edge of the framed picture, inside it) next to the name, and the player's name after the
 character's: `Gwen (Sam)` (nothing for the GM). Messages in a row from the same person as the same character do not repeat the token. The *As* selector chooses who speaks.
@@ -256,16 +274,19 @@ and shows it formatted again. Every text starts **locked**, an empty one too: it
 it goes in at the caret on a line of its own as `![name](/uploads/….png)` and shows in the text (a click shows it big). Players can put images in **their notes and the shared notes** (and their sheets' Background). Enter in a list continues it (numbered: the next number),
 Enter on an empty item ends the list, Ctrl+Enter saves. See [Text formatting](#text-formatting).
 
-*Journal* (GM only): write notes and handouts (the text in place with the editor; *Settings* for the title, picture, visibility, campaign and **token size**).
+*Journal* (GM only): write notes and handouts (the text in place with the editor; *Settings* for the title, picture, visibility, campaign, **token size** and, since 0.6.6, what is **hidden from players**: the name, the picture and / or the text).
+**Hiding an entry (0.6.6):** like an NPC, players then see `???`, the default picture, and no text (*Description hidden by the GM*), everywhere: the compendium, the eye's pop-up, its pin on the map. The **server** masks it in everything it sends to a player; the GM sees the real title **struck through** and a line saying what is hidden; backups and packs keep the real texts and the boxes.
 **On the map:** *Pin on the map* (in the entry) puts it on the scene being viewed as a **📌 pin** or a **⊕ token** (its picture, its token size); it follows the pointer until a click. Since 0.6.5 a pin **is a token**: a click selects it (with the others: rectangle, lasso, Shift; the *Journal entries* box of *Select…* says whether pins are picked), a **double click opens the entry** in a window, the GM drags it (alone or with the selection, arrow keys too), copies and pastes it (Ctrl+C / Ctrl+V), deletes it (Delete, undo with Ctrl+Z), and its inspector sets its look (pin or token), its size, **Hidden** (players do not get it at all) and **Front / Back** (above or under the other tokens). Its title and picture follow the entry; its title shows while the pointer is on it. **Players only get the pins of entries they may read** (the server filters them; a change of visibility updates their map) and never move or delete one (the server refuses), and under the fog they see one only where they see it. At the first start of 0.6.5 the pins of every scene became such tokens, above the other tokens (a pin icon is now centred on its spot). Deleting an entry takes its pins off. Each entry belongs to the table (or to no table, from the global compendium) and optionally to a campaign. Players read the entries they may see in their **compendium** (*Journal* group).
 The **eye** button (journal entries, NPCs) pops an entry open, or an NPC's portrait and name, for the players you tick (or *Everyone*), and for the GM too if you tick *GM*; they close it themselves and nothing is kept after a reload, unless you also tick *make it visible in the compendium*. Only the chosen pages receive it.
 Pop-ups are **windows like the others**: they do not block the page, move by their title, resize from the bottom-right corner up to the height of the screen (0.6.4; they stopped at 620 px), fold to their title with a double click on it, and close with ×.
 *Sound*: upload audio or paste a **YouTube link** (a video is downloaded, a live stream becomes a radio: see [Sound](#sound)), and start sounds for everyone at once. Sort them in **groups** and **sub-groups**, add **tags**, search and sort them.
-*Compendium*: every item and spell named on a sheet enters the table's compendium by itself. Players see the entries on the sheets they can see, plus the ones you tick `👁`,
+*Compendium*: every item and spell named on a sheet enters the table's compendium by itself. **+ New item** (0.6.6) opens a window with the item itself, **without a type**: it is saved only once its type (weapon, armor…) is chosen, and closing the window creates nothing (the server refuses an item without a type).
+An entry's editor has the same three **hide from players** boxes as the journal (name, picture, description; compendium items and spells have no picture of their own). Players see the entries on the sheets they can see, plus the ones you tick `👁`,
 and the NPCs you list (name and picture only). A **player character** (a sheet some player can edit) is never in the NPC lists; since 0.6.4 players have a **PCs** group with the player characters they may see under the sheets' rules (*Edit* or *View only*, plus the ones you list; hidden names and pictures masked by the server; a click opens the sheet when they may see it): by default a player sees only their own; the *Global* view shows such sheets in their own *PCs* group. The *Global* view shows every table and the entries outside tables, with filters on tables and campaigns; *Add to this table* makes a copy.
 A selector next to the search sorts the entries **A → Z**, **Z → A**, or by creation date (**newest** or **oldest** first; remembered in this browser). A journal entry opens in its **own window**;
 a player who clicks an NPC sees the same pop-up as the GM's eye (picture and name, hidden ones as `???`).
-Every group (each item category, spells, journal, NPCs) **folds** with a click on its title; groups start folded and the open ones are remembered in this browser; a search opens them all.
+Every group (each item category, spells, journal, NPCs) **folds** with a click on its title; groups start folded; a search opens them all. The **Equipment** block (the item categories) folds **at once** with a click on its title (it starts open), and its **⊟ / ⊞** folds or opens every category (0.6.6).
+Each top group (*Equipment*, *Spells*, *Journal*, *PCs*, *NPCs*) **opens alone in a window** with its `⧉` or a middle click on its title (0.6.6). Folded groups are part of [your layout](#4-layout-and-rolling).
 
 ### 8. Campaigns and saved systems (GM home)
 A **campaign** ties tables of one story together: pick it in a table's *Table settings* (or when creating a table); what the table creates carries it, which the global compendium can filter on.
@@ -294,6 +315,10 @@ See [Backups and packs](#backups-and-packs) for the file format.
 | Edit a character, roll and speak as it | all | *Edit* only |
 | Move tokens | all, through any wall, even frozen | tokens of characters they can edit; not through tangible walls or closed doors; not while the GM froze them |
 | Freeze, token order, copy / paste tokens (journal pins too), scene images | yes | no |
+| Creatures: mark a model, put down copies, save a copy as a model | yes | no (a copy's sheet: the rights the model gave them) |
+| Layout kept by the server | one per GM (`Remote-User`), else shared by the GMs | their own slot's only |
+| Gallery of the images already sent (table and campaign) | yes | no |
+| Hide a journal or compendium entry's name, picture, text | yes | never see what is hidden |
 | Ping, images from a link | yes | yes (images up to 5 MB) |
 | Open / close doors | all | unlocked doors of the active scene |
 | Upload | images, maps, audio | images up to 5 MB |
@@ -387,6 +412,12 @@ goes away and it is part of the backups. The same checks as an upload apply: PNG
 refuses links to **local and private addresses** (localhost, 127.x, 10.x, 192.168.x, 172.16-31.x, link-local, IPv6 local...), checks every address a name points to (and every redirect, 3 at
 most) and only uses the usual web ports (80, 443, 8080, 8443). `ALLOW_PRIVATE_FETCH=1` lifts the address rule: only for the automated tests.
 
+### The GM's gallery
+Next to every **upload** and **🔗** of the GM at a table (a sheet's picture, a token's image, a journal entry's picture, a scene's map and its background images, a new scene, and the editor's 🖼 image tool), **🖼 Gallery** (0.6.6)
+lists the images **already sent in this table or in its campaign** (its other tables, the library maps, sheets, journal entries and compendium entries of the campaign), never another campaign's; a click picks one, so it is not sent twice.
+The search looks in each image's names: the **file's name** when it was sent (uploads from 0.6.6 on, and the last part of a link) and **where it is used** (a sheet, a token, a scene, a journal entry, the alt text of an image in a text).
+The server builds the list (GM only). Not in the map library (outside any table).
+
 ### Text formatting
 One small Markdown renderer is shared by the chat, the journal, notes and sheet texts (Background, spell and item descriptions, the compendium, a spell's effect on its roll card) (it never lets raw HTML through):
 
@@ -430,7 +461,8 @@ Limits: YouTube may refuse some videos (age, region, private); radios lag a few 
   and disappears when no sheet carries it any more (unless it is visible). The GM edits entries in place and creates new ones; talents stay on sheets.
 * **Players** see an entry if it is on a sheet they can edit or view, or if the GM ticked it visible. NPCs listed by the GM show their name and picture only, never the sheet.
 * **Journal** group: the entries players may see (with the same `👁` box for the GM), and the **eye** on journal entries and NPCs.
-* Groups fold (folded by default; remembered per browser).
+* Groups fold (folded by default, the Equipment block open); each top group opens in its own window (0.6.6).
+* **Hidden entries (0.6.6):** name, picture and / or text hidden from players (masked by the server, see [the journal](#7-notes-journal-sound-compendium)). A new item needs its type before it is saved.
 * **Global (GM):** all tables and entries outside any table (journal entries too), filtered by table and campaign. *Add to this table* copies an entry (or an NPC sheet); the copy remembers its original,
   and if that original lives outside tables and changes later, the copy shows **↻ Update**.
 
@@ -445,6 +477,8 @@ A backup or a pack is one ordinary ZIP file (any archive tool opens it):
 
 Files are written and read **as streams** (a big map or sound is never held whole in memory), with no extra dependency. `formatVersion` goes up when the content changes in a way an older server cannot read:
 a file made by a **newer** version is refused with a message asking to update the server; a file that is not an archive, is damaged (checksums) or holds a file that does not match its name is refused too, and nothing is created.
+0.6.6 adds no new format: sheets carry `creature: true` (a model) or `copy: true` with `templateId`, `copyNo` and `copyBase` (a creature's copy; its token links to it as any token does), journal and compendium entries carry `hide: { name, image, body }`;
+a **pack**'s table scenes now carry their `tokens` whose sheet is in the pack (a creature's copy: when its **model** is ticked; the copies come along as sheets, never listed in the pack's choices) and those with no sheet; tokens whose sheet is not ticked stay out. Older files have none of these (every sheet a PC or an NPC, nothing hidden, maps without tokens), and an older server ignores them.
 0.6.5 adds no new format: journal pins are tokens on the server, but archives still keep them as each scene's `pins` list (with their `hidden` and `z` since 0.6.5), as 0.6.4 did, so an older server reads them; weapons carry `ammo` (`{ on, mag, magMax, total }`) and spells `buttons` in the sheets' data; roll statistics carry `whisper` and `attempt` (older files: from their message, else kept from players).
 0.6.4 adds no new format either: a backup carries the table's **token speed** (`table.moveSpeed`) and each sheet's **owner** (`actors[].owner`, a slot id); older files take the speed of their rules (2.5 when it was the old default 6, as the migration does), the slot with *Edit* as owner, and their sheets' `bonact` becomes a manual `+X`. An older file whose rules still use `bonact` in an edited formula imports as it is (its sheets show the error).
 0.6.2 adds no new format: the order of spells, items and talents is the order of the sheet's data, the stats padlock is a field of the sheet (missing in older files: locked), images in notes and texts are uploaded files like the others (in the archive under `files/`), and a rest and its undo are chat messages (in backups, not packs). A 0.6.1 server reads these files (it shows a rest as an empty line).
@@ -493,7 +527,8 @@ The earlier defaults, `max(1, lvl\5 + agi\10) + bonact` (before 0.6.0) and `max(
     server/index.js     HTTP, live updates, API   server/db.js   SQLite schema and migrations
     server/ytdlp.js     YouTube: yt-dlp, downloads, radios   server/netguard.js   images from a link (no local addresses)
     public/             the client (vanilla JS, no build step); the pure modules vision.js, walls.js, tp.js, slots.js, textedit.js,
-                        format.js, layout.js, ruler.js and ammo.js (a weapon's magazine) are shared with the server and the tests; dragsort.js: drag and drop of a sheet's rows
+                        format.js, layout.js (also the layout kept by the server), ruler.js, ammo.js (a weapon's magazine) and creatures.js (models, copies,
+                        their numbers) are shared with the server and the tests; dragsort.js: drag and drop of a sheet's rows
     server/rollstats.js roll statistics (pure)
     public/icons/       your icon set (door.svg, light.svg, antilight.svg, tp.svg and bed.svg are placeholders: replace them, same names, square)
     system/             the default Foxyverse system
